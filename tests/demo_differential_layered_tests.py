@@ -17,7 +17,7 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
                                           _matches_soft_shadow_rgb,_empty_select_compositor_caret,_hard_paint_gates,
                                           _clip_intersection,_tiled_target_clips,_glyph_in_sampled_region,
                                           _witnessed_black_glyph_over_tint,_opaque_fill_encoding,_flat_opacity_fill,
-                                          _opacity_fill_under_svg_guard)
+                                          _opacity_fill_under_svg_guard,_white_svg_opacity_rgb8)
 from demo_differential.calibration import CAPS
 from demo_differential.adapters import RunError
 from demo_differential.color_metrics import in_contribution_domain
@@ -74,6 +74,26 @@ def synthetic():
 
 
 class LayeredTests(unittest.TestCase):
+    def test_stationary_white_svg_encodes_both_blends_at_actual_mask_coverage(self):
+        encoding = ((22, 119, 255), struct.pack('<f', .65))
+        support = (GlyphWitness(0, 0, 2, 1, bytes((21, 0))), 3, 7)
+        web_group = ('web', .65)
+        native_group = ('native', struct.unpack('<f', encoding[1])[0])
+        web_fill = dict(groups=[web_group], opacity_fill_encoding=(encoding, (104, 167, 255)))
+        native_fill = dict(groups=[native_group], opacity_fill_encoding=(encoding, (103, 166, 255)))
+        path = dict(color=(1, 1, 1), alpha=1, opacity=1, formal_svg=True, web_svg_support=support,
+                    groups=[web_group, ('layer', 1)])
+        glyph = dict(color=(1, 1, 1), alpha=1, opacity=1, native_glyph_mask=support, groups=[native_group])
+        sides = [dict(active=[fill, ink], variable=[1], coverages=[1., 1.])
+                 for fill, ink in ((web_fill, path), (native_fill, glyph))]
+        self.assertEqual(_white_svg_opacity_rgb8(sides, 3, 7), ((116, 174, 255), (116, 173, 255)))
+        self.assertIsNone(_white_svg_opacity_rgb8(sides, 4, 7))
+        glyph['groups'] = [('other-group', native_group[1])]
+        self.assertIsNone(_white_svg_opacity_rgb8(sides, 3, 7))
+        glyph['groups'] = [native_group]
+        glyph['native_glyph_mask'] = (support[0], 4, 7)
+        self.assertIsNone(_white_svg_opacity_rgb8(sides, 3, 7))
+
     def test_opacity_fill_guard_requires_zero_stationary_svg_and_exact_web_rgb8(self):
         encoding = ((22, 119, 255), struct.pack('<f', .65)), (104, 167, 255)
         fill = dict(groups=[('group', .65)], opacity_fill_encoding=encoding)

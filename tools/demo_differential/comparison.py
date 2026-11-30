@@ -1497,6 +1497,29 @@ def _opacity_surface_owner(source,nodes):
                  if group['opacity']!='1']==[owner])
 
 
+def _opacity_rgb8(color, opacity, *, web, split_coverage=False):
+    if web:
+        alpha=math.floor(opacity*255)
+        return tuple(channel*(alpha+1)//256+255-alpha for channel in color)
+    if split_coverage:
+        def f32(value):
+            return struct.unpack('<f',struct.pack('<f',value))[0]
+
+        def scaled(code):
+            texel=f32(code*f32(1/255))
+            return round(f32(f32(texel*opacity)*255))
+
+        background=255-scaled(255)
+        return tuple(min(255,scaled(channel)+background) for channel in color)
+    # The native target rounds source and destination contributions separately.
+    # A half-code tie can depend on shader or blend precision.
+    terms=tuple(channel*opacity for channel in color)+(255*(1-opacity),)
+    if any(abs(value-math.floor(value)-.5)<=2**-14 for value in terms):
+        return None
+    values=tuple(math.floor(value+.5) for value in terms)
+    return tuple(min(255,channel+values[-1]) for channel in values[:-1])
+
+
 def _opaque_fill_encoding(row,web_nodes=None):
     if (row['kind']!='fill' or row['alpha']!=1 or row['opacity']!=1 or len(row['groups'])!=1 or
             (web_nodes is not None and not _opacity_surface_owner(row['source'],web_nodes))):
@@ -1507,18 +1530,8 @@ def _opaque_fill_encoding(row,web_nodes=None):
     color=tuple(round(channel*255) for channel in row['color'])
     if struct.pack('<3f',*row['color'])!=struct.pack('<3f',*(channel/255 for channel in color)):
         return None
-    if web_nodes is not None:
-        alpha=math.floor(opacity*255)
-        encoded=tuple(channel*(alpha+1)//256+255-alpha for channel in color)
-    else:
-        # The native target rounds source and destination contributions separately.
-        # A half-code tie can depend on shader or blend precision.
-        terms=tuple(channel*opacity for channel in color)+(255*(1-opacity),)
-        if any(abs(value-math.floor(value)-.5)<=2**-14 for value in terms):
-            return None
-        values=tuple(math.floor(value+.5) for value in terms)
-        encoded=tuple(min(255,channel+values[-1]) for channel in values[:-1])
-    return (color,struct.pack('<f',opacity)),encoded
+    encoded=_opacity_rgb8(color,opacity,web=web_nodes is not None)
+    return ((color,struct.pack('<f',opacity)),encoded) if encoded is not None else None
 
 
 def _flat_opacity_fill(active,coverages):
@@ -1545,6 +1558,36 @@ def _opacity_fill_under_svg_guard(side, x, y, observed):
     # Use the fill only when the stationary source and the captured pixel both
     # show that this guard texel is empty.
     return fill if fill and observed == fill[1] else None
+
+
+def _white_svg_opacity_rgb8(sides, x, y):
+    if any(side['variable'] != [len(side['active']) - 1] or len(side['active']) < 2 for side in sides):
+        return None
+    web, native = (side['active'][-1] for side in sides)
+    support = web.get('web_svg_support')
+    if (not web.get('formal_svg') or support is None or support != native.get('native_glyph_mask')
+            or any(row['color'] != (1, 1, 1) or row['alpha'] != 1 or row['opacity'] != 1
+                   for row in (web, native))):
+        return None
+    mask, left, top = support
+    coverage = mask.at(x-left,y-top)
+    if coverage == 0:
+        return None
+    fills = [_flat_opacity_fill(side['active'][:-1], side['coverages'][:-1]) for side in sides]
+    if not all(fills) or fills[0][0] != fills[1][0]:
+        return None
+    groups = [side['active'][-2]['groups'] for side in sides]
+    if any([group for group in row['groups'] if group[1] != 1] != fill_groups
+           for row,fill_groups in zip((web,native),groups,strict=True)):
+        return None
+    opacity = [fill_groups[0][1] for fill_groups in groups]
+    color = fills[0][0][0]
+    # The white mask writes once into the opaque group, before its opacity is
+    # applied. Chromium consumes N32; llvmpipe resolves its UNORM8 blend first.
+    web_group = tuple(coverage + channel*(256-coverage)//256 for channel in color)
+    native_group = tuple(coverage + (channel*(255-coverage)+127)//255 for channel in color)
+    return (_opacity_rgb8(web_group,opacity[0],web=True),
+            _opacity_rgb8(native_group,opacity[1],web=False,split_coverage=True))
 
 
 def _witnessed_glyph_rounding(sides,basis,observations,priors,point,dpr):
@@ -1774,6 +1817,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     blend_pixels={}
     opacity_surfaces=False
     flat_black_rgb8=getattr(shape_witnesses,'flat_black_rgb8',False)
+    split_shape_rgb8=getattr(shape_witnesses,'split_coverage',False)
     if shape_witnesses is not None:
         shape_witnesses.bind([*web_layers,*native_layers],dpr)
         shape_witnesses.bind_shadow_groups(web_layers,dpr)
@@ -2020,6 +2064,15 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 sides,(a,b),svg_masks,point,dpr,svg_placements,
                 tinted_framebuffer=glyph_priors.get('svg_tinted_framebuffer',False))) is not None:
             a=b=same
+        if (opacity_surfaces and split_shape_rgb8 and sides[0]['variable'] and
+                sides[0]['active'][-1].get('web_svg_support') is not None):
+            if (expected_ink:=_white_svg_opacity_rgb8(sides,x,y)) is not None:
+                for side,(expected,observed) in enumerate(zip(expected_ink,(a,b),strict=True)):
+                    if observed!=expected:
+                        fail('typography','stationary SVG opacity pixel differs from its RGB8 encoding',
+                             side=side,pixel=point,expected=expected,actual=observed)
+                if expected_ink==(a,b):
+                    b=a
         compared_coverage=False
         if not sides[0]['variable'] and not sides[1]['variable']:
             error=rgb8_delta_e00(a,b)
