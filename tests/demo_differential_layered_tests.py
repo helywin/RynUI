@@ -16,7 +16,8 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
                                           _web_glyph_support,_witnessed_glyph_rounding,_shadow_tail,_text_advance_error,
                                           _matches_soft_shadow_rgb,_empty_select_compositor_caret,_hard_paint_gates,
                                           _clip_intersection,_tiled_target_clips,_glyph_in_sampled_region,
-                                          _witnessed_black_glyph_over_tint,_opaque_fill_encoding,_flat_opacity_fill)
+                                          _witnessed_black_glyph_over_tint,_opaque_fill_encoding,_flat_opacity_fill,
+                                          _opacity_fill_under_svg_guard)
 from demo_differential.calibration import CAPS
 from demo_differential.adapters import RunError
 from demo_differential.color_metrics import in_contribution_domain
@@ -73,6 +74,17 @@ def synthetic():
 
 
 class LayeredTests(unittest.TestCase):
+    def test_opacity_fill_guard_requires_zero_stationary_svg_and_exact_web_rgb8(self):
+        encoding = ((22, 119, 255), struct.pack('<f', .65)), (104, 167, 255)
+        fill = dict(groups=[('group', .65)], opacity_fill_encoding=encoding)
+        path = dict(formal_svg=True, web_svg_support=(GlyphWitness(0, 0, 2, 1, b'\x00\x01'), 3, 7))
+        side = dict(active=[fill, path], variable=[1], coverages=[1., 1.])
+        self.assertEqual(_opacity_fill_under_svg_guard(side, 3, 7, (104, 167, 255)), encoding)
+        self.assertIsNone(_opacity_fill_under_svg_guard(side, 4, 7, (104, 167, 255)))
+        self.assertIsNone(_opacity_fill_under_svg_guard(side, 3, 7, (103, 166, 255)))
+        path.pop('web_svg_support')
+        self.assertIsNone(_opacity_fill_under_svg_guard(side, 3, 7, (104, 167, 255)))
+
     def test_opaque_black_overdraw_checks_both_framebuffer_encodings(self):
         case, declaration, native, web, _, caps, origins = synthetic()
         native_stack = native['resources']['paint_stack']

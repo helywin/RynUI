@@ -1530,6 +1530,23 @@ def _flat_opacity_fill(active,coverages):
     return top['opacity_fill_encoding']
 
 
+def _opacity_fill_under_svg_guard(side, x, y, observed):
+    active = side['active']
+    if not active or side['variable'] != [len(active) - 1] or not active[-1].get('formal_svg'):
+        return None
+    support = active[-1].get('web_svg_support')
+    if support is None:
+        return None
+    aperture, left, top = support
+    if aperture.at(x - left, y - top) != 0:
+        return None
+    fill = _flat_opacity_fill(active[:-1], side['coverages'][:-1])
+    # Web's independent edge guard still applies to ink that really appears.
+    # Use the fill only when the stationary source and the captured pixel both
+    # show that this guard texel is empty.
+    return fill if fill and observed == fill[1] else None
+
+
 def _witnessed_glyph_rounding(sides,basis,observations,priors,point,dpr):
     """Resolve RGB8 rounding only where both captured glyph sources agree."""
     if basis.get('rank')!=1 or not priors or not priors.get('scenario_masks'):
@@ -1974,6 +1991,9 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         # No full-context byte equality veto is used for calibrated AA.
         if opacity_surfaces:
             opacity_fills=[side.get('opacity_fill') for side in sides]
+            if opacity_fills[0] is None and opacity_fills[1] is not None:
+                if (guard_fill:=_opacity_fill_under_svg_guard(sides[0],x,y,a)) and guard_fill[0]==opacity_fills[1][0]:
+                    opacity_fills[0]=guard_fill
             same_opacity_source=all(opacity_fills) and opacity_fills[0][0]==opacity_fills[1][0]
             for side,(predicted,observed) in enumerate(zip(opacity_fills,(a,b),strict=True)):
                 if predicted is None:
