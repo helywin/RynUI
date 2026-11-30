@@ -1520,7 +1520,7 @@ def _opacity_rgb8(color, opacity, *, web, split_coverage=False):
     return tuple(min(255,channel+values[-1]) for channel in values[:-1])
 
 
-def _opaque_fill_encoding(row,web_nodes=None):
+def _opaque_fill_encoding(row,web_nodes=None,*,split_coverage=False):
     if (row['kind']!='fill' or row['alpha']!=1 or row['opacity']!=1 or len(row['groups'])!=1 or
             (web_nodes is not None and not _opacity_surface_owner(row['source'],web_nodes))):
         return None
@@ -1530,7 +1530,7 @@ def _opaque_fill_encoding(row,web_nodes=None):
     color=tuple(round(channel*255) for channel in row['color'])
     if struct.pack('<3f',*row['color'])!=struct.pack('<3f',*(channel/255 for channel in color)):
         return None
-    encoded=_opacity_rgb8(color,opacity,web=web_nodes is not None)
+    encoded=_opacity_rgb8(color,opacity,web=web_nodes is not None,split_coverage=split_coverage)
     return ((color,struct.pack('<f',opacity)),encoded) if encoded is not None else None
 
 
@@ -1560,18 +1560,41 @@ def _opacity_fill_under_svg_guard(side, x, y, observed):
     return fill if fill and observed == fill[1] else None
 
 
-def _white_svg_opacity_rgb8(sides, x, y):
+def _paired_white_ink_coverage(web, native, x, y, rasterizer):
+    if web.get('formal_svg'):
+        support = web.get('web_svg_support')
+        if support is None or support != native.get('native_glyph_mask'):
+            return None
+        mask, left, top = support
+        return mask.at(x-left,y-top)
+    if rasterizer!='fontations-skia-a8':
+        return None
+    support = web.get('web_glyph_mask')
+    if (support is None or support != native.get('native_glyph_mask')
+            or not web.get('outline_source') or not native.get('glyph_source')):
+        return None
+    web_source = web['outline_source']
+    text, ink = native['glyph_source']
+    native_scalar = text['content'].encode()[ink['byte_begin']:ink['byte_end']].decode()
+    if (web_source['content'] != native_scalar or
+            web_source['actual_font_sha256'] != ink['atlas_source']['font']['sha256']):
+        return None
+    mask, left, top = support
+    byte = mask.at(x-left,y-top)
+    if any(alternate.at(x-ax,y-ay)!=byte for alternate,ax,ay in web.get('web_glyph_alternates',())):
+        return None
+    from .glyph_witness import encoded_coverage
+    return round(255*encoded_coverage(byte,web['color'],rasterizer))
+
+
+def _white_ink_opacity_rgb8(sides, x, y, rasterizer=None):
     if any(side['variable'] != [len(side['active']) - 1] or len(side['active']) < 2 for side in sides):
         return None
     web, native = (side['active'][-1] for side in sides)
-    support = web.get('web_svg_support')
-    if (not web.get('formal_svg') or support is None or support != native.get('native_glyph_mask')
-            or any(row['color'] != (1, 1, 1) or row['alpha'] != 1 or row['opacity'] != 1
-                   for row in (web, native))):
+    if any(row['color'] != (1, 1, 1) or row['alpha'] != 1 or row['opacity'] != 1 for row in (web,native)):
         return None
-    mask, left, top = support
-    coverage = mask.at(x-left,y-top)
-    if coverage == 0:
+    coverage = _paired_white_ink_coverage(web,native,x,y,rasterizer)
+    if not coverage:
         return None
     fills = [_flat_opacity_fill(side['active'][:-1], side['coverages'][:-1]) for side in sides]
     if not all(fills) or fills[0][0] != fills[1][0]:
@@ -1830,7 +1853,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                     opacity_surfaces=True
             if opacity_surfaces:
                 for row in native_layers:
-                    if (encoding:=_opaque_fill_encoding(row)) is not None:
+                    if (encoding:=_opaque_fill_encoding(row,split_coverage=split_shape_rgb8)) is not None:
                         row['opacity_fill_encoding']=encoding
         blend_pixels=shape_witnesses.blend_pixels(inventories,dpr)
     nt={t['identity']:t for t in native['targets']};wt={t['identity']:t for t in web['targets']}
@@ -1867,6 +1890,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         return _paint_coordinates(rgb,basis_cache[basis_key])
 
     svg_masks=(glyph_priors or {}).get('quarter_icon_masks')
+    scenario_masks=(glyph_priors or {}).get('scenario_masks')
+    ink_rasterizer=scenario_masks[0] if scenario_masks else None
     svg_placements={}
     bins=[_paint_bins(rows,box,dpr) for rows in inventories]
     for index,x,y,key_bin in _layered_pixels(crops,size,box,bins,counts):
@@ -2064,12 +2089,13 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 sides,(a,b),svg_masks,point,dpr,svg_placements,
                 tinted_framebuffer=glyph_priors.get('svg_tinted_framebuffer',False))) is not None:
             a=b=same
-        if (opacity_surfaces and split_shape_rgb8 and sides[0]['variable'] and
-                sides[0]['active'][-1].get('web_svg_support') is not None):
-            if (expected_ink:=_white_svg_opacity_rgb8(sides,x,y)) is not None:
+        if opacity_surfaces and split_shape_rgb8 and sides[0]['variable']:
+            web_ink=sides[0]['active'][-1]
+            if ((web_ink.get('web_svg_support') is not None or web_ink.get('web_glyph_mask') is not None)
+                    and (expected_ink:=_white_ink_opacity_rgb8(sides,x,y,ink_rasterizer)) is not None):
                 for side,(expected,observed) in enumerate(zip(expected_ink,(a,b),strict=True)):
                     if observed!=expected:
-                        fail('typography','stationary SVG opacity pixel differs from its RGB8 encoding',
+                        fail('typography','opacity group ink pixel differs from its RGB8 encoding',
                              side=side,pixel=point,expected=expected,actual=observed)
                 if expected_ink==(a,b):
                     b=a

@@ -17,7 +17,7 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
                                           _matches_soft_shadow_rgb,_empty_select_compositor_caret,_hard_paint_gates,
                                           _clip_intersection,_tiled_target_clips,_glyph_in_sampled_region,
                                           _witnessed_black_glyph_over_tint,_opaque_fill_encoding,_flat_opacity_fill,
-                                          _opacity_fill_under_svg_guard,_white_svg_opacity_rgb8)
+                                          _opacity_fill_under_svg_guard,_white_ink_opacity_rgb8)
 from demo_differential.calibration import CAPS
 from demo_differential.adapters import RunError
 from demo_differential.color_metrics import in_contribution_domain
@@ -86,13 +86,24 @@ class LayeredTests(unittest.TestCase):
         glyph = dict(color=(1, 1, 1), alpha=1, opacity=1, native_glyph_mask=support, groups=[native_group])
         sides = [dict(active=[fill, ink], variable=[1], coverages=[1., 1.])
                  for fill, ink in ((web_fill, path), (native_fill, glyph))]
-        self.assertEqual(_white_svg_opacity_rgb8(sides, 3, 7), ((116, 174, 255), (116, 173, 255)))
-        self.assertIsNone(_white_svg_opacity_rgb8(sides, 4, 7))
+        self.assertEqual(_white_ink_opacity_rgb8(sides, 3, 7), ((116, 174, 255), (116, 173, 255)))
+        self.assertIsNone(_white_ink_opacity_rgb8(sides, 4, 7))
         glyph['groups'] = [('other-group', native_group[1])]
-        self.assertIsNone(_white_svg_opacity_rgb8(sides, 3, 7))
+        self.assertIsNone(_white_ink_opacity_rgb8(sides, 3, 7))
         glyph['groups'] = [native_group]
         glyph['native_glyph_mask'] = (support[0], 4, 7)
-        self.assertIsNone(_white_svg_opacity_rgb8(sides, 3, 7))
+        self.assertIsNone(_white_ink_opacity_rgb8(sides, 3, 7))
+        text_support = (GlyphWitness(0, 0, 1, 1, bytes((251,))), 3, 7)
+        path.update(formal_svg=False, web_glyph_mask=text_support,
+                    outline_source={'actual_font_sha256': 'face', 'content': '加'})
+        glyph.update(native_glyph_mask=text_support,
+                     glyph_source=({'content': '加载'}, {'byte_begin': 0, 'byte_end': 3,
+                                   'atlas_source': {'font': {'sha256': 'face'}}}))
+        rasterizer = 'fontations-skia-a8'
+        self.assertEqual(_white_ink_opacity_rgb8(sides, 3, 7, rasterizer), ((253, 254, 255), (253, 253, 255)))
+        self.assertIsNone(_white_ink_opacity_rgb8(sides, 3, 7))
+        path['outline_source']['actual_font_sha256'] = 'different-face'
+        self.assertIsNone(_white_ink_opacity_rgb8(sides, 3, 7, rasterizer))
 
     def test_opacity_fill_guard_requires_zero_stationary_svg_and_exact_web_rgb8(self):
         encoding = ((22, 119, 255), struct.pack('<f', .65)), (104, 167, 255)
@@ -763,6 +774,9 @@ class LayeredTests(unittest.TestCase):
         self.assertEqual(web[0],native[0])
         self.assertEqual(web[1],(104,167,255))
         self.assertEqual(native[1],(103,166,255))
+        native_tie=dict(row,color=(64/255,150/255,1),groups=[('paint:0',struct.unpack('<f',struct.pack('<f',.65))[0])])
+        self.assertIsNone(_opaque_fill_encoding(native_tie))
+        self.assertEqual(_opaque_fill_encoding(native_tie,split_coverage=True)[1],(131,187,255))
         self.assertIsNone(_opaque_fill_encoding(dict(row,alpha=.9),nodes))
         self.assertIsNone(_opaque_fill_encoding(dict(row,groups=[('paint:0',.5)])))
         self.assertIsNone(_opaque_fill_encoding(row,{31:dict(nodes[31],ancestry=[31,64])}))
