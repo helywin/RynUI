@@ -120,13 +120,16 @@ class ShapeWitnesses:
         environment = manifest.get('environment', {})
         native = environment.get('native', {})
         capture = environment.get('native_capture', {})
+        web = environment.get('web', {})
+        d3d12_bgra8 = (native.get('backend', '').lower() in ('d3d12', 'direct3d12') and
+                      capture.get('framebuffer_format') == 'BGRA8_UNORM')
         self.split_coverage = (native.get('backend') == 'vulkan' and
                                native.get('gpu', {}).get('driver_name') == 'llvmpipe' and
                                capture.get('framebuffer_format') == 'BGRA8_UNORM')
-        self.opacity_surface_rgb8 = (
-            environment.get('web', {}).get('version') == '141.0.7390.37' and
-            (self.split_coverage or (native.get('backend', '').lower() in ('d3d12', 'direct3d12')
-                                     and capture.get('framebuffer_format') == 'BGRA8_UNORM')))
+        chromium = web.get('version') == '141.0.7390.37'
+        self.opacity_surface_rgb8 = chromium and (self.split_coverage or d3d12_bgra8)
+        rasterization = web.get('actual_gpu', {}).get('feature_status', {}).get('rasterization')
+        self.flat_black_rgb8 = chromium and d3d12_bgra8 and rasterization == 'disabled_software'
 
     def blend_pixels(self, inventories, dpr):
         return bind_blends(inventories, dpr, self.root, self.binary, self.blend_samples,

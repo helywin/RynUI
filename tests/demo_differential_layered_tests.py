@@ -22,6 +22,7 @@ from demo_differential.adapters import RunError
 from demo_differential.color_metrics import in_contribution_domain
 from demo_differential.glyph_witness import GlyphWitness,mask_identity,encoded_coverage,browser_placements
 from demo_differential.protocol import ProtocolError,_plain_json
+from demo_differential.shape_witness import ShapeWitnesses
 
 
 def box(x=10,y=10,width=40,height=30):
@@ -72,6 +73,58 @@ def synthetic():
 
 
 class LayeredTests(unittest.TestCase):
+    def test_opaque_black_overdraw_checks_both_framebuffer_encodings(self):
+        case, declaration, native, web, _, caps, origins = synthetic()
+        native_stack = native['resources']['paint_stack']
+        web_stack = web['resources']['paint_stack']
+        native_stack['layers'][1]['actual']['bounds'] = box()
+        for index, (alpha, bounds, radius) in enumerate([
+                (.04, box(12, 12, 30, 16), 4), (.5, box(16, 16, 8, 12), 4)], 2):
+            layer = deepcopy(native_stack['layers'][1])
+            layer.update(source_material_id=f'quad:{index}', packed_index=index,
+                         submitted_membership=[dict(command=index, instance=0)])
+            layer['actual'].update(bounds=bounds, color=[0, 0, 0, alpha], radius=radius)
+            native_stack['layers'].append(layer)
+            native_stack['commands'].append(dict(ordinal=index, kind=0, first=index, count=1, atlas_page=4294967295))
+            css_radius = radius if alpha == .04 else 99
+            style = {'background-color': f'rgba(0, 0, 0, {alpha})',
+                     **{f'border-{c}-radius': f'{css_radius}px' for c in
+                        ('top-left', 'top-right', 'bottom-right', 'bottom-left')}}
+            web_stack['layers'].append(dict(source_material_id=f'node:{index}', backend_node_id=index,
+                node_type=1, node_name='DIV', style=style, actual=dict(bounds=bounds, clips=[]), bounds=bounds,
+                paint_order=index, layout_ordinal=index, composition_group_path=[]))
+        caps['color.flat_delta_e00'] = .354613
+        environment = {
+            'native': {'backend': 'direct3d12'},
+            'native_capture': {'framebuffer_format': 'BGRA8_UNORM'},
+            'web': {'version': '141.0.7390.37', 'actual_gpu': {'feature_status': {'rasterization': 'disabled_software'}}}}
+
+        def compare(web_code, native_code, source=environment):
+            witness = ShapeWitnesses({'environment': source, 'tools': {'control_binary': 'ignored'}}, ROOT)
+            images = [(bytes((code, code, code, 255)) * (80 * 60), (80, 60)) for code in (web_code, native_code)]
+            return _layered_context(case, declaration, native, web, images, caps, origins,
+                                    physical_region=(10, 10, 11, 11), shape_witnesses=witness)[0]
+
+        self.assertEqual(compare(122, 123), [])
+        for web_code, native_code in ((123, 123), (122, 122), (122, 245), (121, 124)):
+            with self.subTest(web=web_code, native=native_code):
+                self.assertTrue(any('differ from their RGB8 encoding' in result['message']
+                                    for result in compare(web_code, native_code)))
+        wrong_driver = {**environment, 'native': {'backend': 'vulkan'}}
+        self.assertTrue(compare(122, 123, wrong_driver))
+        # A different alpha or raster position must continue through the
+        # calibrated comparison, even if the two pixels match the formulas.
+        thumb = native_stack['layers'][-1]['actual']
+        thumb['bounds'] = box(17, 16, 8, 12)
+        self.assertTrue(compare(122, 123))
+        thumb['bounds'] = box(16, 16, 8, 12)
+        thumb['color'][3] = .49
+        self.assertTrue(compare(122, 123))
+        thumb['color'][3] = .5
+        native_stack['layers'][2]['actual']['color'][3] = 0
+        web_stack['layers'][1]['style']['background-color'] = 'rgba(0, 0, 0, 0)'
+        self.assertEqual(compare(127, 128), [])
+
     def test_native_glyph_presence_is_checked_only_where_sampled(self):
         glyph=dict(bounds=box(0,9,4,2),clips=[box(0,10,4,2)])
         self.assertFalse(_glyph_in_sampled_region(glyph,(0,0,6,15),1.5))

@@ -23,7 +23,7 @@ from .regions import (crop_rgba, geometry, physical_box, raster_metrics, rect, r
 from .runner_evidence import artifact, metrics
 from .calibration import CAPS, gaussian_rounded_shadow, rounded_distance
 from .pilots import displayed_slot_text
-from .shape_blend_witness import verified_blend
+from .shape_blend_witness import flat_black_fill_bytes, verified_blend
 from .shape_witness import ShapeWitnesses, locked_edge_value
 
 LEGACY_DIAGNOSTIC_CAPS = {'geometry.logical_px': .25, 'pixels.max_channel_residual': 0,
@@ -893,6 +893,11 @@ def _web_paint_inventory(checkpoint,origin,dpr):
             if right-left>2*widths[0]:
                 bounds=dict(bounds,x=left-origin['x'],width=right-left)
                 base['bounds']=bounds
+        if len(set(radii))==1:
+            # Uniform circular CSS radii are reduced to the used size when
+            # adjacent corners overlap. The computed token remains on source.
+            radius=min(radii[0],.5*min(bounds['width'],bounds['height']))
+            radii=(radius,)*4
         for shadow in reversed(shadows):
             if not shadow['inset']:
                 # Blink ClipToBorderEdge insets the knockout by one CSS pixel
@@ -1751,6 +1756,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     inventories=(web_layers,native_layers)
     blend_pixels={}
     opacity_surfaces=False
+    flat_black_rgb8=getattr(shape_witnesses,'flat_black_rgb8',False)
     if shape_witnesses is not None:
         shape_witnesses.bind([*web_layers,*native_layers],dpr)
         shape_witnesses.bind_shadow_groups(web_layers,dpr)
@@ -1832,11 +1838,13 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             if not variable:
                 flat=tuple(round(v*255) for v in predicted)
                 opacity_fill=_flat_opacity_fill(active,coverages) if opacity_surfaces else None
-                if opacity_fill is None:
+                deferred_black=flat_black_rgb8 and bool(active) and active[-1]['alpha']==.5 and opacity_fill is None
+                if opacity_fill is None and not deferred_black:
                     error=rgb8_delta_e00(observed,flat);max_color=max(max_color,error)
                     if error>thresholds['color.flat_delta_e00']:fail('visual','independent flat/material/guard color differs',side=side,pixel=point,actual=error)
-                sides.append(dict(active=active,variable=variable,kind='flat' if active else 'guard',values=(),
-                                  flat=flat,opacity_fill=opacity_fill))
+                sides.append(dict(active=active,coverages=coverages,variable=variable,
+                                  kind='flat' if active else 'guard',values=(),flat=flat,opacity_fill=opacity_fill,
+                                  deferred_black=deferred_black))
                 continue
             # The basis is chosen solely from retained/DOM source colors, never
             # fitted to either observed pixel. Full layer alpha is not recovered.
@@ -1941,6 +1949,22 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             sides.append(dict(active=active,coverages=coverages,variable=variable,kind=kind,values=tuple(values),
                               basis=basis,basis_key=basis_key))
         classification=sides[0]['kind'];counts[classification]+=1
+        a,b=[tuple(data[index*4:index*4+3]) for data in crops]
+        if flat_black_rgb8 and any(side.get('deferred_black') for side in sides):
+            encoded_black=flat_black_fill_bytes(sides)
+            if encoded_black is not None:
+                for side,(expected,observed) in enumerate(zip(encoded_black,(a,b),strict=True)):
+                    if observed!=expected:
+                        fail('visual','opaque backing and black fill differ from their RGB8 encoding',
+                             side=side,pixel=point,expected=expected,actual=observed)
+                if encoded_black==(a,b):
+                    b=a
+            else:
+                for side,(state,observed) in enumerate(zip(sides,(a,b),strict=True)):
+                    if state.get('deferred_black'):
+                        error=rgb8_delta_e00(observed,state['flat']);max_color=max(max_color,error)
+                        if error>thresholds['color.flat_delta_e00']:
+                            fail('visual','independent flat/material/guard color differs',side=side,pixel=point,actual=error)
         if caret and any(any(row is marker for row in sides[side]['active']) for side,marker in enumerate(caret)):
             # These source-specific pixels already went through independent
             # material/opacity checks. Retain the ordinary comparison everywhere
@@ -1948,7 +1972,6 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             continue
         # Every actual context pixel is compared, including overlaps and tails.
         # No full-context byte equality veto is used for calibrated AA.
-        a,b=[tuple(data[index*4:index*4+3]) for data in crops]
         if opacity_surfaces:
             opacity_fills=[side.get('opacity_fill') for side in sides]
             same_opacity_source=all(opacity_fills) and opacity_fills[0][0]==opacity_fills[1][0]

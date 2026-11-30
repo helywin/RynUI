@@ -27,6 +27,55 @@ def _rgb8(color):
     return channels if struct.pack('<3f', *color) == struct.pack('<3f', *(v / 255 for v in channels)) else None
 
 
+_HALF_BLACK = struct.pack('<f', .5)
+_ACTIVE_BLACK = struct.pack('<f', .04)
+
+
+def _flat_black_stack(side):
+    stack = []
+    for row, coverage in zip(reversed(side['active']), reversed(side['coverages']), strict=True):
+        if coverage == 0:
+            continue
+        if (coverage != 1 or row['kind'] != 'fill' or row['opacity'] != 1
+                or any(opacity != 1 for _, opacity in row['groups'])):
+            return None
+        bounds = row['bounds']
+        size = bounds['width'], bounds['height']
+        radii = row['radii']
+        if isinstance(radii, (tuple, list)) and len(set(radii)) != 1:
+            return None
+        radius = min(_radius(row), min(size) * .5)
+        alpha = struct.pack('<f', row['alpha'])
+        shape = (bounds['x'], bounds['y'], *size, radius)
+        if row['alpha'] == 1:
+            if row['color'] != (1, 1, 1):
+                return None
+            break
+        if row['color'] != (0, 0, 0):
+            return None
+        stack.append((alpha, shape))
+    else:
+        return None
+    opacities = tuple(alpha for alpha, _ in stack)
+    if opacities not in ((_HALF_BLACK,), (_HALF_BLACK, _ACTIVE_BLACK)):
+        return None
+    return shape, tuple(stack)
+
+
+def flat_black_fill_bytes(sides):
+    """Exact interior RGB8 encodings for the supported opaque/black fill stack."""
+    if any(side['variable'] or not side['active'] or side['active'][-1]['alpha'] != .5 for side in sides):
+        return None
+    web, native = map(_flat_black_stack, sides)
+    if web is None or web != native:
+        return None
+    # A 4% black fill makes the opaque white backing 245 in both paths.
+    # Chromium N32 then truncates the half-black write. D3D12 BGRA8
+    # resolves the half code upward, as measured over all 256 backdrops.
+    backing = 245 if len(web[1]) == 2 else 255
+    return (backing // 2,) * 3, ((backing + 1) // 2,) * 3
+
+
 def _isolated_opacity_stacks(rows, side, dpr, split_coverage=False):
     for shadow, fill in zip(rows, rows[1:]):
         if (shadow['kind']!='shadow' or fill['kind']!='fill' or fill['opacity']!=1
