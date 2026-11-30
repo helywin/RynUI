@@ -177,6 +177,14 @@ class LayeredTests(unittest.TestCase):
         glyph['clips']=[box(0,10,4,1/2)]
         self.assertTrue(_glyph_in_sampled_region(glyph,(0,15,6,17),1.5))
         self.assertFalse(_glyph_in_sampled_region(glyph,(6,15,12,17),1.5))
+        glyph=dict(bounds=box(0,8,4,4),clips=[box(0,8,4,4)],
+                   native_glyph_mask=(GlyphWitness(0,0,2,2,bytes((255,0,0,0))),1,9))
+        self.assertTrue(_glyph_in_sampled_region(glyph,(0,8,4,10),1))
+        self.assertFalse(_glyph_in_sampled_region(glyph,(0,10,4,12),1))
+        glyph['clips']=[box(2,8,2,4)]
+        self.assertFalse(_glyph_in_sampled_region(glyph,(0,8,4,12),1))
+        glyph.pop('native_glyph_mask')
+        self.assertTrue(_glyph_in_sampled_region(glyph,(0,8,4,12),1))
 
     def test_web_button_paint_snaps_without_changing_actual_layout(self):
         _,_,_,web,_,_,origins=synthetic()

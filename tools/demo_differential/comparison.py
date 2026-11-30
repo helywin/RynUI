@@ -385,7 +385,16 @@ def _glyph_in_sampled_region(row, box, dpr):
         top=max(top,math.ceil(rect['y']*dpr-.5))
         right=min(right,math.ceil((rect['x']+rect['width'])*dpr-.5))
         bottom=min(bottom,math.ceil((rect['y']+rect['height'])*dpr-.5))
-    return left<right and top<bottom
+    if left>=right or top>=bottom:
+        return False
+    support=row.get('native_glyph_mask')
+    if support is None:
+        return True
+    mask,x,y=support
+    # The submitted quad includes transparent atlas padding. A context tile
+    # that only intersects that padding cannot independently witness ink.
+    return any(mask.at(px-x,py-y) for py in range(max(top,y),min(bottom,y+mask.height))
+               for px in range(max(left,x),min(right,x+mask.width)))
 
 
 _PAINT_BIN_PHYSICAL_PX = 32
