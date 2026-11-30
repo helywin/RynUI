@@ -17,7 +17,7 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
                                           _matches_soft_shadow_rgb,_empty_select_compositor_caret,_hard_paint_gates,
                                           _clip_intersection,_tiled_target_clips,_glyph_in_sampled_region,
                                           _witnessed_black_glyph_over_tint,_opaque_fill_encoding,_flat_opacity_fill,
-                                          _opacity_fill_under_svg_guard,_white_ink_opacity_rgb8)
+                                          _opacity_fill_under_svg_guard,_white_ink_opacity_rgb8,_glyph_witness_endpoints)
 from demo_differential.calibration import CAPS
 from demo_differential.adapters import RunError
 from demo_differential.color_metrics import in_contribution_domain
@@ -74,6 +74,18 @@ def synthetic():
 
 
 class LayeredTests(unittest.TestCase):
+    def test_glyph_witness_tracks_a_fixed_overlay_and_rejects_an_unknown_foreground(self):
+        fill = dict(kind='fill', groups=[], color=(1, 1, 1), alpha=1, opacity=1)
+        glyph = dict(kind='glyph', groups=[], color=(0, 0, 0), alpha=.22, opacity=1)
+        caret = dict(glyph, kind='caret')
+        lower, upper = _glyph_witness_endpoints([fill, glyph, caret], [1., 1., 1.], [1], 1)
+        for channel in lower:
+            self.assertAlmostEqual(channel, .78)
+        for channel in upper:
+            self.assertAlmostEqual(channel, .78 * .78)
+        self.assertIsNone(_glyph_witness_endpoints([fill, glyph, caret], [1., 1., 1.], [1, 2], 1))
+        self.assertEqual(_glyph_witness_endpoints([fill, glyph], [1., 1.], [1], 1), ((1., 1., 1.), None))
+
     def test_stationary_white_svg_encodes_both_blends_at_actual_mask_coverage(self):
         encoding = ((22, 119, 255), struct.pack('<f', .65))
         support = (GlyphWitness(0, 0, 2, 1, bytes((21, 0))), 3, 7)

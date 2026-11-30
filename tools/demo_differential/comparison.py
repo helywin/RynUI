@@ -1416,6 +1416,20 @@ def _same_glyph_interface(first,second):
     return identity(a)==identity(b)
 
 
+def _glyph_witness_endpoints(layers, coverages, variable, position):
+    # An unknown layer in front can change this pixel independently of the
+    # glyph. Its joint contribution is checked separately below.
+    if any(index > position for index in variable):
+        return None
+    if _isolated_opacity_interface(layers,coverages,variable) or any(coverages[position+1:]):
+        # Even a fixed translucent overlay changes both ends of the witness.
+        return tuple(_paint_endpoints(layers,coverages,[position]))
+    lower = _composite_point(layers[:position],coverages[:position])
+    if _two_translucent_black_writes(layers,coverages,variable):
+        lower = tuple(round(channel*255)/255 for channel in lower)
+    return lower, None
+
+
 def _glyph_samples_at_pixel(side,priors,point,dpr):
     from .glyph_witness import encoded_coverage,mask_identity,scenario_ink_byte
     pairs=[];coverages=side['coverages'].copy()
@@ -2027,16 +2041,10 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                     if row['kind']!='glyph' or any(active[i]['kind'] in ('glyph','caret') and
                         not _same_glyph_interface(row,active[i]) for i in variable if i!=position):continue
                     if any(coverages[i]>0 and active[i]['alpha']*active[i]['opacity']>=1 for i in range(position+1,len(active))):continue
+                    endpoints=_glyph_witness_endpoints(active,coverages,variable,position)
+                    if endpoints is None:continue
                     if glyph_priors is None:raise RunError(3,'calibration','independent actual SFNT outline priors unavailable')
-                    if _isolated_opacity_interface(active,coverages,variable):
-                        # Applying the group's alpha to a white glyph changes
-                        # its visible contrast against the composed backing.
-                        below,upper=_paint_endpoints(active,coverages,variable)
-                    else:
-                        below=_composite_point(active[:position],coverages[:position])
-                        if _two_translucent_black_writes(active,coverages,variable):
-                            below=tuple(round(channel*255)/255 for channel in below)
-                        upper=None
+                    below,upper=endpoints
                     witness=_glyph_witness_gate(row,point,dpr,glyph_priors,below,observed,upper=upper)
                     if witness is not None:
                         glyph_witnesses[row['identity']]=glyph_witnesses.get(row['identity'],0)+1
