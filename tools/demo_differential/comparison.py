@@ -1663,8 +1663,8 @@ def _glyph_witness_endpoints(layers, coverages, variable, position):
     # glyph. Its joint contribution is checked separately below.
     if any(index > position for index in variable):
         return None
-    if _isolated_opacity_interface(layers,coverages,variable) or any(coverages[position+1:]):
-        # Even a fixed translucent overlay changes both ends of the witness.
+    if any(opacity!=1 for _,opacity in layers[position]['groups']) or any(coverages[position+1:]):
+        # Recompose the actual group and fixed overlays at both coverage endpoints.
         return tuple(_paint_endpoints(layers,coverages,[position]))
     lower = _composite_point(layers[:position],coverages[:position])
     if _two_translucent_black_writes(layers,coverages,variable):

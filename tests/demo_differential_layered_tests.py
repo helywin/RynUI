@@ -101,6 +101,18 @@ class LayeredTests(unittest.TestCase):
         self.assertIsNone(_glyph_witness_endpoints([fill, glyph, caret], [1., 1., 1.], [1, 2], 1))
         self.assertEqual(_glyph_witness_endpoints([fill, glyph], [1., 1.], [1], 1), ((1., 1., 1.), None))
 
+    def test_grouped_glyph_witness_uses_group_opacity_over_external_backing(self):
+        fill = dict(kind='fill', groups=[], color=(1, 1, 1), alpha=1, opacity=1)
+        glyph = dict(kind='glyph', groups=[('preview', .25)], color=(0, 0, 0), alpha=.88, opacity=1)
+        lower, upper = _glyph_witness_endpoints([fill, glyph], [1., 1.], [1], 1)
+        self.assertEqual(lower, (1., 1., 1.))
+        for channel in upper:
+            self.assertAlmostEqual(channel, .78)
+        glyph['groups'].insert(0, ('outer', .5))
+        _, upper = _glyph_witness_endpoints([fill, glyph], [1., 1.], [1], 1)
+        for channel in upper:
+            self.assertAlmostEqual(channel, .89)
+
     def test_stationary_white_svg_encodes_both_blends_at_actual_mask_coverage(self):
         encoding = ((22, 119, 255), struct.pack('<f', .65))
         support = (GlyphWitness(0, 0, 2, 1, bytes((21, 0))), 3, 7)
