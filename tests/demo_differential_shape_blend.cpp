@@ -135,7 +135,7 @@ std::vector<ShapeBlendSample> shape_blend_samples(const ShapeBlendSource& source
     }
     draw_web(bitmap, source);
     SkBitmap web_fill;
-    if (isolated) {
+    if (isolated && !source.isolated_solid_fill) {
         if (!web_fill.tryAllocPixels(web_info)) {
             throw std::runtime_error("isolated fill source could not allocate its bounded raster");
         }
@@ -148,6 +148,8 @@ std::vector<ShapeBlendSample> shape_blend_samples(const ShapeBlendSource& source
         canvas.drawRect(shape.rect(), paint);
     }
     const bool focus = source.border && source.border->outline_offset > 0;
+    const auto blend_fill = source.split_fill ? over_rgb8_split : over_rgb8;
+    const auto blend_border = source.split_border ? over_rgb8_split : over_rgb8;
     const unsigned opacity_scale = 1 + static_cast<unsigned>(source.isolated_opacity * 255);
     std::vector<ShapeBlendSample> different;
     for (std::uint32_t y = 0; y < source.height; ++y) {
@@ -185,9 +187,9 @@ std::vector<ShapeBlendSample> shape_blend_samples(const ShapeBlendSource& source
                 const auto pixel = *bitmap.getAddr32(static_cast<int>(x), static_cast<int>(y));
                 const auto web_background = 255 - SkColorGetA(pixel) * opacity_scale / 256;
                 const auto native_alpha =
-                    source.isolated_solid_fill ? over_rgb8_split(255, shadow_alpha, fill_alpha) : shadow_alpha;
+                    source.isolated_solid_fill ? blend_fill(255, shadow_alpha, fill_alpha) : shadow_alpha;
                 const auto background_term = 255 - native_alpha * double(source.isolated_opacity);
-                if (!source.split_fill && half_code(background_term)) {
+                if (!source.split_fill && !source.isolated_solid_fill && half_code(background_term)) {
                     continue;
                 }
                 // The split UNORM path quantizes the foreground and its alpha
@@ -202,7 +204,7 @@ std::vector<ShapeBlendSample> shape_blend_samples(const ShapeBlendSource& source
                 for (std::size_t i = 0; i < sample.native.size(); ++i) {
                     auto source_byte = over_rgb8(source.shadow_color[i], 0, shadow_alpha);
                     if (source.isolated_solid_fill) {
-                        source_byte = over_rgb8_split(source.fill_color[i], source_byte, fill_alpha);
+                        source_byte = blend_fill(source.fill_color[i], source_byte, fill_alpha);
                     }
                     const auto source_term = source_byte * double(source.isolated_opacity);
                     const auto scaled_source = source.split_fill
@@ -230,8 +232,6 @@ std::vector<ShapeBlendSample> shape_blend_samples(const ShapeBlendSource& source
             bool adjacent_codes = true;
             for (std::size_t i = 0; i < sample.native.size(); ++i) {
                 const auto shadowed = over_rgb8(source.shadow_color[i], 255, shadow_alpha);
-                const auto blend_fill = source.split_fill ? over_rgb8_split : over_rgb8;
-                const auto blend_border = source.split_border ? over_rgb8_split : over_rgb8;
                 // Native focus paints the outline before the fill. Both
                 // writes retain their selected UNORM8 encoding in that order.
                 const auto output =

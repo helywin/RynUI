@@ -369,6 +369,23 @@ class RoundedBlendWitnessTests(unittest.TestCase):
                                split_coverage=True, isolated_opacity=True)
         self.assertFalse(fallback)
 
+    def test_combined_opacity_group_requires_the_observed_coverage_and_opacity_domain(self):
+        web, native = (hard_shadow_stack(side)[:2] for side in ('web', 'native'))
+        for rows, side in ((web, 'web'), (native, 'native')):
+            shadow, fill = rows
+            shadow.update(offset=[0, 2], spread=0, knockout=side == 'web', groups=[(side, .65)])
+            fill.update(bounds=shadow['bounds'], radii=shadow['radii'], groups=shadow['groups'],
+                        color=(64/255, 150/255, 1))
+        web[1]['opacity_surface_extent'] = [260, 34]
+        self.assertEqual(len(list(_isolated_opacity_stacks(web, 'web', 1.5))), 1)
+        full = list(_isolated_opacity_stacks(web, 'web', 1.5, d3d12_rounded_rgb8=True))[-1][0][0]
+        self.assertEqual(full[2:7], (390, 48, 9, 0, 1.5))
+        self.assertEqual(full[15:17], (False, False))
+        self.assertEqual(full[18:], (1, False, True))
+        self.assertEqual(full, list(_isolated_opacity_stacks(native, 'native', 1.5, d3d12_rounded_rgb8=True))[-1][0][0])
+        web[0]['groups'] = web[1]['groups'] = [('web', .75)]
+        self.assertEqual(len(list(_isolated_opacity_stacks(web, 'web', 1.5, d3d12_rounded_rgb8=True))), 1)
+
     def test_focus_blend_requires_the_observed_order_on_each_side(self):
         def focused(side):
             shadow, fill, line = hard_shadow_stack(side)

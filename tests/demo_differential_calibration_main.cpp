@@ -368,6 +368,7 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
         const auto extent_y = isolated ? bounds.height + offset.y : std::ceil(bounds.y + bounds.height + guard);
         const bool isolated_extent = integer_body && bounds.x == 0 && bounds.y == 0 && width == 0 && offset.x == 0 &&
                                      offset.y > 0 && !split_border && !focus && translucent_caster;
+        const bool combined_group = isolated_opacity == .65F && caster_inset == 1.5F;
         require(extent_x <= 512 && extent_y <= 512 && width >= 0 &&
                     (isolated ? isolated_extent : bounds.x >= guard && bounds.y >= guard) && isolated_opacity >= 0 &&
                     isolated_opacity < 1 && width <= 16 && radius > width &&
@@ -378,7 +379,7 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
                     (fill_alpha == 1 || (translucent_fill && opaque_stroke && !focus && !isolated &&
                                          ((split_border && split_fill) || fractional_stroke))) &&
                     (!native_fill_centerline || translucent_fill) &&
-                    (!isolated_solid_fill || (isolated && split_fill && fill_alpha == 1)) &&
+                    (!isolated_solid_fill || (isolated && (split_fill || combined_group) && fill_alpha == 1)) &&
                     (!independent_outline || (opaque_stroke && !focus && !isolated && fill_alpha == 1)) &&
                     (!hard_backdrop || backdrop_geometry) &&
                     (!split_border || split_focus || (integer_stroke && (translucent_caster || translucent_fill))) &&

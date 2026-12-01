@@ -113,7 +113,7 @@ def flat_black_fill_bytes(sides):
     return (backing // 2,) * 3, ((backing + 1) // 2,) * 3
 
 
-def _isolated_opacity_stacks(rows, side, dpr, split_coverage=False):
+def _isolated_opacity_stacks(rows, side, dpr, split_coverage=False, d3d12_rounded_rgb8=False):
     for shadow, fill in zip(rows, rows[1:]):
         if (shadow['kind']!='shadow' or fill['kind']!='fill' or fill['opacity']!=1
                 or fill['alpha']!=1 or len(fill['groups'])!=1):
@@ -144,7 +144,8 @@ def _isolated_opacity_stacks(rows, side, dpr, split_coverage=False):
         alpha=struct.unpack('<f',struct.pack('<f',shadow['alpha']))[0]
         spec=(0,0,w,h,radius,0,dpr,0,alpha,shadow_color,(0,0,0),(0,0,0),0,oy,0,False,split_coverage,opacity)
         yield (spec,round(x),round(y)),(shadow,fill)
-        if split_coverage and (fill_color := _rgb8(fill['color'])) is not None:
+        d3d12_combined = d3d12_rounded_rgb8 and dpr == 1.5 and struct.pack('<f', opacity) == struct.pack('<f', .65)
+        if (split_coverage or d3d12_combined) and (fill_color := _rgb8(fill['color'])) is not None:
             # Both independently observed stacks must agree on the fill color
             # to reconstruct the entire isolated surface.
             solid = spec[:11] + (fill_color,) + spec[12:] + (1, False, True)
@@ -432,7 +433,7 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
         for key, layers in _stacks(rows, side, dpr, split_coverage, fractional_outline, outline_controls):
             paired.setdefault(key, {}).setdefault(side, []).append(layers)
         if isolated_opacity:
-            for key,layers in _isolated_opacity_stacks(rows,side,dpr,split_coverage):
+            for key,layers in _isolated_opacity_stacks(rows,side,dpr,split_coverage,d3d12_rounded_rgb8=fractional_outline):
                 paired.setdefault(key,{}).setdefault(side,[]).append(layers)
     valid = {key: (sides['web'][0], sides['native'][0]) for key, sides in paired.items()
              if len(sides) == 2 and all(len(value) == 1 for value in sides.values())}
