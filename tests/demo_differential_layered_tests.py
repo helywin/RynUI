@@ -17,7 +17,8 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
                                           _matches_soft_shadow_rgb,_empty_select_compositor_caret,_hard_paint_gates,
                                           _clip_intersection,_tiled_target_clips,_glyph_in_sampled_region,
                                           _witnessed_black_glyph_over_tint,_opaque_fill_encoding,_flat_opacity_fill,
-                                          _opacity_fill_under_svg_guard,_white_ink_opacity_rgb8,_glyph_witness_endpoints)
+                                          _opacity_fill_under_svg_guard,_white_ink_opacity_rgb8,_glyph_witness_endpoints,
+                                          _possibly_solid_glyph_ink)
 from demo_differential.calibration import CAPS
 from demo_differential.adapters import RunError
 from demo_differential.color_metrics import in_contribution_domain
@@ -74,6 +75,20 @@ def synthetic():
 
 
 class LayeredTests(unittest.TestCase):
+    def test_paired_text_color_core_uses_solid_coverage_not_composited_brightness(self):
+        web_mask = (GlyphWitness(0, 0, 3, 1, bytes((250, 255, 249))), 3, 7)
+        native_mask = (GlyphWitness(0, 0, 3, 1, bytes((250, 255, 255))), 3, 7)
+        web = dict(web_glyph_mask=web_mask)
+        native = dict(native_glyph_mask=native_mask)
+        sides = [dict(variable=[0], active=[row]) for row in (web, native)]
+        self.assertFalse(_possibly_solid_glyph_ink(sides, 3, 7))
+        self.assertTrue(_possibly_solid_glyph_ink(sides, 4, 7))
+        self.assertFalse(_possibly_solid_glyph_ink(sides, 5, 7))
+        web['web_glyph_alternates'] = [(GlyphWitness(0, 0, 1, 1, bytes((255,))), 5, 7)]
+        self.assertTrue(_possibly_solid_glyph_ink(sides, 5, 7))
+        del native['native_glyph_mask']
+        self.assertTrue(_possibly_solid_glyph_ink(sides, 3, 7))
+
     def test_glyph_witness_tracks_a_fixed_overlay_and_rejects_an_unknown_foreground(self):
         fill = dict(kind='fill', groups=[], color=(1, 1, 1), alpha=1, opacity=1)
         glyph = dict(kind='glyph', groups=[], color=(0, 0, 0), alpha=.22, opacity=1)

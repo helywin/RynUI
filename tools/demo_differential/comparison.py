@@ -1667,6 +1667,23 @@ def _witnessed_glyph_rounding(sides,basis,observations,priors,point,dpr):
     return tuple(round(value*255) for value in web_rgb)
 
 
+def _possibly_solid_glyph_ink(sides, x, y):
+    """Use the same full-coverage ink core as the independent controls."""
+    if any(len(side['variable']) != 1 for side in sides):
+        return True
+    web, native = (side['active'][side['variable'][0]] for side in sides)
+    web_mask = web.get('web_glyph_mask')
+    native_mask = native.get('native_glyph_mask')
+    if web_mask is None or native_mask is None:
+        return True
+    mask, left, top = native_mask
+    if mask.at(x-left, y-top) != 255:
+        return False
+    # Retain the color check if an independently admitted Web phase can be solid.
+    return any(mask.at(x-left, y-top) == 255
+               for mask, left, top in (web_mask, *web.get('web_glyph_alternates', ())))
+
+
 def _witnessed_svg_rounding(sides,observed,masks,point,dpr,placements,*,tinted_framebuffer=False):
     from .formal_icon_source import single_path_for_glyph
     from .glyph_witness import quarter_icon_key,scenario_origin,verified_quarter_icon_tie
@@ -2203,7 +2220,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 _,first,second,uncertainty=paired_planes[row['identity']]
                 first[index],second[index]=values
                 if reference_uncertainty is not None:uncertainty[index]=reference_uncertainty
-                if row['kind'] in ('glyph','caret') and min(values)>=.98:
+                if row['kind'] in ('glyph','caret') and min(values)>=.98 and _possibly_solid_glyph_ink(sides,x,y):
                     error=rgb8_delta_e00(*paint_pixels)
                     if error>thresholds['color.text_interior_delta_e00']:fail('typography','high contrast glyph/caret interior color differs',pixel=point,actual=error)
         if sides[0]['variable'] or sides[1]['variable']:
