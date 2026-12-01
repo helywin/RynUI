@@ -216,6 +216,32 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         sides[1]['active'][2] = dict(shadow)
         self.assertIsNone(_encoded_white_popup(sides,pair,2,1))
 
+    def test_soft_shadow_replays_an_entire_straight_border_pixel(self):
+        from demo_differential.comparison import _encoded_shadow_over_straight_border
+
+        point = (0,89)
+        web_sample = bytes([1]),1,1,point
+        native_sample = bytes([1]),1,1,point
+        group = object(),3,web_sample,native_sample
+        common = dict(alpha=1,opacity=1,color=(22/255,119/255,1),groups=[])
+        web_border = dict(common, kind='border',radii=(6,)*4,widths=[1]*4,
+                          bounds=dict(x=0,y=68,width=260,height=32))
+        native_border = dict(common, kind='outline',radii=5,width=1,offset_width=0,
+                             bounds=dict(x=1,y=69,width=258,height=30))
+        web_shadow = dict(kind='shadow',bound_shadow_pair=group)
+        native_shadow = dict(web_shadow,native_shadow_sources=((bytes([1]),bytes([0]),bytes([0])),1,1,point))
+        sides = [dict(active=[border,shadow,shadow.copy()]) for border,shadow in
+                 ((web_border,web_shadow),(native_border,native_shadow))]
+        observed = ((21,118,254),(22,119,254))
+        self.assertEqual(_encoded_shadow_over_straight_border(sides,observed,*point),observed[0])
+        self.assertIsNone(_encoded_shadow_over_straight_border(sides,((21,117,254),observed[1]),*point))
+        self.assertIsNone(_encoded_shadow_over_straight_border(sides,(observed[0],(22,119,253)),*point))
+        web_border['clips'] = [dict(x=.25,y=80,width=260,height=12)]
+        self.assertIsNone(_encoded_shadow_over_straight_border(sides,observed,*point))
+        web_border['clips'] = []
+        native_border['radii'] = 12
+        self.assertIsNone(_encoded_shadow_over_straight_border(sides,observed,*point))
+
     def test_translated_outline_needs_observed_source_and_exact_rendered_channels(self):
         web, native = [hard_shadow_stack(side) for side in ('web','native')]
         box = web[0]['bounds']

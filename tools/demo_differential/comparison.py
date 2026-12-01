@@ -23,7 +23,7 @@ from .regions import (crop_rgba, geometry, physical_box, raster_metrics, rect, r
 from .runner_evidence import artifact, metrics
 from .calibration import CAPS, gaussian_rounded_shadow, rounded_distance
 from .pilots import displayed_slot_text
-from .shape_blend_witness import flat_black_fill_bytes, opaque_outline_controls, verified_blend
+from .shape_blend_witness import _rgb8, flat_black_fill_bytes, opaque_outline_controls, verified_blend
 from .shape_witness import ShapeWitnesses, locked_edge_value
 
 LEGACY_DIAGNOSTIC_CAPS = {'geometry.logical_px': .25, 'pixels.max_channel_residual': 0,
@@ -1165,12 +1165,16 @@ def _matches_isolated_shadow_rgb(layers,coverages,variable,observed,x,y,*,key='i
     planes, width, height, shift = source
     if len(planes) != len(layers)-first:
         return False
+    return tuple(observed)==_replay_native_black_shadows(backdrop,planes,width,height,shift,x,y)
+
+
+def _replay_native_black_shadows(backdrop, planes, width, height, shift, x, y):
     for plane in planes:
-        sample = _shadow_alpha_at((plane, width, height, shift), x, y)
+        sample = _shadow_alpha_at((plane,width,height,shift),x,y)
         if sample is None:
-            return False
+            return None
         backdrop = tuple((channel*(255-sample)+127)//255 for channel in backdrop)
-    return tuple(observed)==backdrop
+    return backdrop
 
 
 def _encoded_shadow_pair(sides, observed, x, y):
@@ -1213,6 +1217,65 @@ def _encoded_white_popup(sides, observed, x, y):
         if contrast is None or rgb!=(255-contrast,)*3:
             return None
     return observed[0]
+
+
+def _solid_straight_border(row, x, y, *, web):
+    if (row['kind']!=('border' if web else 'outline') or row['alpha']!=1 or row['opacity']!=1 or
+            any(opacity!=1 for _,opacity in row['groups'])):
+        return None
+    bounds = row['bounds']
+    if web:
+        radii = row['radii']
+        if list(row['widths'])!=[1]*4 or len(set(radii))!=1:
+            return None
+        radius = radii[0]
+    else:
+        if row['width']!=1 or row['offset_width']!=0:
+            return None
+        bounds = _inset(bounds,-1)
+        radius = row['radii']+1
+    def aperture_inside(box):
+        return (box['x']<=x and x+1<=box['x']+box['width'] and
+                box['y']<=y and y+1<=box['y']+box['height'])
+    if not aperture_inside(bounds) or not all(map(aperture_inside,row.get('clips',()))):
+        return None
+    l,t,w,h = (bounds[key] for key in ('x','y','width','height'))
+    if not all(value==int(value) for value in (l,t,w,h,radius)) or not 1<=radius<=min(w,h)*.5:
+        return None
+    vertical = (x in (l,l+w-1) and t+radius<=y and y+1<=t+h-radius)
+    horizontal = (y in (t,t+h-1) and l+radius<=x and x+1<=l+w-radius)
+    return (l,t,w,h,radius,_rgb8(row['color'])) if vertical or horizontal else None
+
+
+def _encoded_shadow_over_straight_border(sides, observed, x, y):
+    if observed[0]==observed[1]:
+        return None
+    backdrops = []
+    groups = []
+    for index,side in enumerate(sides):
+        active = side['active']
+        if not active or (group := active[-1].get('bound_shadow_pair')) is None:
+            return None
+        first = len(active)-1
+        while first>0 and active[first-1].get('bound_shadow_pair') is group:
+            first -= 1
+        if first==0 or len(active)-first>group[1]:
+            return None
+        backdrops.append(_solid_straight_border(active[first-1],x,y,web=index==0))
+        groups.append(group)
+    if groups[0] is not groups[1] or not all(backdrops) or backdrops[0]!=backdrops[1]:
+        return None
+    backdrop = backdrops[0][-1]
+    web_alpha = _shadow_alpha_at(groups[0][2],x,y)
+    native = sides[1]['active'][-1].get('native_shadow_sources')
+    if backdrop is None or web_alpha is None or not native or len(native[0])!=groups[0][1]:
+        return None
+    # A source can be outside the analytic support list at this pixel. The
+    # registered group still has the complete compositor and native masks.
+    # Replaying every submitted shadow preserves the actual order and tails.
+    web_codes = tuple(channel*(256-web_alpha)//256 for channel in backdrop)
+    native_codes = _replay_native_black_shadows(backdrop,*native,x,y)
+    return observed[0] if (web_codes,native_codes)==observed else None
 
 
 def _opaque_white_border_box(layers):
@@ -2530,7 +2593,10 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             # verified pair already proves the exact encoded source order.
             for side in domain_failures:
                 fail('visual','visible contributions violate actual source-over order/opacity domain',side=side,pixel=point)
-        if (same_shadow := _encoded_shadow_pair(sides, (a, b), x, y)) is not None:
+        same_shadow = _encoded_shadow_pair(sides,(a,b),x,y)
+        if same_shadow is None and dpr==1:
+            same_shadow = _encoded_shadow_over_straight_border(sides,(a,b),x,y)
+        if same_shadow is not None:
             a=b=same_shadow
             verified_shadow_encoding_pixels+=1
         if svg_masks and (same:=_witnessed_svg_rounding(
