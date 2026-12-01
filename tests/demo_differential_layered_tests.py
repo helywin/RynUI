@@ -574,6 +574,34 @@ class LayeredTests(unittest.TestCase):
         web['web_glyph_alternates']=((other,0,0),)
         self.assertIsNone(_tinted_raster_ink_codes(sides,priors,(.5,.5),1,'directwrite-3x1'))
 
+    def test_popup_option_ink_requires_an_opaque_same_group_fill_under_the_tint(self):
+        phase=dict(font=dict(sha256='font',face_index=0,logical_pixel_size=14),display_scale=1,
+                   phase=0,padding=0,bearing_x=0,bearing_y=0,coverage_width=1,coverage_height=1)
+        mask=GlyphWitness(0,0,1,1,bytes([223]))
+        priors={'scenario_masks':('fontations-skia-a8',{mask_identity('桌',phase):mask})}
+        point=(8.5,7.5)
+        opaque=dict(kind='fill',color=(1,)*3,alpha=1,opacity=1,bounds=box(0,0,48,32),radii=(8,)*4,clips=[])
+        ink=dict(kind='glyph',color=(0,)*3,alpha=.88,opacity=1,bounds=box(8,7,1,1))
+        web=dict(ink,web_glyph_mask=(mask,8,7),outline_source=dict(actual_font_sha256='font',content='桌'))
+        native=dict(ink,glyph_source=(dict(content='桌'),dict(atlas_source=phase,byte_begin=0,byte_end=3)))
+        sides=[]
+        for glyph,groups in ((web,[('popup',1)]),(native,[])):
+            backdrop=dict(opaque,groups=groups)
+            tint=dict(backdrop,color=(0,)*3,alpha=.04,bounds=box(4,4,40,24),radii=(4,)*4)
+            hidden=dict(opaque,groups=[],color=(1,0,0))
+            sides.append(dict(active=[hidden,backdrop,tint,dict(glyph,groups=groups)],variable=[3],coverages=[1]*4))
+        def observed():
+            return _tinted_raster_ink_codes(sides,priors,point,1,'fontations-skia-a8')
+        self.assertEqual(observed(),((63,)*3,(62,)*3))
+
+        backdrop,tint,ink = sides[0]['active'][-3:]
+        for tail in ([dict(backdrop,alpha=.99),tint,ink],
+                     [backdrop,dict(tint,clips=[box(8.25,4,24,16)]),ink],
+                     [backdrop,tint,dict(ink,groups=[('outer',1)])],
+                     [backdrop,tint,dict(ink,web_glyph_alternates=((GlyphWitness(0,0,1,1,bytes([224])),8,7),))]):
+            sides[0]['active'][-3:] = tail
+            self.assertIsNone(observed())
+
     def test_color_coverage_uses_the_observed_canonical_a8_luminance(self):
         color=tuple(channel/255 for channel in (250,173,20))
         self.assertEqual(encoded_coverage(128,color,'directwrite-3x1'),164/255)

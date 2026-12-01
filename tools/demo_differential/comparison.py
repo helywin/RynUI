@@ -2121,19 +2121,45 @@ def _witnessed_black_glyph_over_tint(sides,samples,observations,point,dpr):
     return expected[1] if expected==tuple(observations) else None
 
 
+def _opaque_popup_ink_sides(sides, point):
+    x,y = (math.floor(value) for value in point)
+    visible = []
+    for side in sides:
+        rows,coverage = side['active'][-3:],side['coverages'][-3:]
+        if len(rows)!=3 or coverage[:2]!=[1,1]:
+            return None
+        fill,tint,ink = rows
+        if (fill['color']!=(1,)*3 or tint['kind']!='fill' or tint['color']!=(0,)*3 or
+                fill['groups']!=tint['groups'] or tint['groups']!=ink['groups'] or
+                not opaque_pixel_fill(fill,coverage[0],x,y,1) or not pixel_inside_fill(tint,x,y,1)):
+            return None
+        visible.append(dict(active=rows,coverages=coverage,variable=[2]))
+    return visible
+
+
 def _tinted_raster_ink_codes(sides,priors,point,dpr,rasterizer):
     if rasterizer is None or not priors or (priors.get('scenario_masks') or (None,))[0]!=rasterizer:
         return None
-    if any(len(side['variable'])!=1 or not 2<=len(side['active'])<=3 or
+    if any(side['variable']!=[len(side['active'])-1] or len(side['active'])<2 or
            side['active'][-1]['kind']!='glyph' or side['active'][-1]['color']!=(0,0,0) for side in sides):
         return None
     tint, ink = sides[0]['active'][-2:]
     materials = struct.pack('<2f', tint['alpha'] * tint['opacity'], ink['alpha'] * ink['opacity'])
     # These material pairs have independently checked text masks and platform
     # color encodings. Other pairs stay in the calibrated color/coverage path.
-    isolated = materials == struct.pack('<2f', .04, .88) and _same_isolated_tint_surface(tint, ink)
-    if not isolated and materials not in (struct.pack('<2f', .04, .25), struct.pack('<2f', .06, .88)):
-        return None
+    active_option = materials == struct.pack('<2f', .04, .88)
+    popup = (_opaque_popup_ink_sides(sides,point)
+             if active_option and dpr==1 and rasterizer=='fontations-skia-a8' else None)
+    if popup is not None:
+        # The white popup fill has made this pixel opaque within the group.
+        # Earlier material cannot contribute to the tint or glyph encoding.
+        sides = popup
+    else:
+        isolated = active_option and _same_isolated_tint_surface(tint, ink)
+        if not isolated and materials not in (struct.pack('<2f', .04, .25), struct.pack('<2f', .06, .88)):
+            return None
+        if any(len(side['active'])>3 for side in sides):
+            return None
     samples=[_glyph_samples_at_pixel(side,priors,point,dpr) for side in sides]
     if any(sample is None for sample in samples):
         return None
