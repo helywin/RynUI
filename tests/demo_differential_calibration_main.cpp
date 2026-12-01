@@ -2,6 +2,7 @@
 #include "gallery_demo_json.hpp"
 #include "gallery_demo_protocol.hpp"
 #include "demo_differential_control_geometry.hpp"
+#include "graphics/scene_composition.hpp"
 #include "icons/bundled_icon_catalog.hpp"
 #include "renderer/common/scene_resources.hpp"
 #include "renderer/sdl/scene_renderer.hpp"
@@ -1058,6 +1059,23 @@ struct Board final {
             auto& fields = std::get<Json::Object>(observation.value);
             bind_source(std::get<Json::Object>(fields.at("source").value));
         }
+        if (request.contains("opacity_palette")) {
+            require(request.at("opacity_palette").boolean() && metrics.display_scale == 1.5F &&
+                        request.at("panels").array().empty() && order.commands().size() == 1 &&
+                        order.commands().front().kind == SceneDrawKind::quad &&
+                        order.commands().front().first_instance == 0 && order.commands().front().instance_count == 256,
+                    "invalid fixed opacity palette");
+            auto program = std::make_shared<SceneCompositionProgram>();
+            program->scene_revision = order.revision();
+            program->requests.push_back({.owner = nodes.create_root(),
+                                         .hard_clip = {0, 0, 1280, 900},
+                                         .activation = .65F,
+                                         .opacity_group = true});
+            program->operations = {{SceneCompositionOpKind::BeginMaskedGroup, 0, 0, 0},
+                                   {SceneCompositionOpKind::DrawRange, 0, 1, 0},
+                                   {SceneCompositionOpKind::EndMaskedGroup, 0, 0, 0}};
+            order.set_composition(std::move(program));
+        }
         require(resources.synchronize(
                     {&quads, text.atlas(), text.glyph_scene().instances(), &effects, metrics, nullptr, &order}),
                 "control common resource upload failed");
@@ -1255,55 +1273,68 @@ int main(int argc, char** argv) {
                                                 {"dpr", e.scene_metrics.display_scale}}},
                 {"color_profile", "native-encoded-SDR"},
                 {"alpha", "premultiplied"}};
-            write_json(
-                output / ("stream-" + std::to_string(index) + ".json"),
-                Json::Object{
-                    {"schema_version", 1},
-                    {"calibration_kind", "pilot-independent-v1"},
-                    {"side", "native"},
-                    {"nonce", request.at("nonce").string() + "-" + std::to_string(index)},
-                    {"process_nonce", process_nonce},
-                    {"process", Json::Object{{"pid", static_cast<std::int64_t>(process_id)},
-                                             {"launch_id", launch_id},
-                                             {"started_ticks", static_cast<std::int64_t>(process_started)},
-                                             {"ancestry", process_ancestry(process_id)}}},
-                    {"request_sha256", request_sha256},
-                    {"sample_ordinal", index},
-                    {"snapshot_sha256", before},
-                    {"snapshot_json",
-                     Json{Json::Object{{"controls", board.observations}, {"commands", board.draw_commands()}}}.dump()},
-                    {"board", request.at("board")},
-                    {"fault", request.at("fault")},
-                    {"restart", request.at("restart")},
-                    {"provenance",
-                     Json::Object{{"binding", request.at("binding")},
-                                  {"source", gallery_demo_native_build_manifest()},
-                                  {"shape_rasterizer", renderer.locked_coverage() ? "skia-rounded-coverage" : "shader"},
-                                  {"locked_coverage_draws", integer(mask_draws)},
-                                  {"backend", driver},
-                                  {"preset", RYNUI_CONTROL_PRESET},
-                                  {"toolchain", RYNUI_CONTROL_TOOLCHAIN},
-                                  {"configuration", RYNUI_CONTROL_CONFIGURATION},
-                                  {"shader", renderer.shader_format()},
+            Json::Object result{
+                {"schema_version", 1},
+                {"calibration_kind", "pilot-independent-v1"},
+                {"side", "native"},
+                {"nonce", request.at("nonce").string() + "-" + std::to_string(index)},
+                {"process_nonce", process_nonce},
+                {"process", Json::Object{{"pid", static_cast<std::int64_t>(process_id)},
+                                         {"launch_id", launch_id},
+                                         {"started_ticks", static_cast<std::int64_t>(process_started)},
+                                         {"ancestry", process_ancestry(process_id)}}},
+                {"request_sha256", request_sha256},
+                {"sample_ordinal", index},
+                {"snapshot_sha256", before},
+                {"snapshot_json",
+                 Json{Json::Object{{"controls", board.observations}, {"commands", board.draw_commands()}}}.dump()},
+                {"board", request.at("board")},
+                {"fault", request.at("fault")},
+                {"restart", request.at("restart")},
+                {"provenance",
+                 Json::Object{{"binding", request.at("binding")},
+                              {"source", gallery_demo_native_build_manifest()},
+                              {"shape_rasterizer", renderer.locked_coverage() ? "skia-rounded-coverage" : "shader"},
+                              {"locked_coverage_draws", integer(mask_draws)},
+                              {"backend", driver},
+                              {"preset", RYNUI_CONTROL_PRESET},
+                              {"toolchain", RYNUI_CONTROL_TOOLCHAIN},
+                              {"configuration", RYNUI_CONTROL_CONFIGURATION},
+                              {"shader", renderer.shader_format()},
 #if defined(_WIN32)
-                                  {"platform", "windows"},
+                              {"platform", "windows"},
 #else
-                                  {"platform", "linux"},
+                              {"platform", "linux"},
 #endif
-                                  {"metrics", Json::Object{{"logical_width", window.logical_width()},
-                                                           {"logical_height", window.logical_height()},
-                                                           {"pixel_width", window.pixel_width},
-                                                           {"pixel_height", window.pixel_height},
-                                                           {"dpr", window.display_scale}}},
-                                  {"gpu", Json::Object{{"name", device.name},
-                                                       {"driver_name", device.driver_name},
-                                                       {"driver_version", device.driver_version},
-                                                       {"driver_info", device.driver_info}}},
-                                  {"binary_sha256", gallery_demo_file_sha256(std::filesystem::absolute(argv[0]))}}},
-                    {"capture", capture},
-                    {"submitted_commands", board.draw_commands()},
-                    {"controls", board.observations},
-                    {"complete", true}});
+                              {"metrics", Json::Object{{"logical_width", window.logical_width()},
+                                                       {"logical_height", window.logical_height()},
+                                                       {"pixel_width", window.pixel_width},
+                                                       {"pixel_height", window.pixel_height},
+                                                       {"dpr", window.display_scale}}},
+                              {"gpu", Json::Object{{"name", device.name},
+                                                   {"driver_name", device.driver_name},
+                                                   {"driver_version", device.driver_version},
+                                                   {"driver_info", device.driver_info}}},
+                              {"binary_sha256", gallery_demo_file_sha256(std::filesystem::absolute(argv[0]))}}},
+                {"capture", capture},
+                {"submitted_commands", board.draw_commands()},
+                {"controls", board.observations},
+                {"complete", true}};
+            if (const auto& program = board.order.composition()) {
+                const auto& composition = program->requests.front();
+                Json::Array operations;
+                for (const auto& operation : program->operations) {
+                    operations.emplace_back(Json::Array{integer(static_cast<unsigned>(operation.kind)),
+                                                        integer(operation.first), integer(operation.count),
+                                                        integer(operation.request)});
+                }
+                result.emplace("opacity_palette", Json::Object{{"activation", composition.activation},
+                                                               {"opacity_group", composition.opacity_group},
+                                                               {"clip", rectangle(composition.hard_clip)},
+                                                               {"scene_revision", integer(program->scene_revision)},
+                                                               {"operations", std::move(operations)}});
+            }
+            write_json(output / ("stream-" + std::to_string(index) + ".json"), std::move(result));
         }
         Json::Array alpha_cells;
         for (const auto& cell : request.at("cells").array()) {
@@ -1314,6 +1345,7 @@ int main(int argc, char** argv) {
         Json transparent_request = request;
         std::get<Json::Object>(transparent_request.value)["panels"] = Json::Array{};
         std::get<Json::Object>(transparent_request.value)["cells"] = alpha_cells;
+        std::get<Json::Object>(transparent_request.value).erase("opacity_palette");
         renderer.set_clear_color(Color{0, 0, 0, 0});
         Board transparent(renderer, *runtime.runtime, engine, metrics);
         transparent.build(transparent_request);

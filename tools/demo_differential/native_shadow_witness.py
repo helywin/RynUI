@@ -1,4 +1,4 @@
-"""Hidden D3D12 readback of black shadow apertures over an opaque color."""
+"""Hidden D3D12 readback of shadows and opacity groups over opaque colors."""
 import hashlib
 import math
 import struct
@@ -8,8 +8,8 @@ from .adapters import process
 from .protocol import ProtocolError, read
 
 
-def read_shadow_plane(output, process_dir, request, request_path, manifest, binary, aperture, caster):
-    from .calibration import sha, verify_native_control_geometry
+def read_opaque_control(output, process_dir, request, request_path, manifest, binary):
+    from .calibration import sha
     from .device_metrics import stable_device_metrics
 
     record = read(output / 'stream-0.json')
@@ -37,10 +37,19 @@ def read_shadow_plane(output, process_dir, request, request_path, manifest, bina
             capture.get('fence_completed') is not True or capture.get('readback_id') != capture.get('fence_id') or
             type(capture.get('fence_id')) is not int or capture['fence_id'] <= 0 or
             capture.get('raw') != 'capture-0.rgba' or capture.get('raw_alpha_min') != 255):
-        raise ProtocolError('hidden native shadow readback differs from its launched source or device')
+        raise ProtocolError('hidden native readback differs from its launched source or device')
     raw = (output / 'capture-0.rgba').read_bytes()
     if len(raw) != width*height*4 or hashlib.sha256(raw).hexdigest() != capture.get('raw_sha256'):
-        raise ProtocolError('hidden native shadow RGBA bytes differ from the readback')
+        raise ProtocolError('hidden native RGBA bytes differ from the readback')
+    return record,raw
+
+
+def read_shadow_plane(output, process_dir, request, request_path, manifest, binary, aperture, caster):
+    from .calibration import verify_native_control_geometry
+
+    record,raw = read_opaque_control(output,process_dir,request,request_path,manifest,binary)
+    capture = record['capture']
+    width,height,dpr = (capture[key] for key in ('width','height','dpr'))
     commands = record['submitted_commands']
     if ([command['kind'] for command in commands] != ['quad'] + ['rounded_effect','quad']*len(request['cells']) or
             any(command['instance_count'] != 1 for command in commands)):
@@ -99,3 +108,60 @@ def capture_shadow_plane(manifest, root, binary, caster, radius, shadows, apertu
     request_path.write_bytes(request_bytes(request))
     process([binary,'--request',request_path,'--output',output],work/'process',60,launch_id=launch_id)
     return read_shadow_plane(output,work/'process',request,request_path,manifest,binary,aperture,caster)
+
+
+def capture_opacity_palette(manifest, root, binary):
+    from .calibration import KIND, request_bytes
+
+    launch_id = uuid.uuid4().hex
+    work = root / 'out/demo-differential/native-opacity-palette' / launch_id
+    work.mkdir(parents=True)
+    request_path,output = work/'request.json',work/'output'
+    environment = manifest['environment']
+    capture = environment['native_capture']
+    cells = [dict(identity=f'opacity-{level}',kind='fill',rgb=[level]*3,alpha=1,
+                  rect=dict(x=8+8*(level%16),y=8+8*(level//16),width=8,height=8)) for level in range(256)]
+    request = dict(schema_version=1,calibration_kind=KIND,nonce=uuid.uuid4().hex,process_launch_id=launch_id,
+                   side='native',partition='train',board='train',fault='none',restart=False,repetitions=1,
+                   actual_dpr=1.5,font_files=[],binding=manifest['binding'],cells=cells,panels=[],opacity_palette=True,
+                   clear_rgba=[1]*4,raster_policy=capture['font_raster_policies'][0],shape_rasterizer='skia-rounded-coverage')
+    request_path.write_bytes(request_bytes(request))
+    process([binary,'--request',request_path,'--output',output],work/'process',60,launch_id=launch_id)
+    record,raw = read_opaque_control(output,work/'process',request,request_path,manifest,binary)
+    return opacity_codes(request,record,raw)
+
+
+def opacity_codes(request, record, raw):
+    capture = record['capture']
+    comp = record.get('opacity_palette',{})
+    width = capture['width']
+    dpr = capture['dpr']
+    commands = record['submitted_commands']
+    if (dpr!=1.5 or comp.get('opacity_group') is not True or
+            struct.pack('<f',comp.get('activation',0))!=struct.pack('<f',.65) or
+            comp.get('scene_revision')!=capture['native_receipt']['scene_revision'] or
+            comp.get('clip')!=dict(x=0,y=0,width=1280,height=900) or
+            comp.get('operations')!=[[1,0,0,0],[0,0,1,0],[2,0,0,0]] or len(commands)!=1 or
+            commands[0].get('kind')!='quad' or commands[0].get('first_instance')!=0 or
+            commands[0].get('instance_count')!=256 or len(request['cells'])!=256 or
+            len(record['controls'])!=256 or raw[:4]!=b'\xff'*4):
+        raise ProtocolError('native opacity palette was not drawn in one admitted composition group')
+    result = []
+    for index,(cell,row) in enumerate(zip(request['cells'],record['controls'],strict=True)):
+        source = row['source']
+        if (row.get('kind')!='fill' or row.get('identity')!=cell['identity'] or row.get('rect')!=cell['rect']
+                or source.get('foreground')!=cell['rgb'] or source.get('primitive_index')!=index or
+                source.get('primitive_index_commands')!=[0] or source.get('translation')!=[0,0]
+                or source.get('source_alpha')!=1 or source.get('paint_opacity')!=1 or source.get('radius')!=0
+                or source.get('clip_kind')!='viewport'):
+            raise ProtocolError('native opacity palette color or command differs from its source')
+        x,y = (round((cell['rect'][axis]+4)*dpr) for axis in ('x','y'))
+        at = 4*(y*width+x)
+        pixel = raw[at:at+4]
+        if len(pixel)!=4 or pixel[3]!=255 or raw[at+4:at+8]!=pixel:
+            raise ProtocolError('native opacity palette does not contain its opaque uniform sample')
+        result.append(tuple(pixel[:3]))
+    if (len(result)!=256 or result[0]!=(89,)*3 or result[-1]!=(255,)*3 or
+            any(a>b or b-a>1 for first,second in zip(result,result[1:]) for a,b in zip(first,second,strict=True))):
+        raise ProtocolError('native opacity palette does not match its bounded SDR endpoints')
+    return tuple(result)

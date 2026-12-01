@@ -177,6 +177,7 @@ class ShapeWitnesses:
         self.shadow_opaque = {}
         self.shadow_sources = {}
         self.native_shadow_apertures = {}
+        self.d3d12_opacity_codes = None
         environment = manifest.get('environment', {})
         native = environment.get('native', {})
         capture = environment.get('native_capture', {})
@@ -201,6 +202,13 @@ class ShapeWitnesses:
                            split_coverage=self.split_coverage, isolated_opacity=self.opacity_surface_rgb8,
                            fractional_outline=self.fractional_translucent_outline,
                            outline_controls=self.outline_controls)
+
+    def d3d12_opacity_palette(self):
+        from .native_shadow_witness import capture_opacity_palette
+
+        if self.d3d12_opacity_codes is None:
+            self.d3d12_opacity_codes = capture_opacity_palette(self.manifest, self.root, self.binary)
+        return self.d3d12_opacity_codes
 
     def bind_shadow_groups(self, layers, dpr, *, native_layers=(), native_rasterizer=None, native_origin=None):
         if dpr==1 and self.paired_shadow_rgb8 and native_rasterizer=='skia-rounded-coverage':

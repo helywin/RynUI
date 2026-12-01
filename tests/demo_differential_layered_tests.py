@@ -32,6 +32,13 @@ def box(x=10,y=10,width=40,height=30):
     return dict(x=x,y=y,width=width,height=height)
 
 
+def opacity_palette_fixture():
+    opacity = struct.unpack('<f',struct.pack('<f',.65))[0]
+    codes = [(min(255,round(code*opacity)+89),)*3 for code in range(256)]
+    codes[247] = (249,)*3
+    return tuple(codes)
+
+
 def synthetic():
     target=dict(identity='control',bounds=box(),text=[],icons=[],tokens={
         'backgroundColor':'rgb(255, 255, 255)','borderColor':'rgb(0, 0, 0)',
@@ -139,9 +146,11 @@ class LayeredTests(unittest.TestCase):
         sides = [dict(active=[fill, ink], variable=[1], coverages=[1., 1.])
                  for fill, ink in ((web_fill, path), (native_fill, glyph))]
         self.assertEqual(_white_ink_opacity_rgb8(sides, 3, 7), ((116, 174, 255), (116, 173, 255)))
-        self.assertIsNone(_white_ink_opacity_rgb8(sides, 3, 7, 'directwrite-3x1'))
+        self.assertIsNone(_white_ink_opacity_rgb8(sides, 3, 7, 'directwrite-3x1',
+                                                opacity_palette=opacity_palette_fixture()))
         path['verified_svg_paint_viewport'] = True
-        self.assertEqual(_white_ink_opacity_rgb8(sides, 3, 7, 'directwrite-3x1'),
+        self.assertEqual(_white_ink_opacity_rgb8(sides, 3, 7, 'directwrite-3x1',
+                                               opacity_palette=opacity_palette_fixture()),
                          ((116, 174, 255), (116, 173, 255)))
         self.assertIsNone(_white_ink_opacity_rgb8(sides, 4, 7))
         glyph['groups'] = [('other-group', native_group[1])]
@@ -177,9 +186,17 @@ class LayeredTests(unittest.TestCase):
                           'atlas_source':{'font':{'sha256':'face'}}}))
         sides = [dict(active=[fill,row],variable=[1],coverages=[1,1])
                  for fill,row in ((web_fill,web),(native_fill,native))]
-        self.assertEqual(_white_ink_opacity_rgb8(sides,3,7,'directwrite-3x1'),((145,194,255),(144,194,255)))
-        native_fill['groups'] = [('native',.66)]
+        palette = opacity_palette_fixture()
         self.assertIsNone(_white_ink_opacity_rgb8(sides,3,7,'directwrite-3x1'))
+        self.assertEqual(_white_ink_opacity_rgb8(sides,3,7,'directwrite-3x1',opacity_palette=palette),
+                         ((145,194,255),(144,194,255)))
+        bright_mask = (GlyphWitness(0,0,1,1,bytes([231])),3,7)
+        web['web_glyph_mask'] = bright_mask
+        native['native_glyph_mask'] = bright_mask
+        self.assertEqual(_white_ink_opacity_rgb8(sides,3,7,'directwrite-3x1',opacity_palette=palette)[1],
+                         (249,251,255))
+        native_fill['groups'] = [('native',.66)]
+        self.assertIsNone(_white_ink_opacity_rgb8(sides,3,7,'directwrite-3x1',opacity_palette=palette))
 
     def test_fractional_svg_inline_clip_preserves_unrounded_web_contribution(self):
         from demo_differential.comparison import _web_svg_inline_clip_source
@@ -199,21 +216,24 @@ class LayeredTests(unittest.TestCase):
         receipt = dict(source='Chromium Canvas Path2D',phase_x=.5,phase_y=.5,width=22,height=22,
                        alpha=[17]+[0]*483)
         web['web_svg_inline_clip_source'] = _web_svg_inline_clip_source(viewport,receipt)
-        self.assertEqual(_white_ink_opacity_rgb8(sides,3,7,'directwrite-3x1'),
+        palette = opacity_palette_fixture()
+        self.assertEqual(_white_ink_opacity_rgb8(sides,3,7,'directwrite-3x1',opacity_palette=palette),
                          ((108,169,255),(108,170,255)))
         with self.assertRaises(ProtocolError):
             _web_svg_inline_clip_source(viewport,dict(receipt,phase_x=.25))
         receipt['alpha'][0] = 21
         web['web_svg_inline_clip_source'] = _web_svg_inline_clip_source(viewport,receipt)
-        self.assertIsNone(_white_ink_opacity_rgb8(sides,3,7,'directwrite-3x1'))
+        self.assertIsNone(_white_ink_opacity_rgb8(sides,3,7,'directwrite-3x1',opacity_palette=palette))
 
     def test_admitted_d3d12_flat_loading_fill_resolves_its_half_code_before_ink(self):
         opacity = struct.unpack('<f',struct.pack('<f',.65))[0]
         fill = dict(kind='fill',color=(64/255,150/255,1),alpha=1,opacity=1,groups=[('paint:0',opacity)])
         self.assertIsNone(_opaque_fill_encoding(fill))
-        self.assertEqual(_opaque_fill_encoding(fill,d3d12=True),
+        palette = opacity_palette_fixture()
+        self.assertEqual(_opaque_fill_encoding(fill,opacity_palette=palette),
                          (((64,150,255),struct.pack('<f',.65)),(131,186,255)))
-        self.assertIsNone(_opaque_fill_encoding(dict(fill,color=(64/255,150/255,220/255)),d3d12=True))
+        self.assertIsNone(_opaque_fill_encoding(dict(fill,color=(64/255,150/255,220/255)),
+                                               opacity_palette=palette))
 
     def test_opacity_fill_guard_requires_zero_stationary_svg_and_exact_web_rgb8(self):
         encoding = ((22, 119, 255), struct.pack('<f', .65)), (104, 167, 255)

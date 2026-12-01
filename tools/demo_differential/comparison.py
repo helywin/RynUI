@@ -1972,21 +1972,20 @@ def _opacity_fill_material(row,web_nodes=None):
     return color,struct.pack('<f',opacity)
 
 
-def _d3d12_opacity_rgb8(color, opacity):
-    background = round(255*(1-opacity))
-    return tuple(min(255,round(channel*opacity)+background) for channel in color)
+def _opacity_palette_rgb8(color, palette):
+    return tuple(palette[code][channel] for channel,code in enumerate(color))
 
 
-def _opaque_fill_encoding(row,web_nodes=None,*,split_coverage=False,d3d12=False):
+def _opaque_fill_encoding(row,web_nodes=None,*,split_coverage=False,opacity_palette=None):
     material=_opacity_fill_material(row,web_nodes)
     if material is None:
         return None
     color,opacity_bytes = material
     opacity = row['groups'][0][1]
     encoded=_opacity_rgb8(color,opacity,web=web_nodes is not None,split_coverage=split_coverage)
-    if (encoded is None and d3d12 and web_nodes is None and opacity_bytes==struct.pack('<f',.65)
+    if (opacity_palette is not None and web_nodes is None and opacity_bytes==struct.pack('<f',.65)
             and color in ((22,119,255),(64,150,255))):
-        encoded = _d3d12_opacity_rgb8(color,opacity)
+        encoded = _opacity_palette_rgb8(color,opacity_palette)
     return (material,encoded) if encoded is not None else None
 
 
@@ -2046,7 +2045,7 @@ def _paired_white_ink_coverage(web, native, x, y, rasterizer):
     return round(255*encoded_coverage(byte,web['color'],rasterizer))
 
 
-def _white_ink_opacity_rgb8(sides, x, y, rasterizer=None):
+def _white_ink_opacity_rgb8(sides, x, y, rasterizer=None, *, opacity_palette=None):
     d3d12 = rasterizer == 'directwrite-3x1'
     for i,side in enumerate(sides):
         if (len(side['active']) < 2 or side['variable'] != [len(side['active']) - 1]
@@ -2069,7 +2068,7 @@ def _white_ink_opacity_rgb8(sides, x, y, rasterizer=None):
            for row,fill_groups in zip((web,native),groups,strict=True)):
         return None
     opacity = [fill_groups[0][1] for fill_groups in groups]
-    if d3d12 and struct.pack('<f',opacity[1]) != struct.pack('<f',.65):
+    if d3d12 and (opacity_palette is None or struct.pack('<f',opacity[1]) != struct.pack('<f',.65)):
         return None
     color = fills[0][0][0]
     # The white mask writes once into the opaque group, before its opacity is
@@ -2088,7 +2087,7 @@ def _white_ink_opacity_rgb8(sides, x, y, rasterizer=None):
     web_group = tuple(channel + math.floor(web_coverage*(256-channel)/256) for channel in color)
     native_group = tuple(coverage + (channel*(255-coverage)+127)//255 for channel in color)
     if d3d12:
-        return _opacity_rgb8(web_group,opacity[0],web=True),_d3d12_opacity_rgb8(native_group,opacity[1])
+        return _opacity_rgb8(web_group,opacity[0],web=True),_opacity_palette_rgb8(native_group,opacity_palette)
     return (_opacity_rgb8(web_group,opacity[0],web=True),
             _opacity_rgb8(native_group,opacity[1],web=False,split_coverage=True))
 
@@ -2485,6 +2484,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     inventories=(web_layers,native_layers)
     blend_pixels={}
     opacity_surfaces=False
+    opacity_palette=None
     flat_black_rgb8=getattr(shape_witnesses,'flat_black_rgb8',False)
     software_vulkan_rgb8=(getattr(shape_witnesses,'paired_shadow_rgb8',False) and
                           native.get('provenance',{}).get('shape_rasterizer')=='skia-rounded-coverage')
@@ -2505,10 +2505,12 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                     row['opacity_fill_encoding']=encoding
                     row['opacity_surface_extent']=row['source']['opacity_surface'].get('extent')
                     opacity_surfaces=True
+                    if opacity_palette is None and d3d12_opacity_ink and encoding[0][1]==struct.pack('<f',.65):
+                        opacity_palette=shape_witnesses.d3d12_opacity_palette()
             if opacity_surfaces:
                 for row in native_layers:
                     if (encoding:=_opaque_fill_encoding(row,split_coverage=split_shape_rgb8,
-                                                       d3d12=d3d12_opacity_ink)) is not None:
+                                                       opacity_palette=opacity_palette)) is not None:
                         row['opacity_fill_encoding']=encoding
         blend_pixels=shape_witnesses.blend_pixels(inventories,dpr)
     nt={t['identity']:t for t in native['targets']};wt={t['identity']:t for t in web['targets']}
@@ -2770,8 +2772,9 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             web_ink=sides[0]['active'][-1]
             opacity_rasterizer = 'directwrite-3x1' if d3d12_opacity_ink else ink_rasterizer
             if ((web_ink.get('web_svg_support') is not None or web_ink.get('web_glyph_mask') is not None)
-                    and (expected_ink:=_white_ink_opacity_rgb8(sides,x,y,opacity_rasterizer)) is not None):
-                if split_shape_rgb8:
+                    and (expected_ink:=_white_ink_opacity_rgb8(sides,x,y,opacity_rasterizer,
+                                                            opacity_palette=opacity_palette)) is not None):
+                if split_shape_rgb8 or opacity_palette is not None:
                     for side,(expected,observed) in enumerate(zip(expected_ink,(a,b),strict=True)):
                         if observed!=expected:
                             fail('typography','opacity group ink pixel differs from its RGB8 encoding',
