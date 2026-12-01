@@ -668,10 +668,42 @@ void open_selected_value_dims_only_the_editor_content() {
     const auto empty = f.inputs.layout_snapshot(selector);
     const auto& metrics = std::as_const(f.scene).text_state(layers.base).shaped().default_metrics;
     const auto font_height = std::round(metrics.ascent) - std::round(metrics.descent);
-    check(f.services.select().snapshot(owner).visible &&
-              std::abs(alpha(layers.placeholder) - base_alpha * .25F) < 1e-6F &&
-              std::abs(caret_alpha() - base_caret_alpha * .25F) < 1e-6F,
-          "open Select failed to dim the retained selected value and caret");
+    check(f.services.select().snapshot(owner).visible && alpha(layers.placeholder) == base_alpha &&
+              caret_alpha() == base_caret_alpha,
+          "open Select changed intrinsic preview or caret opacity before compositing");
+    const auto input_paint = f.inputs.paint_snapshot(selector);
+    const auto overlay = f.services.surfaces().paint_snapshot(input_paint.overlay_surface);
+    check(overlay && overlay->binding && overlay->node != f.services.components().root(selector),
+          "Select overlay did not belong to the editable child");
+    const auto editable = overlay->node;
+    using graphics::SceneCompositionOpKind;
+    using graphics::SceneDrawKind;
+    const auto& scene = f.services.scene_composer().ordered_scene();
+    const auto& composition = scene.composition();
+    check(bool(composition), "open Select did not publish its editor composition group");
+    const auto group = std::ranges::find_if(composition->requests, [&](const auto& request) {
+        return request.owner == editable && request.opacity_group && request.activation == .25F;
+    });
+    check(group != composition->requests.end(), "editor preview did not publish one quarter-opacity group");
+    const auto request_index = static_cast<std::uint32_t>(group - composition->requests.begin());
+    bool inside = false;
+    bool glyph = false;
+    bool caret = false;
+    for (const auto& operation : composition->operations) {
+        if (operation.kind == SceneCompositionOpKind::BeginMaskedGroup && operation.request == request_index) {
+            inside = true;
+        } else if (operation.kind == SceneCompositionOpKind::EndMaskedGroup && operation.request == request_index) {
+            inside = false;
+        } else if (inside && operation.kind == SceneCompositionOpKind::DrawRange) {
+            for (auto command : scene.commands().subspan(operation.first, operation.count)) {
+                glyph |= command.kind == SceneDrawKind::glyph;
+                caret |= std::ranges::find(overlay->binding->commands, command) != overlay->binding->commands.end();
+                check(std::ranges::find(input_paint.commands, command) == input_paint.commands.end(),
+                      "selector frame entered the editable opacity group");
+            }
+        }
+    }
+    check(glyph && caret && !inside, "selected preview and caret were not submitted in the same composition group");
     check(empty.caret.width == 1 && empty.caret.height == font_height &&
               empty.caret.y == empty.viewport.y + std::round((empty.viewport.height - font_height) * .5F),
           "empty Select caret did not use the centered primary font box");
@@ -681,6 +713,12 @@ void open_selected_value_dims_only_the_editor_content() {
     const auto typed = f.inputs.layout_snapshot(selector);
     check(alpha(layers.base) == base_alpha && caret_alpha() == base_caret_alpha,
           "active Select query inherited selected-value opacity");
+    const auto& typed_composition = f.services.scene_composer().ordered_scene().composition();
+    check(!typed_composition || std::ranges::none_of(typed_composition->requests,
+                                                     [editable](const auto& request) {
+                                                         return request.owner == editable && request.opacity_group;
+                                                     }),
+          "typing did not release the selected preview opacity group");
     check(typed.caret.height == typed.clip.height, "active Select query did not restore the normal editor caret");
     open.set(false);
     f.synchronize();

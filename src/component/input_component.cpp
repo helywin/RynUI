@@ -394,13 +394,9 @@ InputMaterialValues material_values(const InputState& state, const InputTokenSet
     result.colors[6] = tokens.colors.selection_background;
     result.colors[7] = tokens.colors.selection_foreground;
     if (state.embedded_value_opacity) {
-        const auto dim = [opacity = *state.embedded_value_opacity](Color color) {
-            return Color{color.red(), color.green(), color.blue(), color.alpha() * opacity};
-        };
-        result.colors[2] = dim(visual.foreground);
-        result.colors[4] = dim(visual.caret);
-        // A compound selector uses this slot for its selected value while the query is empty.
-        result.colors[5] = dim(visual.foreground);
+        // The selected preview uses value ink. Its editable paint group
+        // dims the preview and caret together after they have overlapped.
+        result.colors[5] = visual.foreground;
     }
     for (std::size_t i = 0; i < input_shadow_layer_capacity; ++i) {
         result.colors[8 + i] = i < visual.shadow->size() ? (*visual.shadow)[i].color : Color(0, 0, 0, 0);
@@ -793,11 +789,16 @@ struct InputPropsAccess {
         for (auto& effect : state.container_effects) {
             effect = host.rounded_effects().add({});
         }
-        const auto overlay_fragment =
-            build.register_scene_fragment(component, runtime::SceneFragmentPlacement::after_children);
-        const std::array<graphics::QuadInstance, 2> empty_overlays{};
-        state.overlay_surface = host.surfaces().create_content_range(
-            overlay_fragment, state.textarea ? std::span<const graphics::QuadInstance>{} : empty_overlays);
+        const auto mount_overlay = [&](runtime::ComponentBuildContext& context, runtime::ComponentId overlay_owner) {
+            const auto fragment =
+                context.register_scene_fragment(overlay_owner, runtime::SceneFragmentPlacement::after_children);
+            const std::array<graphics::QuadInstance, 2> empty_overlays{};
+            state.overlay_surface = host.surfaces().create_content_range(
+                fragment, state.textarea ? std::span<const graphics::QuadInstance>{} : empty_overlays);
+        };
+        if (!props.reserve_borderless_frame_) {
+            mount_overlay(build, component);
+        }
         const auto count_text = state.count_text;
         std::optional<InputSuffix> composed_suffix = suffix;
         if (state.number) {
@@ -906,6 +907,10 @@ struct InputPropsAccess {
                     selection_fragment, state.textarea ? std::span<const graphics::QuadInstance>{} : empty_selection);
                 state.text_fragment =
                     slots.register_scene_fragment(editable, runtime::SceneFragmentPlacement::before_children);
+                if (state.reserve_borderless_frame) {
+                    host.scene_composer().set_fragment(state.text_fragment, {});
+                    mount_overlay(slots, editable);
+                }
                 host.layout().set_layout(state.viewport, layout::LeafLayout{});
                 const auto suffix_component = make_slot();
                 state.applied_suffix = suffix_component;
@@ -3407,6 +3412,10 @@ bool InputComponentHost::synchronize_auxiliary_fragments() {
                 pending.push_back(
                     {graphics::SceneDrawKind::glyph, range.instances.first, range.instances.count, range.atlas_page});
             }
+        }
+        if (state->reserve_borderless_frame) {
+            host_->scene_composer().set_fragment_opacity_group(state->text_fragment,
+                                                               state->embedded_value_opacity.value_or(1.0F));
         }
         if (pending == state->text_commands) {
             continue;
