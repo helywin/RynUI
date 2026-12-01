@@ -176,7 +176,7 @@ class ShapeWitnesses:
         self.shadow_groups = {}
         self.shadow_opaque = {}
         self.shadow_sources = {}
-        self.native_zero_shadow_groups = {}
+        self.native_shadow_apertures = {}
         environment = manifest.get('environment', {})
         native = environment.get('native', {})
         capture = environment.get('native_capture', {})
@@ -221,7 +221,7 @@ class ShapeWitnesses:
                 row['isolated_shadow_witness'] = witness
             if (self.flat_black_rgb8 and dpr == 1.5 and native_rasterizer == 'skia-rounded-coverage' and
                     native_origin is not None and (native := _native_shadow_group(rows,native_layers))):
-                self._bind_native_zero_shadow(rows,native,spec,shift,witness,native_origin)
+                self._bind_native_shadow_aperture(rows,native,spec,shift,witness,native_origin)
             if (self.paired_shadow_rgb8 and native_rasterizer == 'skia-rounded-coverage' and
                     (opaque := self.shadow_opaque.get(spec)) is not None and
                     (staged := _native_shadow_group(rows, native_layers))):
@@ -248,8 +248,8 @@ class ShapeWitnesses:
             for row in (*web_rows,*native_rows):
                 row['white_popup_group'] = group
 
-    def _bind_native_zero_shadow(self, web, native, spec, shift, witness, origin):
-        from .native_shadow_witness import capture_zero_shadow_plane
+    def _bind_native_shadow_aperture(self, web, native, spec, shift, witness, origin):
+        from .native_shadow_witness import capture_shadow_plane
 
         metrics = self.manifest['environment']['metrics']
         dpr = metrics['dpr']
@@ -264,17 +264,28 @@ class ShapeWitnesses:
         radius = native[0]['radii']
         if any(value*dpr!=round(value*dpr) for value in (*caster.values(),radius)):
             return
-        key = (spec,shift,px,py)
-        if key not in self.native_zero_shadow_groups:
-            if len(self.native_zero_shadow_groups)>=24:
-                return
-            aperture = (int(px)+shift[0],int(py)+shift[1],spec[6],spec[7])
-            sources = [(*row['offset'],row['blur'],row['spread'],row['alpha']) for row in native]
-            self.native_zero_shadow_groups[key] = capture_zero_shadow_plane(
-                self.manifest,self.root,self.binary,caster,radius,sources,aperture)
-        plane = (self.native_zero_shadow_groups[key],spec[6],spec[7],shift)
+        width,height = spec[6:8]
+        aperture = (int(px)+shift[0],int(py)+shift[1],width,height)
+        sources = [(*row['offset'],row['blur'],row['spread'],row['alpha']) for row in native]
+
+        def readback(backdrop):
+            key = (spec,shift,px,py,backdrop)
+            if key not in self.native_shadow_apertures:
+                if len(self.native_shadow_apertures)>=24:
+                    return None
+                self.native_shadow_apertures[key] = capture_shadow_plane(
+                    self.manifest,self.root,self.binary,caster,radius,sources,aperture,backdrop)
+            return self.native_shadow_apertures[key],width,height,shift
+
+        opaque = readback((255,)*3)
+        if opaque is None:
+            return
+        rgba = opaque[0]
+        plane = bytes(0 if rgba[i:i+4] == b'\xff'*4 else 255 for i in range(0,len(rgba),4)),width,height,shift
+        backdrop = (len(native),witness,readback)
         for row in (*web,*native):
             row['zero_shadow_pair'] = (witness,plane)
+            row['d3d12_shadow_backdrop'] = backdrop
 
     def _shadow_batch(self, specs):
         work = self.root / 'out/demo-differential/shadow-group-witnesses' / uuid.uuid4().hex

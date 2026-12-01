@@ -1221,7 +1221,7 @@ def _encoded_white_popup(sides, observed, x, y):
     return observed[0]
 
 
-def _solid_straight_border(row, x, y, *, web):
+def _solid_straight_border(row, x, y, *, web, dpr):
     if (row['kind']!=('border' if web else 'outline') or row['alpha']!=1 or row['opacity']!=1 or
             any(opacity!=1 for _,opacity in row['groups'])):
         return None
@@ -1237,37 +1237,57 @@ def _solid_straight_border(row, x, y, *, web):
         bounds = _inset(bounds,-1)
         radius = row['radii']+1
     def aperture_inside(box):
-        return (box['x']<=x and x+1<=box['x']+box['width'] and
-                box['y']<=y and y+1<=box['y']+box['height'])
+        return (box['x']*dpr<=x and x+1<=(box['x']+box['width'])*dpr and
+                box['y']*dpr<=y and y+1<=(box['y']+box['height'])*dpr)
     if not aperture_inside(bounds) or not all(map(aperture_inside,row.get('clips',()))):
         return None
-    l,t,w,h = (bounds[key] for key in ('x','y','width','height'))
+    l,t,w,h = (bounds[key]*dpr for key in ('x','y','width','height'))
+    radius *= dpr
     if not all(value==int(value) for value in (l,t,w,h,radius)) or not 1<=radius<=min(w,h)*.5:
         return None
-    vertical = (x in (l,l+w-1) and t+radius<=y and y+1<=t+h-radius)
-    horizontal = (y in (t,t+h-1) and l+radius<=x and x+1<=l+w-radius)
+    vertical = (x+1<=l+dpr or x>=l+w-dpr) and t+radius<=y and y+1<=t+h-radius
+    horizontal = (y+1<=t+dpr or y>=t+h-dpr) and l+radius<=x and x+1<=l+w-radius
     return (l,t,w,h,radius,_rgb8(row['color'])) if vertical or horizontal else None
 
 
-def _encoded_shadow_over_straight_border(sides, observed, x, y):
+def _opaque_shadow_pixel(readback, x, y):
+    if readback is None:
+        return None
+    rgba,width,height,(left,top) = readback
+    px,py = x-left,y-top
+    if not (0<=px<width and 0<=py<height):
+        return None
+    offset = 4*(py*width+px)
+    return tuple(rgba[offset:offset+3]) if rgba[offset+3]==255 else None
+
+
+def _encoded_shadow_over_straight_border(sides, observed, x, y, *, dpr=1):
     if observed[0]==observed[1]:
         return None
     backdrops = []
     groups = []
+    key = 'd3d12_shadow_backdrop' if dpr==1.5 else 'bound_shadow_pair'
+    count_index = 0 if dpr==1.5 else 1
     for index,side in enumerate(sides):
         active = side['active']
-        if not active or (group := active[-1].get('bound_shadow_pair')) is None:
+        if not active or (group := active[-1].get(key)) is None:
             return None
         first = len(active)-1
-        while first>0 and active[first-1].get('bound_shadow_pair') is group:
+        while first>0 and active[first-1].get(key) is group:
             first -= 1
-        if first==0 or len(active)-first>group[1]:
+        if first==0 or len(active)-first>group[count_index]:
             return None
-        backdrops.append(_solid_straight_border(active[first-1],x,y,web=index==0))
+        backdrops.append(_solid_straight_border(active[first-1],x,y,web=index==0,dpr=dpr))
         groups.append(group)
     if groups[0] is not groups[1] or not all(backdrops) or backdrops[0]!=backdrops[1]:
         return None
     backdrop = backdrops[0][-1]
+    if dpr==1.5:
+        _,web_mask,read_native = groups[0]
+        web_alpha = _shadow_alpha_at(web_mask,x,y)
+        if web_alpha is None or tuple(channel*(256-web_alpha)//256 for channel in backdrop)!=observed[0]:
+            return None
+        return observed[0] if _opaque_shadow_pixel(read_native(backdrop),x,y)==observed[1] else None
     web_alpha = _shadow_alpha_at(groups[0][2],x,y)
     native = sides[1]['active'][-1].get('native_shadow_sources')
     if backdrop is None or web_alpha is None or not native or len(native[0])!=groups[0][1]:
@@ -2597,8 +2617,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             for side in domain_failures:
                 fail('visual','visible contributions violate actual source-over order/opacity domain',side=side,pixel=point)
         same_shadow = _encoded_shadow_pair(sides,(a,b),x,y)
-        if same_shadow is None and dpr==1:
-            same_shadow = _encoded_shadow_over_straight_border(sides,(a,b),x,y)
+        if same_shadow is None and (dpr==1 or flat_black_rgb8 and dpr==1.5):
+            same_shadow = _encoded_shadow_over_straight_border(sides,(a,b),x,y,dpr=dpr)
         if same_shadow is not None:
             a=b=same_shadow
             verified_shadow_encoding_pixels+=1

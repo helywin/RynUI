@@ -135,8 +135,9 @@ class RoundedWitnessTests(unittest.TestCase):
             witnesses.bind_shadow_groups(web, 1.5, native_layers=native, native_rasterizer='skia-rounded-coverage',
                                          native_origin=origin)
 
-        with patch('demo_differential.native_shadow_witness.capture_zero_shadow_plane',
-                   return_value=bytes([0, 0, 1]) + bytes(count-3)) as capture:
+        white = bytes([255])*4
+        with patch('demo_differential.native_shadow_witness.capture_shadow_plane',
+                   return_value=white*2 + bytes([254,254,254,255]) + white*(count-3)) as capture:
             bind(dict(origin, x=100.5))
             self.assertNotIn('zero_shadow_pair', web[0])
             native[0]['clips'] = [dict(clip, width=1279)]
@@ -149,6 +150,7 @@ class RoundedWitnessTests(unittest.TestCase):
             capture.assert_called_once()
             self.assertEqual(capture.call_args.args[3], dict(bounds, x=100, y=100))
             self.assertEqual(capture.call_args.args[6], (150+left, 150+top, *spec[6:8]))
+            self.assertEqual(capture.call_args.args[7], (255,)*3)
         for row in (*web, *native):
             self.assertTrue(comparison._bound_shadow_is_transparent(row, left, top))
             self.assertFalse(comparison._bound_shadow_is_transparent(row, left+1, top))
@@ -287,6 +289,34 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         web_border['clips'] = []
         native_border['radii'] = 12
         self.assertIsNone(_encoded_shadow_over_straight_border(sides,observed,*point))
+
+    def test_d3d12_shadow_requires_an_opaque_entire_pixel_of_the_same_straight_border(self):
+        from demo_differential.comparison import _encoded_shadow_over_straight_border
+
+        point = (0,135)
+        web_mask = bytes([1,1]),2,1,point
+        observed = ((21,118,254),(22,119,254))
+        backing = (22,119,255)
+        common = dict(alpha=1,opacity=1,color=tuple(value/255 for value in backing),groups=[])
+        web_border = dict(common,kind='border',radii=(6,)*4,widths=[1]*4,
+                          bounds=dict(x=0,y=68,width=260,height=32))
+        native_border = dict(common,kind='outline',radii=5,width=1,offset_width=0,
+                             bounds=dict(x=1,y=69,width=258,height=30))
+        def capture(color):
+            self.assertEqual(color,backing)
+            return bytes([22,119,254,255])*2,2,1,point
+        group = (3,web_mask,capture)
+        shadow = dict(kind='shadow',d3d12_shadow_backdrop=group)
+        sides = [dict(active=[border,shadow.copy()]) for border in (web_border,native_border)]
+        def compare(x,y,colors=observed):
+            return _encoded_shadow_over_straight_border(sides,colors,x,y,dpr=1.5)
+
+        self.assertEqual(compare(*point),observed[0])
+        self.assertIsNone(compare(1,135))
+        self.assertIsNone(compare(*point,colors=((20,118,254),observed[1])))
+        self.assertIsNone(compare(*point,colors=(observed[0],(22,119,253))))
+        native_border['clips'] = [dict(x=.2,y=80,width=260,height=20)]
+        self.assertIsNone(compare(*point))
 
     def test_translated_outline_needs_observed_source_and_exact_rendered_channels(self):
         web, native = [hard_shadow_stack(side) for side in ('web','native')]
