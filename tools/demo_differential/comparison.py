@@ -1331,17 +1331,16 @@ def _encoded_shadow_over_blend(pixels, sides, observed, x, y):
     return verified_blend(pixels,x,y,1,prefixes,observed,encode=encode)
 
 
-def _encoded_shadow_over_tint_edge(sides, observed, x, y):
-    if (observed[0]==observed[1] or not any('locked_tint_edge_witness' in row for row in sides[0]['active'])
-            or (bound := _shadow_backdrop_sources(sides,x,y)) is None):
-        return None
-    prefixes,encode = bound
+def _locked_black_tint_edge_codes(prefixes,x,y,alpha):
     masks = []
     for side in prefixes:
         rows = side['active']
+        if not rows:
+            return None
         tint = rows[-1]
         witness = tint.get('locked_tint_edge_witness')
-        if (witness is None or any(row['color']!=(1,1,1) for row in rows[:-1]) or
+        if (witness is None or struct.pack('<f',tint['alpha'])!=struct.pack('<f',alpha) or
+                any(row['color']!=(1,1,1) for row in rows[:-1]) or
                 any(not _covers_pixel(clip,x,y) for clip in tint['clips'])):
             return None
         samples,(left,top) = witness
@@ -1354,9 +1353,24 @@ def _encoded_shadow_over_tint_edge(sides, observed, x, y):
         return None
     # Skia modulates the integer source alpha by the A8 edge. Vulkan rounds
     # the single rounded fill before the ordered soft shadow writes.
-    web = 255-(coverage+1)*15//256
+    web = 255-(coverage+1)*math.floor(alpha*255+.5)//256
     native = 255-round(attenuation)
-    return observed[0] if encode(((web,)*3,(native,)*3))==observed else None
+    return (web,)*3,(native,)*3
+
+
+def _encoded_shadow_over_tint_edge(sides, observed, x, y):
+    if (observed[0]==observed[1] or not any('locked_tint_edge_witness' in row for row in sides[0]['active'])
+            or (bound := _shadow_backdrop_sources(sides,x,y)) is None):
+        return None
+    prefixes,encode = bound
+    values=_locked_black_tint_edge_codes(prefixes,x,y,.06)
+    return observed[0] if values is not None and encode(values)==observed else None
+
+
+def _encoded_plain_tint_edge(sides,observed,x,y):
+    if observed[0]==observed[1] or any(side['variable']!=[len(side['active'])-1] for side in sides):
+        return None
+    return observed[0] if _locked_black_tint_edge_codes(sides,x,y,.04)==observed else None
 
 
 def _solid_straight_border(row, x, y, *, web, dpr):
@@ -2947,6 +2961,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             encoded=_encoded_shadow_over_blend(blend_pixels,sides,(a,b),x,y)
             if encoded is None:
                 encoded=_encoded_shadow_over_tint_edge(sides,(a,b),x,y)
+            if encoded is None and sides[0]['active'] and 'locked_tint_edge_witness' in sides[0]['active'][-1]:
+                encoded=_encoded_plain_tint_edge(sides,(a,b),x,y)
         if encoded is not None:
             a=b=encoded
         elif not solid_backdrop_ink:

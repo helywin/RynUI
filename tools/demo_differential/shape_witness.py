@@ -395,13 +395,14 @@ class ShapeWitnesses:
     def bind(self, layers, dpr):
         paired = {}
         for row in layers:
+            material = struct.pack('<f',row['alpha'])
             tint = (dpr==1 and self.paired_shadow_rgb8 and row['kind']=='fill' and row['color']==(0,0,0) and
                     row['opacity']==1 and all(opacity==1 for _,opacity in row['groups']) and
-                    struct.pack('<f',row['alpha'])==struct.pack('<f',.06))
+                    material in (struct.pack('<f',.04),struct.pack('<f',.06)))
             geometry = dict(row,alpha=1) if tint else row
             if (request := shape_request(geometry, dpr)) is not None:
                 spec, shift = request
-                key = spec[1:], shift, struct.pack('<3f', *row['color']), tint
+                key = spec[1:], shift, struct.pack('<3f', *row['color']), material if tint else None
                 paired.setdefault(key, {}).setdefault(row['side'], []).append((row, spec))
         needed = list(dict.fromkeys(
             spec for sides in paired.values() if len(sides) == 2

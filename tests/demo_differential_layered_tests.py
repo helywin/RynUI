@@ -19,7 +19,8 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
                                           _glyph_fully_occluded,
                                           _witnessed_black_glyph_over_tint,_opaque_fill_encoding,_flat_opacity_fill,
                                           _opacity_fill_under_svg_guard,_white_ink_opacity_rgb8,_glyph_witness_endpoints,
-                                          _possibly_solid_glyph_ink,_opaque_backdrop_glyph_codes,_observed_opaque_border_core)
+                                          _possibly_solid_glyph_ink,_opaque_backdrop_glyph_codes,_observed_opaque_border_core,
+                                          _encoded_plain_tint_edge)
 from demo_differential.calibration import CAPS
 from demo_differential.adapters import RunError
 from demo_differential.color_metrics import in_contribution_domain
@@ -696,6 +697,18 @@ class LayeredTests(unittest.TestCase):
         self.assertIsNone(_observed_opaque_border_core((original,dict(original,variable=[0])),observed))
         self.assertIsNone(_observed_opaque_border_core((original,side(dict(border,groups=[('owner',.5)]))),observed))
         self.assertIsNone(_observed_opaque_border_core((original,side(dict(border,polygon=polygon[1:]))),observed))
+
+    def test_plain_rounded_tint_requires_two_exact_independent_edge_outputs(self):
+        white=dict(color=(1.,1.,1.))
+        tint=dict(alpha=.04,clips=[],locked_tint_edge_witness=({(3,4):89/255},(0,0)))
+        side=dict(active=[white,tint],variable=[1])
+        expected=((252,)*3,(251,)*3)
+        self.assertEqual(_encoded_plain_tint_edge((side,side),expected,3,4),expected[0])
+        self.assertIsNone(_encoded_plain_tint_edge((side,side),(expected[0],(250,)*3),3,4))
+        self.assertIsNone(_encoded_plain_tint_edge((side,side),expected,3,5))
+        self.assertIsNone(_encoded_plain_tint_edge(
+            (side,dict(side,active=[white,dict(tint,alpha=.06)])),expected,3,4))
+        self.assertIsNone(_encoded_plain_tint_edge((side,dict(side,variable=[0,1])),expected,3,4))
 
     def test_glyph_rounding_requires_identical_witnesses_and_exposed_ink(self):
         source=dict(font=dict(sha256='font',face_index=0,logical_pixel_size=14),display_scale=1,
