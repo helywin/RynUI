@@ -13,7 +13,7 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
                                           _support,_PAINT_BIN_PHYSICAL_PX,_glyph_witness_gate,
                                           _joint_paint_output_basis,_paint_coordinates,_palette_basis,_bounded_paint_basis,
                                           _web_paint_inventory,_hard_shadow_box_domain,_paint_endpoints,_status_input_caret,
-                                          _web_glyph_support,_witnessed_glyph_rounding,_directwrite_tinted_ink_codes,_shadow_tail,_text_advance_error,
+                                          _web_glyph_support,_witnessed_glyph_rounding,_tinted_raster_ink_codes,_shadow_tail,_text_advance_error,
                                           _matches_soft_shadow_rgb,_empty_select_compositor_caret,_hard_paint_gates,
                                           _clip_intersection,_tiled_target_clips,_glyph_in_sampled_region,
                                           _witnessed_black_glyph_over_tint,_opaque_fill_encoding,_flat_opacity_fill,
@@ -425,12 +425,15 @@ class LayeredTests(unittest.TestCase):
         web=dict(ink,web_glyph_mask=(mask,0,0),outline_source=dict(actual_font_sha256='font',content='桌'))
         native=dict(ink,glyph_source=(dict(content='桌'),dict(atlas_source=phase,byte_begin=0,byte_end=3)))
         sides=[dict(active=[tint,glyph],variable=[1],coverages=[1,1]) for glyph in (web,native)]
-        expected=_directwrite_tinted_ink_codes(sides,priors,(.5,.5),1)
+        expected=_tinted_raster_ink_codes(sides,priors,(.5,.5),1,'directwrite-3x1')
         self.assertEqual(expected,((224,)*3,(225,)*3))
-        self.assertIsNone(_directwrite_tinted_ink_codes(sides,{'scenario_masks':('fontations-skia-a8',{})},(.5,.5),1))
+        self.assertIsNone(_tinted_raster_ink_codes(sides,priors,(.5,.5),1,'fontations-skia-a8'))
+        fontations={'scenario_masks':('fontations-skia-a8',priors['scenario_masks'][1])}
+        self.assertEqual(_tinted_raster_ink_codes(sides,fontations,(.5,.5),1,'fontations-skia-a8'),
+                         ((222,)*3,(223,)*3))
         other=GlyphWitness(0,0,1,1,bytes([93]))
         web['web_glyph_alternates']=((other,0,0),)
-        self.assertIsNone(_directwrite_tinted_ink_codes(sides,priors,(.5,.5),1))
+        self.assertIsNone(_tinted_raster_ink_codes(sides,priors,(.5,.5),1,'directwrite-3x1'))
 
     def test_color_coverage_uses_the_observed_canonical_a8_luminance(self):
         color=tuple(channel/255 for channel in (250,173,20))
@@ -612,7 +615,7 @@ class LayeredTests(unittest.TestCase):
         self.assertIsNone(place_layout_icon(masks,ink,bounds,1))
 
     def test_svg_tie_requires_matching_official_path_white_backdrop_and_exact_codes(self):
-        from demo_differential.comparison import _witnessed_svg_rounding
+        from demo_differential.comparison import _tinted_svg_ink_codes,_witnessed_svg_rounding
         from demo_differential.formal_icon_source import resource
 
         entry,svg,manifest,cmap=resource('CloseCircleFilled')
@@ -657,8 +660,15 @@ class LayeredTests(unittest.TestCase):
                          observed[1])
         self.assertIsNone(_witnessed_svg_rounding(sides,observed[::-1],masks,(.5,.5),1,{},tinted_framebuffer=True))
         self.assertIsNone(_witnessed_svg_rounding(sides,observed,masks,(1.5,.5),1,{},tinted_framebuffer=True))
+        masks[(glyph,12)]=GlyphWitness(0,0,12,12,bytes((64,))+bytes(12*12-1))
+        self.assertEqual(_tinted_svg_ink_codes(sides,masks,(.5,.5),1,{}),((229,)*3,(230,)*3))
+        self.assertIsNone(_tinted_svg_ink_codes(sides,masks,(1.5,.5),1,{}))
+        masks[(glyph,12)]=GlyphWitness(0,0,12,12,bytes((134,2))+bytes(12*12-2))
+        self.assertEqual(_tinted_svg_ink_codes(sides,masks,(.5,.5),1,{},vulkan_svg=True),((213,)*3,(212,)*3))
+        self.assertEqual(_tinted_svg_ink_codes(sides,masks,(1.5,.5),1,{},vulkan_svg=True),((245,)*3,(245,)*3))
         web['svg_view_box']='0 0 1 1'
         self.assertIsNone(_witnessed_svg_rounding(sides,observed,masks,(.5,.5),1,{},tinted_framebuffer=True))
+        self.assertIsNone(_tinted_svg_ink_codes(sides,masks,(.5,.5),1,{}))
 
     def test_status_caret_requires_the_focused_owner_source_and_location(self):
         case=dict(features=['native-status-caret'],fixture={'props':{'controls':{

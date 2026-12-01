@@ -1494,7 +1494,7 @@ def _glyph_samples_at_pixel(side,priors,point,dpr):
     return pairs,_composite_point(side['active'],coverages)
 
 
-def _black_glyph_over_tint_codes(sides, mask_byte=None):
+def _black_glyph_over_tint_codes(sides, mask_byte=None, *, vulkan_svg=False):
     alphas=[]
     for side in sides:
         rows=side['active']
@@ -1517,12 +1517,20 @@ def _black_glyph_over_tint_codes(sides, mask_byte=None):
     browser=(browser*(256-math.floor(255*tint+.5)))>>8
     target=round(target*(1-tint))
     source_alpha=math.floor(255*ink+.5)
+    native_alpha=None
     if mask_byte is not None:
-        # The DirectWrite A8 mask and material alpha are multiplied in byte
-        # space before the D3D12 framebuffer blend.
+        # The A8 mask and material alpha are multiplied in byte space before
+        # the framebuffer blend. Vulkan SVG instead supplies shader float
+        # coverage, which the UNORM8 blend converts using ties-to-even.
         source_alpha=source_alpha*(mask_byte+1)//256
+        native_alpha=source_alpha
+        if vulkan_svg:
+            def f32(value):
+                return struct.unpack('<f',struct.pack('<f',value))[0]
+            sampled=f32(mask_byte*f32(1/255))
+            native_alpha=round(f32(f32(sampled*ink)*255))
     browser=(browser*(256-source_alpha))>>8
-    target=(target*(255-source_alpha)+127)//255 if mask_byte is not None else round(target*(1-ink))
+    target=(target*(255-native_alpha)+127)//255 if native_alpha is not None else round(target*(1-ink))
     return (browser,)*3,(target,)*3
 
 
@@ -1532,7 +1540,7 @@ def _encoded_black_glyph_over_tint(sides,observations):
     return None
 
 
-def _witnessed_black_glyph_over_tint_codes(sides,samples,point,dpr,*,directwrite_tint_rgb8=False):
+def _witnessed_black_glyph_over_tint_codes(sides,samples,point,dpr,*,rasterizer=None):
     if any(len(items)!=1 for items in samples):
         return None
     (web,_),(native,_)=(items[0] for items in samples)
@@ -1543,11 +1551,11 @@ def _witnessed_black_glyph_over_tint_codes(sides,samples,point,dpr,*,directwrite
     if not web_byte or web_byte!=native_byte:
         return None
     if web_byte!=255:
-        if not directwrite_tint_rgb8:
+        if rasterizer is None:
             return None
         from .glyph_witness import encoded_coverage
-        web_byte=round(255*encoded_coverage(web_byte,(0,0,0),'directwrite-3x1'))
-    return _black_glyph_over_tint_codes(sides,web_byte if directwrite_tint_rgb8 else None)
+        web_byte=round(255*encoded_coverage(web_byte,(0,0,0),rasterizer))
+    return _black_glyph_over_tint_codes(sides,web_byte if rasterizer is not None else None)
 
 
 def _witnessed_black_glyph_over_tint(sides,samples,observations,point,dpr):
@@ -1555,8 +1563,8 @@ def _witnessed_black_glyph_over_tint(sides,samples,observations,point,dpr):
     return expected[1] if expected==tuple(observations) else None
 
 
-def _directwrite_tinted_ink_codes(sides,priors,point,dpr):
-    if not priors or (priors.get('scenario_masks') or (None,))[0]!='directwrite-3x1':
+def _tinted_raster_ink_codes(sides,priors,point,dpr,rasterizer):
+    if rasterizer is None or not priors or (priors.get('scenario_masks') or (None,))[0]!=rasterizer:
         return None
     if any(len(side['variable'])!=1 or not 2<=len(side['active'])<=3 or
            side['active'][-1]['kind']!='glyph' or side['active'][-1]['color']!=(0,0,0) for side in sides):
@@ -1565,7 +1573,7 @@ def _directwrite_tinted_ink_codes(sides,priors,point,dpr):
     if any(sample is None for sample in samples):
         return None
     return _witnessed_black_glyph_over_tint_codes(
-        sides,[sample[0] for sample in samples],point,dpr,directwrite_tint_rgb8=True)
+        sides,[sample[0] for sample in samples],point,dpr,rasterizer=rasterizer)
 
 
 def _opacity_surface_owner(source,nodes):
@@ -1744,11 +1752,11 @@ def _possibly_solid_glyph_ink(sides, x, y):
                for mask, left, top in (web_mask, *web.get('web_glyph_alternates', ())))
 
 
-def _witnessed_svg_rounding(sides,observed,masks,point,dpr,placements,*,tinted_framebuffer=False):
+def _quarter_svg_coverage(sides,masks,point,dpr,placements,*,tinted_framebuffer=False):
     from .formal_icon_source import single_path_for_glyph
-    from .glyph_witness import quarter_icon_key,scenario_origin,verified_quarter_icon_tie
+    from .glyph_witness import quarter_icon_key,scenario_origin
 
-    if (not masks or observed[0]==observed[1] or any(len(side['variable'])!=1 or
+    if (not masks or any(len(side['variable'])!=1 or
             side['variable'][0]!=len(side['active'])-1 for side in sides)):
         return None
     web,native=(side['active'][-1] for side in sides)
@@ -1786,13 +1794,28 @@ def _witnessed_svg_rounding(sides,observed,masks,point,dpr,placements,*,tinted_f
     if placement is None:
         return None
     mask,x,y=placement
-    coverage=mask.at(math.floor(point[0]*dpr)-x,math.floor(point[1]*dpr)-y)
+    return mask.at(math.floor(point[0]*dpr)-x,math.floor(point[1]*dpr)-y)
+
+
+def _witnessed_svg_rounding(sides,observed,masks,point,dpr,placements,*,tinted_framebuffer=False):
+    from .glyph_witness import verified_quarter_icon_tie
+
+    if observed[0]==observed[1]:
+        return None
+    coverage=_quarter_svg_coverage(sides,masks,point,dpr,placements,tinted_framebuffer=tinted_framebuffer)
+    if coverage is None:
+        return None
     if tinted_framebuffer:
         return _encoded_black_glyph_over_tint(sides,observed) if coverage==255 else None
     if any(_composite_point(side['active'][:-1],side['coverages'][:-1])!=(1,1,1)
                                 for side in sides):
         return None
     return verified_quarter_icon_tie(coverage,observed)
+
+
+def _tinted_svg_ink_codes(sides,masks,point,dpr,placements,*,vulkan_svg=False):
+    coverage=_quarter_svg_coverage(sides,masks,point,dpr,placements,tinted_framebuffer=True)
+    return _black_glyph_over_tint_codes(sides,coverage,vulkan_svg=vulkan_svg) if coverage else None
 
 
 def _bind_stationary_svg_support(web_layers, native_layers, nodes, dpr):
@@ -1995,6 +2018,10 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     blend_pixels={}
     opacity_surfaces=False
     flat_black_rgb8=getattr(shape_witnesses,'flat_black_rgb8',False)
+    software_vulkan_rgb8=(getattr(shape_witnesses,'paired_shadow_rgb8',False) and
+                          native.get('provenance',{}).get('shape_rasterizer')=='skia-rounded-coverage')
+    tinted_text_rasterizer=('directwrite-3x1' if flat_black_rgb8 else
+                            'fontations-skia-a8' if software_vulkan_rgb8 else None)
     split_shape_rgb8=getattr(shape_witnesses,'split_coverage',False)
     if shape_witnesses is not None:
         shape_witnesses.bind([*web_layers,*native_layers],dpr)
@@ -2187,7 +2214,10 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                               basis=basis,basis_key=basis_key))
         classification=sides[0]['kind'];counts[classification]+=1
         a,b=[tuple(data[index*4:index*4+3]) for data in crops]
-        if flat_black_rgb8 and (tinted:=_directwrite_tinted_ink_codes(sides,glyph_priors,point,dpr)) is not None:
+        tinted=_tinted_raster_ink_codes(sides,glyph_priors,point,dpr,tinted_text_rasterizer)
+        if tinted is None and svg_masks and (flat_black_rgb8 or software_vulkan_rgb8):
+            tinted=_tinted_svg_ink_codes(sides,svg_masks,point,dpr,svg_placements,vulkan_svg=software_vulkan_rgb8)
+        if tinted is not None:
             for side,(expected,observed) in enumerate(zip(tinted,(a,b),strict=True)):
                 if observed!=expected:
                     fail('typography','tinted glyph pixel differs from its RGB8 encoding',
