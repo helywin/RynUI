@@ -331,16 +331,20 @@ class ShapeWitnesses:
     def bind(self, layers, dpr):
         paired = {}
         for row in layers:
-            if (request := shape_request(row, dpr)) is not None:
+            tint = (dpr==1 and self.paired_shadow_rgb8 and row['kind']=='fill' and row['color']==(0,0,0) and
+                    row['opacity']==1 and all(opacity==1 for _,opacity in row['groups']) and
+                    struct.pack('<f',row['alpha'])==struct.pack('<f',.06))
+            geometry = dict(row,alpha=1) if tint else row
+            if (request := shape_request(geometry, dpr)) is not None:
                 spec, shift = request
-                key = spec[1:], shift, struct.pack('<3f', *row['color'])
+                key = spec[1:], shift, struct.pack('<3f', *row['color']), tint
                 paired.setdefault(key, {}).setdefault(row['side'], []).append((row, spec))
         needed = list(dict.fromkeys(
             spec for sides in paired.values() if len(sides) == 2
             for rows in sides.values() for _, spec in rows if spec not in self.samples))
         for start in range(0, len(needed), 128):
             self._batch(needed[start:start+128])
-        for (_, shift, _), sides in paired.items():
+        for (_, shift, _, tint), sides in paired.items():
             if len(sides) != 2:
                 continue
             web = sides['web'][0][1]
@@ -351,7 +355,8 @@ class ShapeWitnesses:
                 self.shared[key] = {point: value for point, value in left.items() if right.get(point) == value}
             for rows in sides.values():
                 for row, _ in rows:
-                    row['locked_edge_witness'] = (self.shared[key], shift)
+                    name = 'locked_tint_edge_witness' if tint else 'locked_edge_witness'
+                    row[name] = (self.shared[key], shift)
 
     def _batch(self, specs):
         work = self.root / 'out/demo-differential/shape-witnesses' / uuid.uuid4().hex

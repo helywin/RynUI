@@ -1221,9 +1221,12 @@ def _encoded_white_popup(sides, observed, x, y):
     return observed[0]
 
 
-def _encoded_shadow_over_blend(pixels, sides, observed, x, y):
-    if observed[0] == observed[1] or (x,y) not in pixels:
-        return None
+def _covers_pixel(clip, x, y):
+    return (clip['x']<=x and x+1<=clip['x']+clip['width'] and
+            clip['y']<=y and y+1<=clip['y']+clip['height'])
+
+
+def _shadow_backdrop_sources(sides, x, y):
     prefixes = []
     groups = []
     for side in sides:
@@ -1243,8 +1246,7 @@ def _encoded_shadow_over_blend(pixels, sides, observed, x, y):
     clip_chain = native.get('native_shadow_clip_chain')
     sources = native.get('native_shadow_sources')
     web_alpha = _shadow_alpha_at(groups[0][2],x,y)
-    if (clip_chain is None or any(not (clip['x']<=x and x+1<=clip['x']+clip['width'] and
-                                       clip['y']<=y and y+1<=clip['y']+clip['height']) for clip in clip_chain)
+    if (clip_chain is None or any(not _covers_pixel(clip,x,y) for clip in clip_chain)
             or web_alpha is None or not sources or len(sources[0])!=groups[0][1]):
         return None
 
@@ -1253,7 +1255,44 @@ def _encoded_shadow_over_blend(pixels, sides, observed, x, y):
         return (tuple(channel*(256-web_alpha)//256 for channel in web),
                 _replay_native_black_shadows(native,*sources,x,y))
 
+    return prefixes,encode
+
+
+def _encoded_shadow_over_blend(pixels, sides, observed, x, y):
+    if observed[0]==observed[1] or (x,y) not in pixels:
+        return None
+    if (bound := _shadow_backdrop_sources(sides,x,y)) is None:
+        return None
+    prefixes,encode = bound
     return verified_blend(pixels,x,y,1,prefixes,observed,encode=encode)
+
+
+def _encoded_shadow_over_tint_edge(sides, observed, x, y):
+    if (observed[0]==observed[1] or not any('locked_tint_edge_witness' in row for row in sides[0]['active'])
+            or (bound := _shadow_backdrop_sources(sides,x,y)) is None):
+        return None
+    prefixes,encode = bound
+    masks = []
+    for side in prefixes:
+        rows = side['active']
+        tint = rows[-1]
+        witness = tint.get('locked_tint_edge_witness')
+        if (witness is None or any(row['color']!=(1,1,1) for row in rows[:-1]) or
+                any(not _covers_pixel(clip,x,y) for clip in tint['clips'])):
+            return None
+        samples,(left,top) = witness
+        masks.append(samples.get((x-left,y-top)))
+    if masks[0] is None or masks[0]!=masks[1]:
+        return None
+    coverage = round(255*masks[0])
+    attenuation = coverage*prefixes[1]['active'][-1]['alpha']
+    if abs(attenuation-math.floor(attenuation)-.5)<=2**-14:
+        return None
+    # Skia modulates the integer source alpha by the A8 edge. Vulkan rounds
+    # the single rounded fill before the ordered soft shadow writes.
+    web = 255-(coverage+1)*15//256
+    native = 255-round(attenuation)
+    return observed[0] if encode(((web,)*3,(native,)*3))==observed else None
 
 
 def _solid_straight_border(row, x, y, *, web, dpr):
@@ -2646,6 +2685,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             encoded=_encoded_white_popup(sides,(a,b),x,y)
         if encoded is None and software_vulkan_rgb8 and dpr==1:
             encoded=_encoded_shadow_over_blend(blend_pixels,sides,(a,b),x,y)
+            if encoded is None:
+                encoded=_encoded_shadow_over_tint_edge(sides,(a,b),x,y)
         if encoded is not None:
             a=b=encoded
         else:

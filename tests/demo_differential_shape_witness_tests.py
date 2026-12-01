@@ -344,6 +344,30 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         sides[0]['active'].insert(1,dict(kind='fill'))
         self.assertIsNone(_encoded_shadow_over_blend(pixels,sides,observed,*point))
 
+    def test_popup_shadow_over_independently_rasterized_translucent_tint(self):
+        from demo_differential.comparison import _encoded_shadow_over_tint_edge
+
+        pixel = (5,7)
+        web_mask = bytes([3]),1,1,pixel
+        native_mask = bytes([4]),1,1,pixel
+        pair = object(),3,web_mask,native_mask
+        shadow = dict(kind='shadow',bound_shadow_pair=pair)
+        natives = dict(shadow,native_shadow_clip_chain=(),
+                       native_shadow_sources=((bytes([2]),bytes([0]),bytes([2])),1,1,pixel))
+        base = dict(color=(1,1,1))
+        edge = ({(0,0):76/255},pixel)
+        tint = dict(clips=[],locked_tint_edge_witness=edge,alpha=.06)
+        sides = [dict(active=[base,tint,shadow]),dict(active=[base,dict(tint),natives])]
+        observed = ((248,)*3,(246,)*3)
+        self.assertEqual(_encoded_shadow_over_tint_edge(sides,observed,*pixel),observed[0])
+        self.assertIsNone(_encoded_shadow_over_tint_edge(sides,((249,)*3,observed[1]),*pixel))
+        self.assertIsNone(_encoded_shadow_over_tint_edge(sides,(observed[0],(247,)*3),*pixel))
+        sides[1]['active'][1]['locked_tint_edge_witness'] = ({(0,0):73/255},pixel)
+        self.assertIsNone(_encoded_shadow_over_tint_edge(sides,observed,*pixel))
+        sides[1]['active'][1]['locked_tint_edge_witness'] = edge
+        sides[0]['active'][0] = dict(color=(1,1,.9))
+        self.assertIsNone(_encoded_shadow_over_tint_edge(sides,observed,*pixel))
+
     def test_translated_outline_needs_observed_source_and_exact_rendered_channels(self):
         web, native = [hard_shadow_stack(side) for side in ('web','native')]
         box = web[0]['bounds']
