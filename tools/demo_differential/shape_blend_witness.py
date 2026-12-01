@@ -364,6 +364,8 @@ def _batch(root, binary, needed, cache):
             stack['isolated_solid_fill']=spec[20]
         if len(spec)>21:
             stack['independent_outline']=spec[21]
+        if len(spec)>22:
+            stack['hard_backdrop']=spec[22]
         stacks.append(stack)
     write_json(request, dict(stacks=stacks))
     process([binary, '--shape-blend-witnesses', request, '--output', output], work / 'process', 60, failure_code=3)
@@ -372,8 +374,54 @@ def _batch(root, binary, needed, cache):
             or receipt['rasterizer'] != 'skia-and-sdl-rgb8-source-over'
             or not isinstance(receipt['stacks'], list) or len(receipt['stacks']) != len(needed)):
         raise ProtocolError('rounded blend witness set differs from requested sources')
-    cache.update({spec: _samples(item,allow_equal=len(spec)>21 and spec[21])
+    cache.update({spec: _samples(item,allow_equal=any(spec[21:23]))
                   for spec, item in zip(needed, receipt['stacks'], strict=True)})
+
+
+def _hard_backdrop_source(row):
+    return (row['kind']=='shadow' and row.get('blur')==0 and row.get('offset')==[0,0] and row.get('spread')==2 and
+            row.get('caster_inset')==1 and row.get('knockout') and row['opacity']==1 and
+            all(opacity==1 for _,opacity in row['groups']) and _rgb8(row['color'])==(5,145,255) and
+            struct.pack('<f',row['alpha'])==struct.pack('<f',.1))
+
+
+def bind_hard_shadow_backdrops(web,native,root,binary,cache):
+    requests=[]
+    for row in web:
+        if not _hard_backdrop_source(row):
+            continue
+        node=row['source']
+        receipt=node.get('hard_shadow_backdrop')
+        if (not isinstance(receipt,dict) or receipt.get('source')!='Chromium LayerTree.snapshotCommandLog' or
+                receipt.get('bounds')!=node.get('actual',{}).get('bounds') or receipt.get('radius')!=row['radii'] or
+                not isinstance(receipt.get('layer_id'),str) or not receipt['layer_id'].isdigit() or
+                type(receipt.get('command')) is not int or receipt['command']!=5):
+            continue
+        x,y,w,h=(row['bounds'][key] for key in ('x','y','width','height'))
+        radius=row['radii']
+        if (not all(v==round(v) for v in (x,y,w,h,radius)) or not 1<radius<=min(w,h)*.5 or max(w,h)>494):
+            continue
+        targets=set(node['owner_targets'])
+        candidates=[native_row for native_row in native if _hard_backdrop_source(native_row) and
+                    native_row['bounds']==row['bounds'] and native_row['radii']==radius and
+                    targets.intersection(native_row['source']['owner_targets'])]
+        if len(candidates)!=1:
+            continue
+        spec=(6,6,w,h,radius,0,1,2,.1,(5,145,255),(0,0,0),(255,255,255),0,0,0,
+              False,False,0,1,False,False,False,True)
+        requests.append((spec,(round(x)-6,round(y)-6),row,candidates[0]))
+    needed=list(dict.fromkeys(spec for spec,_,_,_ in requests if spec not in cache))
+    for start in range(0,len(needed),32):
+        _batch(root,binary,needed[start:start+32],cache)
+    for spec,offset,web_row,native_row in requests:
+        colors=cache[spec]
+        if colors:
+            width,height=(int(spec[0]+spec[2]+2+spec[7]),int(spec[1]+spec[3]+2+spec[7]))
+            if any(not 0<=x<width or not 0<=y<height for x,y in colors):
+                raise ProtocolError('hard shadow samples exceed the matching source aperture')
+            pair=(colors,offset,width,height)
+            web_row['hard_shadow_backdrop']=pair
+            native_row['hard_shadow_backdrop']=pair
 
 
 def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,

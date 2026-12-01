@@ -9,7 +9,7 @@ import uuid
 from .adapters import process
 from .protocol import ProtocolError, read, relative_path
 from .reporting import write_json
-from .shape_blend_witness import bind_blends
+from .shape_blend_witness import bind_blends, bind_hard_shadow_backdrops
 
 
 def shape_request(row, dpr):
@@ -180,6 +180,8 @@ class ShapeWitnesses:
                            outline_controls=self.outline_controls)
 
     def bind_shadow_groups(self, layers, dpr, *, native_layers=(), native_rasterizer=None):
+        if dpr==1 and self.paired_shadow_rgb8 and native_rasterizer=='skia-rounded-coverage':
+            bind_hard_shadow_backdrops(layers,native_layers,self.root,self.binary,self.blend_samples)
         owned = {}
         for row in layers:
             if row['kind'] in ('shadow', 'inset-shadow') and row['source'].get('isolated_shadow_group'):

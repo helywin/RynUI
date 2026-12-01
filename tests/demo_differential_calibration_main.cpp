@@ -336,6 +336,7 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
             probe.object().contains("isolated_solid_fill") && probe.at("isolated_solid_fill").boolean();
         const bool independent_outline =
             probe.object().contains("independent_outline") && probe.at("independent_outline").boolean();
+        const bool hard_backdrop = probe.object().contains("hard_backdrop") && probe.at("hard_backdrop").boolean();
         const bool isolated = isolated_opacity > 0;
         const bool bordered = width > 0;
         const bool focus = outline_gap > 0;
@@ -359,6 +360,9 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
             caster_inset > 0 && caster_inset <= radius && alpha > 0 && alpha < 1 &&
             (bordered && !focus ? translated_stroke || (max_offset == 0 && spread > 0 && spread <= 32)
                                 : max_offset > 0 && max_offset <= 32 && spread == 0);
+        const bool backdrop_geometry = integer_body && !bordered && !focus && !isolated && !independent_outline &&
+                                       !split_fill && !split_border && fill_alpha == 1 && caster_inset == 1 &&
+                                       radius > 1 && spread == 2 && max_offset == 0 && alpha == .1F;
         const float guard = 2 + std::max(spread + max_offset, focus ? width + outline_gap : 0.0F);
         const auto extent_x = isolated ? bounds.width : std::ceil(bounds.x + bounds.width + guard);
         const auto extent_y = isolated ? bounds.height + offset.y : std::ceil(bounds.y + bounds.height + guard);
@@ -367,14 +371,16 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
         require(extent_x <= 512 && extent_y <= 512 && width >= 0 &&
                     (isolated ? isolated_extent : bounds.x >= guard && bounds.y >= guard) && isolated_opacity >= 0 &&
                     isolated_opacity < 1 && width <= 16 && radius > width &&
-                    radius <= 0.5F * std::min(bounds.width, bounds.height) && (opaque_stroke || translucent_caster) &&
-                    outline_gap >= 0 && outline_gap <= 16 &&
+                    radius <= 0.5F * std::min(bounds.width, bounds.height) &&
+                    (opaque_stroke || translucent_caster || (hard_backdrop && backdrop_geometry)) && outline_gap >= 0 &&
+                    outline_gap <= 16 &&
                     (!focus || (bordered && translucent_caster && ((!split_border && !split_fill) || split_focus))) &&
                     (fill_alpha == 1 || (translucent_fill && opaque_stroke && !focus && !isolated &&
                                          ((split_border && split_fill) || fractional_stroke))) &&
                     (!native_fill_centerline || translucent_fill) &&
                     (!isolated_solid_fill || (isolated && split_fill && fill_alpha == 1)) &&
                     (!independent_outline || (opaque_stroke && !focus && !isolated && fill_alpha == 1)) &&
+                    (!hard_backdrop || backdrop_geometry) &&
                     (!split_border || split_focus || (integer_stroke && (translucent_caster || translucent_fill))) &&
                     (!split_fill || split_focus || translucent_fill ||
                      (!bordered && !focus && translucent_caster && integer_body)),
@@ -396,17 +402,20 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
                                          border_color == std::array<std::uint8_t, 3>{217, 217, 217}),
                 "independent opaque outline requires its admitted RGB8 source");
         border.dark_ink = border_color[0] * 0.2126F + border_color[1] * 0.7152F + border_color[2] * 0.0722F < 127.5F;
-        outer.kind =
-            bordered && !focus && !translated_stroke ? LockedShapeKind::exterior_shadow : LockedShapeKind::hard_shadow;
+        outer.kind = (bordered && !focus && !translated_stroke) || hard_backdrop ? LockedShapeKind::exterior_shadow
+                                                                                 : LockedShapeKind::hard_shadow;
         outer.shadow_offset = offset;
         outer.shadow_spread = spread;
         outer.shadow_caster_inset = caster_inset;
         outer.shadow_alpha = alpha;
+        const auto shadow_color = rgb8(probe.at("shadow_color"));
+        require(!hard_backdrop || shadow_color == std::array<std::uint8_t, 3>{5, 145, 255},
+                "hard backdrop requires its admitted RGB8 source");
         Json::Array samples;
         for (const auto& sample : shape_blend_samples(
-                 {outer, fill, bordered ? std::optional{border} : std::nullopt, rgb8(probe.at("shadow_color")),
-                  fill_color, border_color, static_cast<std::uint32_t>(extent_x), static_cast<std::uint32_t>(extent_y),
-                  split_border, split_fill, isolated_opacity, fill_alpha, isolated_solid_fill, independent_outline})) {
+                 {outer, fill, bordered ? std::optional{border} : std::nullopt, shadow_color, fill_color, border_color,
+                  static_cast<std::uint32_t>(extent_x), static_cast<std::uint32_t>(extent_y), split_border, split_fill,
+                  isolated_opacity, fill_alpha, isolated_solid_fill, independent_outline, hard_backdrop})) {
             samples.emplace_back(Json::Array{integer(sample.x), integer(sample.y), integer(sample.web[0]),
                                              integer(sample.web[1]), integer(sample.web[2]), integer(sample.native[0]),
                                              integer(sample.native[1]), integer(sample.native[2])});

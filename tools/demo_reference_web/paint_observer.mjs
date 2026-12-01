@@ -375,6 +375,31 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
   return matches.length===1 ? matches[0] : null;
 }
 
+async function observeHardShadowBackdrop(cdp,node,compositorLayers,logByLayer) {
+  const bounds=node.actual.bounds;
+  const candidates=compositingLayersForBounds(compositorLayers,bounds).filter(layer=>
+    layer.backendNodeId===node.backend_node_id && layer.transform[12]===bounds.x-2 &&
+    layer.transform[13]===bounds.y-2 && layer.width===bounds.width+4 && layer.height===bounds.height+4);
+  if (candidates.length!==1) return null;
+  const [layer]=candidates;
+  const [clear,save,translate,push,clip,draw,pop]=await compositorCommands(cdp,layer,logByLayer);
+  if (clear?.method!=='drawPaint' || clear.params.paint?.color!=='#00000000' ||
+      clear.params.paint.blendMode!=='Src' || save?.method!=='save' || translate?.method!=='translate' ||
+      push?.method!=='save' || clip?.method!=='clipRRect' || clip.params['SkRegion::Op']!=='kDifference_Op' ||
+      clip.params.softClipEdgeStyle!==true || draw?.method!=='drawRRect' || pop?.method!=='restore' ||
+      draw.params.paint?.color!=='#FF000000' || draw.params.paint.styleName!=='Fill') return null;
+  const {dx,dy}=translate.params;
+  const aperture={left:2-dx,top:2-dy,right:2-dx+bounds.width,bottom:2-dy+bounds.height};
+  const inner=clip.params.rrect;
+  const outer=draw.params.rrect;
+  const radius=inner.upperLeftRadius?.xRadius+1;
+  const isRadius=(r,value)=>r.type==='Simple' && skCorners.every(corner=>
+    r[corner]?.xRadius===value && r[corner]?.yRadius===value);
+  if (radius<=1 || !rectMatches(inner,aperture,1) || !isRadius(inner,radius-1) ||
+      !rectMatches(outer,aperture,-2) || !isRadius(outer,radius+2)) return null;
+  return {source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,command:5,bounds,radius};
+}
+
 async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLayer) {
   const bounds=node.actual.bounds;
   const matrix=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
@@ -487,6 +512,12 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
       if (outline) {
         const witness=await observeOpaqueOutline(cdp,layer,compositorLayers,layerLogs,outline);
         if (witness) layer.opaque_outline_surface=witness;
+      }
+      if (layer.node_type===1 && layer.style['box-shadow']==='rgba(5, 145, 255, 0.1) 0px 0px 0px 2px' &&
+          layer.style.opacity==='1' && layer.style.transform==='none' && layer.style['mix-blend-mode']==='normal' &&
+          layer.composition_group_path.every(group=>group.opacity==='1')) {
+        const witness=await observeHardShadowBackdrop(cdp,layer,compositorLayers,layerLogs);
+        if (witness) layer.hard_shadow_backdrop=witness;
       }
     }
     if (layer.node_type===1 && bounds && opacity===1 &&

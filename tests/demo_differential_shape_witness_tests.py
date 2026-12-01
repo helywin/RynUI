@@ -186,6 +186,41 @@ def hard_shadow_stack(side):
 
 
 class RoundedBlendWitnessTests(unittest.TestCase):
+    def test_soft_shadow_replays_the_independently_matched_hard_edge_below_it(self):
+        from demo_differential.comparison import _encoded_shadow_pair
+        from demo_differential.shape_blend_witness import bind_hard_shadow_backdrops
+
+        point = (3,130)
+        spec = (6,6,260,32,6,0,1,2,.1,(5,145,255),(0,0,0),(255,255,255),0,0,0,
+                False,False,0,1,False,False,False,True)
+        hard = [hard_shadow_stack(side)[0] for side in ('web','native')]
+        for row in hard:
+            row['color'] = (5/255,145/255,1)
+            row['source'] = {'owner_targets':['select']}
+        hard[0]['source']['actual'] = {'bounds':hard[0]['bounds']}
+        hard[0]['source']['hard_shadow_backdrop'] = dict(source='Chromium LayerTree.snapshotCommandLog',
+            layer_id='7',command=5,bounds=hard[0]['bounds'],radius=6)
+        backing = (250,253,255)
+        bind_hard_shadow_backdrops(hard[:1],hard[1:],Path.cwd(),Path('out/bin/mock'),
+                                  {spec:{(9,4):(backing,backing)}})
+        web_coverage = bytes([14]),1,1,point
+        native_coverage = bytes([16]),1,1,point
+        soft_pair = object(),3,web_coverage,native_coverage
+        web_row = {'bound_shadow_pair':soft_pair,'isolated_shadow_witness':web_coverage}
+        native_row = {'bound_shadow_pair':soft_pair,'native_shadow_witness':native_coverage,
+                      'native_shadow_sources':((bytes([4]),bytes([5]),bytes([7])),1,1,point)}
+        sides = [dict(active=[bottom,*[row.copy() for _ in range(3)]],coverages=[0,1,1,1],variable=[0,1,2,3])
+                 for bottom,row in zip(hard,(web_row,native_row),strict=True)]
+        observed = ((236,239,241),(234,237,239))
+        self.assertEqual(_encoded_shadow_pair(sides,observed,*point),observed[0])
+        self.assertIsNone(_encoded_shadow_pair(sides,((237,239,241),observed[1]),*point))
+        self.assertIsNone(_encoded_shadow_pair(sides,(observed[0],(235,237,239)),*point))
+        colors,_,_,_=hard[0]['hard_shadow_backdrop']
+        colors.clear()
+        self.assertEqual(_encoded_shadow_pair(sides,((241,)*3,(239,)*3),*point),(241,)*3)
+        hard[1].pop('hard_shadow_backdrop')
+        self.assertIsNone(_encoded_shadow_pair(sides,observed,*point))
+
     def test_isolated_soft_shadow_replays_native_sources_in_order_over_known_backdrop(self):
         from demo_differential.comparison import _encoded_shadow_pair
 

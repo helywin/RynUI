@@ -24,6 +24,7 @@ struct ShapeBlendSource {
     float fill_alpha{1};
     bool isolated_solid_fill{};
     bool independent_outline{};
+    bool hard_backdrop{};
 };
 
 struct ShapeBlendSample {

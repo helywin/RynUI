@@ -33,7 +33,7 @@ SkColor rgb(const std::array<std::uint8_t, 3>& color) {
 
 void draw_web(SkBitmap& bitmap, const ShapeBlendSource& source) {
     SkCanvas canvas(bitmap);
-    canvas.clear(source.isolated_opacity > 0 ? SK_ColorTRANSPARENT : SK_ColorWHITE);
+    canvas.clear((source.isolated_opacity > 0 || source.hard_backdrop) ? SK_ColorTRANSPARENT : SK_ColorWHITE);
     SkPaint paint;
     paint.setAntiAlias(true);
     if (source.caster.shadow_alpha > 0) {
@@ -48,7 +48,7 @@ void draw_web(SkBitmap& bitmap, const ShapeBlendSource& source) {
         canvas.restore();
         paint.setColorFilter(nullptr);
     }
-    if (source.isolated_opacity > 0 && !source.isolated_solid_fill) {
+    if ((source.isolated_opacity > 0 && !source.isolated_solid_fill) || source.hard_backdrop) {
         return;
     }
     const auto& fill = source.fill_color;
@@ -153,6 +153,24 @@ std::vector<ShapeBlendSample> shape_blend_samples(const ShapeBlendSource& source
     for (std::uint32_t y = 0; y < source.height; ++y) {
         for (std::uint32_t x = 0; x < source.width; ++x) {
             const auto shadow_alpha = shadow ? coverage(*shadow, x + native_pad, y + native_pad) : 0;
+            if (source.hard_backdrop) {
+                const auto pixel = *bitmap.getAddr32(static_cast<int>(x), static_cast<int>(y));
+                const auto alpha = SkColorGetA(pixel);
+                if (alpha != 0 || shadow_alpha != 0) {
+                    ShapeBlendSample sample{x,
+                                            y,
+                                            {static_cast<std::uint8_t>(255 - alpha + SkColorGetR(pixel)),
+                                             static_cast<std::uint8_t>(255 - alpha + SkColorGetG(pixel)),
+                                             static_cast<std::uint8_t>(255 - alpha + SkColorGetB(pixel))},
+                                            {}};
+                    for (std::size_t i = 0; i < sample.native.size(); ++i) {
+                        sample.native[i] =
+                            static_cast<std::uint8_t>(over_rgb8(source.shadow_color[i], 255, shadow_alpha));
+                    }
+                    different.push_back(sample);
+                }
+                continue;
+            }
             const auto fill_alpha =
                 static_cast<unsigned>(std::lround(coverage(*fill, x + native_pad, y + native_pad) * source.fill_alpha));
             if (isolated) {

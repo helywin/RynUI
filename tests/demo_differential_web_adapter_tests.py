@@ -404,6 +404,15 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertFalse(evaluate(definition, observed, 'web'))
         self.assert_select_tint_surface(observed['checkpoints']['initial'], output)
         self.assert_select_opaque_outline_controls(observed['checkpoints']['initial'], rows[-1], output)
+        mounted = observed['checkpoints']['virtual-mounted']
+        tile_ref = mounted['resources']['context_tiles'][2]
+        tile = json.loads((output / tile_ref['path']).read_bytes())
+        caster, = (row for row in tile['paint_stack']['layers'] if 'hard_shadow_backdrop' in row and
+                   'gallery.select.virtual' in row['owner_targets'])
+        backdrop = caster['hard_shadow_backdrop']
+        self.assertEqual(backdrop['source'], 'Chromium LayerTree.snapshotCommandLog')
+        self.assertEqual(backdrop['bounds'], caster['actual']['bounds'])
+        self.assertEqual((backdrop['radius'],backdrop['command']), (6,5))
         self.assertEqual(rows[0]['provenance']['clock_canary']['caret_control'],
                          {'mode': 'manual', 'screenshot': 'initial', 'hidden': False})
         opened = observed['checkpoints']['opened']['resources']['paint_stack']['layers']

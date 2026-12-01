@@ -1096,14 +1096,31 @@ def _isolated_shadow_backdrop(layers, coverages):
     return None
 
 
-def _matches_isolated_shadow_rgb(layers,coverages,variable,observed,x,y,*,key='isolated_shadow_witness'):
+def _isolated_shadow_suffix(layers,coverages,variable,x,y,key):
     first=variable[0]
     if variable!=list(range(first,len(layers))):
+        return None
+    if (first==0 and len(layers)>1 and not layers[0].get(key) and
+            (hard:=layers[0].get('hard_shadow_backdrop'))):
+        samples,(left,top),width,height=hard
+        px,py=x-left,y-top
+        if not 0<=px<width or not 0<=py<height:
+            return None
+        # The independent control emits every pixel with nonzero coverage in
+        # either mask. An omitted pixel inside its aperture is white on both.
+        pair=samples.get((px,py),((255,)*3,(255,)*3))
+        return 1,pair[0 if key=='isolated_shadow_witness' else 1],hard
+    return first,_isolated_shadow_backdrop(layers[:first],coverages[:first]),None
+
+
+def _matches_isolated_shadow_rgb(layers,coverages,variable,observed,x,y,*,key='isolated_shadow_witness'):
+    suffix=_isolated_shadow_suffix(layers,coverages,variable,x,y,key)
+    if suffix is None:
         return False
+    first,backdrop,_=suffix
     witness=layers[first].get(key)
     if not witness or any(row.get(key) is not witness for row in layers[first:]):
         return False
-    backdrop = _isolated_shadow_backdrop(layers[:first], coverages[:first])
     alpha=_shadow_alpha_at(witness,x,y)
     if backdrop is None or alpha is None:
         return False
@@ -1116,7 +1133,7 @@ def _matches_isolated_shadow_rgb(layers,coverages,variable,observed,x,y,*,key='i
     if not (source := layers[first].get('native_shadow_sources')):
         return False
     planes, width, height, shift = source
-    if len(planes) != len(variable):
+    if len(planes) != len(layers)-first:
         return False
     for plane in planes:
         sample = _shadow_alpha_at((plane, width, height, shift), x, y)
@@ -1129,16 +1146,19 @@ def _matches_isolated_shadow_rgb(layers,coverages,variable,observed,x,y,*,key='i
 def _encoded_shadow_pair(sides, observed, x, y):
     if observed[0] == observed[1] or not all(side['variable'] for side in sides):
         return None
-    web, native = sides
-    group = web['active'][web['variable'][0]].get('bound_shadow_pair')
-    if group is None or native['active'][native['variable'][0]].get('bound_shadow_pair') is not group:
+    keys=('isolated_shadow_witness','native_shadow_witness')
+    suffixes=[_isolated_shadow_suffix(side['active'],side['coverages'],side['variable'],x,y,key)
+              for side,key in zip(sides,keys,strict=True)]
+    if not all(suffixes):
         return None
-    backdrops = [_isolated_shadow_backdrop(side['active'][:side['variable'][0]],
-                                          side['coverages'][:side['variable'][0]]) for side in sides]
-    if backdrops[0] != backdrops[1]:
+    (web_start,web_backdrop,web_hard),(native_start,native_backdrop,native_hard)=suffixes
+    if web_hard is not native_hard or (web_hard is None and web_backdrop!=native_backdrop):
         return None
-    for side, rgb, key in zip(sides, observed, ('isolated_shadow_witness', 'native_shadow_witness'), strict=True):
-        if len(side['variable']) != group[1]:
+    group=sides[0]['active'][web_start].get('bound_shadow_pair')
+    if group is None or sides[1]['active'][native_start].get('bound_shadow_pair') is not group:
+        return None
+    for side, rgb, key, suffix in zip(sides,observed,keys,suffixes,strict=True):
+        if len(side['active'])-suffix[0]!=group[1]:
             return None
         if not _matches_isolated_shadow_rgb(side['active'], side['coverages'], side['variable'], rgb, x, y, key=key):
             return None
