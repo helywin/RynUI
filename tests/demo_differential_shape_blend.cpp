@@ -253,6 +253,11 @@ std::vector<ShapeBlendSample> shape_blend_samples(const ShapeBlendSource& source
                 if (across >= 0 && down >= 0 && (std::min(across, down) < edge || std::max(across, down) < corner)) {
                     different.push_back(sample);
                 }
+            } else if (source.independent_focus_prefix) {
+                constexpr auto white = std::array<std::uint8_t, 3>{255, 255, 255};
+                if (sample.native != white || sample.web != white) {
+                    different.push_back(sample);
+                }
             } else if (sample.web != sample.native && ((source.border && caster.shadow_alpha > 0) ||
                                                        source.fill_alpha != 1 || source.split_fill || adjacent_codes)) {
                 different.push_back(sample);

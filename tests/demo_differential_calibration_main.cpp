@@ -337,6 +337,8 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
         const bool independent_outline =
             probe.object().contains("independent_outline") && probe.at("independent_outline").boolean();
         const bool hard_backdrop = probe.object().contains("hard_backdrop") && probe.at("hard_backdrop").boolean();
+        const bool independent_focus_prefix =
+            probe.object().contains("independent_focus_prefix") && probe.at("independent_focus_prefix").boolean();
         const bool isolated = isolated_opacity > 0;
         const bool bordered = width > 0;
         const bool focus = outline_gap > 0;
@@ -417,11 +419,19 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
                 "independent translated outline requires a black shadow source");
         require(!hard_backdrop || shadow_color == std::array<std::uint8_t, 3>{5, 145, 255},
                 "hard backdrop requires its admitted RGB8 source");
+        require(!independent_focus_prefix ||
+                    (integer_stroke && !focus && !isolated && !hard_backdrop && !independent_outline &&
+                     fill_alpha == 1 && caster_inset == 1 && spread == 2 && max_offset == 0 && alpha == .1F &&
+                     shadow_color == std::array<std::uint8_t, 3>{5, 145, 255} &&
+                     fill_color == std::array<std::uint8_t, 3>{255, 255, 255} &&
+                     border_color == std::array<std::uint8_t, 3>{22, 119, 255}),
+                "focus prefix requires the actual integer-stroke RGB8 source");
         Json::Array samples;
         for (const auto& sample : shape_blend_samples(
                  {outer, fill, bordered ? std::optional{border} : std::nullopt, shadow_color, fill_color, border_color,
                   static_cast<std::uint32_t>(extent_x), static_cast<std::uint32_t>(extent_y), split_border, split_fill,
-                  isolated_opacity, fill_alpha, isolated_solid_fill, independent_outline, hard_backdrop})) {
+                  isolated_opacity, fill_alpha, isolated_solid_fill, independent_outline, hard_backdrop,
+                  independent_focus_prefix})) {
             samples.emplace_back(Json::Array{integer(sample.x), integer(sample.y), integer(sample.web[0]),
                                              integer(sample.web[1]), integer(sample.web[2]), integer(sample.native[0]),
                                              integer(sample.native[1]), integer(sample.native[2])});

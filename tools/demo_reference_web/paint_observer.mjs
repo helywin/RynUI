@@ -424,14 +424,33 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
   return matches.length===1 ? matches[0] : null;
 }
 
-async function observeHardShadowBackdrop(cdp,node,compositorLayers,logByLayer) {
+async function opaqueSnapshotRgb({png,width,height}) {
+  const bytes=Uint8Array.from(atob(png),value=>value.charCodeAt(0));
+  const bitmap=await createImageBitmap(new Blob([bytes],{type:'image/png'}),{colorSpaceConversion:'none'});
+  if (bitmap.width!==width || bitmap.height!==height) throw new Error('snapshot aperture differs');
+  const canvas=document.createElement('canvas');
+  canvas.width=width;
+  canvas.height=height;
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  ctx.fillStyle='white';
+  ctx.fillRect(0,0,width,height);
+  ctx.drawImage(bitmap,0,0);
+  bitmap.close();
+  const rgba=ctx.getImageData(0,0,width,height).data;
+  let rgb='';
+  for (let i=0;i<rgba.length;i+=4) rgb+=String.fromCharCode(rgba[i],rgba[i+1],rgba[i+2]);
+  return btoa(rgb);
+}
+
+async function observeHardShadowBackdrop(cdp,node,compositorLayers,logByLayer,dpr) {
   const bounds=node.actual.bounds;
   const candidates=compositingLayersForBounds(compositorLayers,bounds).filter(layer=>
     layer.backendNodeId===node.backend_node_id && layer.transform[12]===bounds.x-2 &&
     layer.transform[13]===bounds.y-2 && layer.width===bounds.width+4 && layer.height===bounds.height+4);
   if (candidates.length!==1) return null;
   const [layer]=candidates;
-  const [clear,save,translate,push,clip,draw,pop]=await compositorCommands(cdp,layer,logByLayer);
+  const log=await compositorCommands(cdp,layer,logByLayer);
+  const [clear,save,translate,push,clip,draw,pop,fill,stroke]=log;
   if (clear?.method!=='drawPaint' || clear.params.paint?.color!=='#00000000' ||
       clear.params.paint.blendMode!=='Src' || save?.method!=='save' || translate?.method!=='translate' ||
       push?.method!=='save' || clip?.method!=='clipRRect' || clip.params['SkRegion::Op']!=='kDifference_Op' ||
@@ -446,7 +465,35 @@ async function observeHardShadowBackdrop(cdp,node,compositorLayers,logByLayer) {
     r[corner]?.xRadius===value && r[corner]?.yRadius===value);
   if (radius<=1 || !rectMatches(inner,aperture,1) || !isRadius(inner,radius-1) ||
       !rectMatches(outer,aperture,-2) || !isRadius(outer,radius+2)) return null;
-  return {source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,command:5,bounds,radius};
+  const result={source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,command:5,bounds,radius};
+  const focusBox=(entry,color,kind)=>entry?.method==='drawRRect' && entry.params.paint?.color===color &&
+    entry.params.paint.styleName===kind && normalSourceOver(entry.params.paint) &&
+    rectMatches(entry.params.rrect,aperture,.5) && isRadius(entry.params.rrect,radius-.5);
+  if (dpr!==1 || ![bounds.x,bounds.y,layer.width,layer.height].every(Number.isInteger) ||
+      layer.width>512 || layer.height>128 ||
+      !focusBox(fill,'#FFFFFFFF','Fill') || !focusBox(stroke,'#FF1677FF','Stroke') ||
+      stroke.params.paint.strokeWidth!==1) return result;
+  const {snapshotId}=await cdp.send('LayerTree.makeSnapshot',{layerId:layer.layerId});
+  try {
+    const {commandLog}=await cdp.send('LayerTree.snapshotCommandLog',{snapshotId});
+    if (JSON.stringify(commandLog.slice(0,9))!==JSON.stringify(log.slice(0,9))) return result;
+    const {dataURL}=await cdp.send('LayerTree.replaySnapshot',{snapshotId,scale:1,toStep:8});
+    const prefix='data:image/png;base64,';
+    if (typeof dataURL!=='string' || !dataURL.startsWith(prefix) || dataURL.length>131072)
+      throw new Error('bounded Chromium focus snapshot unavailable');
+    const width=layer.width,height=layer.height;
+    const input={png:dataURL.slice(prefix.length),width,height};
+    const rgb=await cdp.send('Runtime.evaluate',{
+      expression:`(${opaqueSnapshotRgb.toString()})(${JSON.stringify(input)})`,
+      awaitPromise:true,returnByValue:true});
+    if (rgb.exceptionDetails || typeof rgb.result?.value!=='string')
+      throw new Error('Chromium focus snapshot could not be decoded');
+    result.focus_prefix={source:'Chromium LayerTree.replaySnapshot',last_command:8,
+      width,height,rgb:rgb.result.value};
+    return result;
+  } finally {
+    await cdp.send('LayerTree.releaseSnapshot',{snapshotId});
+  }
 }
 
 async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLayer) {
@@ -648,7 +695,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
       if (layer.node_type===1 && layer.style['box-shadow']==='rgba(5, 145, 255, 0.1) 0px 0px 0px 2px' &&
           layer.style.opacity==='1' && layer.style.transform==='none' && layer.style['mix-blend-mode']==='normal' &&
           layer.composition_group_path.every(group=>group.opacity==='1')) {
-        const witness=await observeHardShadowBackdrop(cdp,layer,compositorLayers,layerLogs);
+        const witness=await observeHardShadowBackdrop(cdp,layer,compositorLayers,layerLogs,liveViewport.dpr);
         if (witness) layer.hard_shadow_backdrop=witness;
       }
     }

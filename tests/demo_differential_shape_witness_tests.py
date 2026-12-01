@@ -1,4 +1,5 @@
 """Controls for source-bound rounded edges outside the analytic diagonal."""
+import base64
 from copy import deepcopy
 from pathlib import Path
 import struct
@@ -367,6 +368,34 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         sides[1]['active'][1]['locked_tint_edge_witness'] = edge
         sides[0]['active'][0] = dict(color=(1,1,.9))
         self.assertIsNone(_encoded_shadow_over_tint_edge(sides,observed,*pixel))
+
+    def test_observed_focus_prefix_binds_equal_native_samples_at_its_replay_origin(self):
+        web,native = [hard_shadow_stack(side) for side in ('web','native')]
+        for rows in (web,native):
+            rows[0]['color'] = (5/255,145/255,1)
+            rows[2]['color'] = (22/255,119/255,1)
+        bounds = web[0]['bounds']
+        data = bytearray(264*36*3)
+        data[3*(2*264+2):3*(2*264+3)] = bytes((158,201,255))
+        packet = dict(source='Chromium LayerTree.replaySnapshot',last_command=8,width=264,height=36,
+                      rgb=base64.b64encode(data).decode('ascii'))
+        web[0]['source'].update(actual=dict(bounds=bounds),
+                               hard_shadow_backdrop=dict(source='Chromium LayerTree.snapshotCommandLog',
+                                                         layer_id='9',command=5,bounds=bounds,radius=6,
+                                                         focus_prefix=packet))
+        cache = {}
+        for side,rows in (('web',web),('native',native)):
+            for (spec,_,_),_ in _stacks(rows,side,1,True):
+                cache[spec] = {(6,6): ((159,202,255),(159,202,255))}
+        def bind():
+            return bind_blends((web,native),1,Path.cwd(),Path('out/mock'),cache,split_coverage=True)
+        expected = ((158,201,255),(159,202,255))
+        sides = [dict(active=list(rows)) for rows in (web,native)]
+        self.assertEqual(verified_blend(bind(),0,132,1,sides,expected),expected[0])
+        self.assertIsNone(verified_blend(bind(),0,132,1,sides,((157,201,255),expected[1])))
+        packet['width'] = 263
+        with self.assertRaises(ProtocolError):
+            bind()
 
     def test_translated_outline_needs_observed_source_and_exact_rendered_channels(self):
         web, native = [hard_shadow_stack(side) for side in ('web','native')]

@@ -224,6 +224,12 @@ def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False, out
         spec = (x - dx, y - dy, w, h, radius, width, inset, spread, alpha, shadow_color, border_color,
                 (255, 255, 255), ox, oy, 0, split_border, False)
         yield (spec, dx, dy), layers
+        receipt = shadow['source'].get('hard_shadow_backdrop',{})
+        if (dpr==1 and split_border and not translated and spread==2 and inset==1
+                and shadow_color==(5,145,255) and border_color==(22,119,255)
+                and alpha==struct.unpack('<f',struct.pack('<f',.1))[0]
+                and (side=='native' or isinstance(receipt,dict) and receipt.get('focus_prefix') is not None)):
+            yield (spec + (0,1,False,False,False,False,True), dx, dy), layers
         geometry = (w,h,radius,True)
         if (translated and (ox,oy) == (0,2) and shadow_color == (0,)*3 and border_color == (217,)*3 and
                 struct.pack('<f',alpha) == struct.pack('<f',.02) and geometry in outline_controls and
@@ -382,6 +388,8 @@ def _batch(root, binary, needed, cache):
             stack['independent_outline']=spec[21]
         if len(spec)>22:
             stack['hard_backdrop']=spec[22]
+        if len(spec)>23:
+            stack['independent_focus_prefix']=spec[23]
         stacks.append(stack)
     write_json(request, dict(stacks=stacks))
     process([binary, '--shape-blend-witnesses', request, '--output', output], work / 'process', 60, failure_code=3)
@@ -390,7 +398,7 @@ def _batch(root, binary, needed, cache):
             or receipt['rasterizer'] != 'skia-and-sdl-rgb8-source-over'
             or not isinstance(receipt['stacks'], list) or len(receipt['stacks']) != len(needed)):
         raise ProtocolError('rounded blend witness set differs from requested sources')
-    cache.update({spec: _samples(item,allow_equal=any(spec[21:23]))
+    cache.update({spec: _samples(item,allow_equal=any(spec[21:24]))
                   for spec, item in zip(needed, receipt['stacks'], strict=True)})
 
 
@@ -440,6 +448,28 @@ def bind_hard_shadow_backdrops(web,native,root,binary,cache):
             native_row['hard_shadow_backdrop']=pair
 
 
+def _observed_focus_prefix(spec, row):
+    source = row['source']
+    evidence = source['hard_shadow_backdrop']
+    prefix = evidence.get('focus_prefix')
+    width,height = int(spec[2])+4,int(spec[3])+4
+    if (evidence.get('source')!='Chromium LayerTree.snapshotCommandLog' or evidence.get('command')!=5 or
+            evidence.get('bounds')!=source['actual']['bounds'] or evidence.get('radius')!=spec[4] or
+            not isinstance(evidence.get('layer_id'),str) or not evidence['layer_id'].isdigit() or
+            not isinstance(prefix,dict) or prefix.get('source')!='Chromium LayerTree.replaySnapshot' or
+            prefix.get('last_command')!=8 or (prefix.get('width'),prefix.get('height'))!=(width,height) or
+            not 0<width<=512 or not 0<height<=128 or not isinstance(encoded:=prefix.get('rgb'),str) or
+            len(encoded)!=4*((3*width*height+2)//3)):
+        raise ProtocolError('Chromium focus paint differs from its replay aperture')
+    try:
+        raw = base64.b64decode(encoded,validate=True)
+    except ValueError as exc:
+        raise ProtocolError('invalid RGB8 Chromium focus replay') from exc
+    if len(raw)!=3*width*height:
+        raise ProtocolError('Chromium focus replay omitted physical pixels')
+    return raw,width,height
+
+
 def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
                 isolated_opacity=False, fractional_outline=False, outline_controls=None):
     outline_controls = outline_controls or {}
@@ -460,7 +490,8 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
     outlined = {fill_pair(layers) for (spec, _, _), layers in valid.items() if spec[14] > 0}
     isolated_solid = {fill_pair(layers) for (spec, _, _), layers in valid.items() if len(spec) > 20 and spec[20]}
     independent_outlines = {tuple(tuple(map(id,side)) for side in layers)
-                            for (spec, _, _), layers in valid.items() if len(spec)>21 and spec[21]}
+                            for (spec, _, _), layers in valid.items()
+                            if (len(spec)>21 and spec[21]) or (len(spec)>23 and spec[23])}
     valid = {key: layers for key, layers in valid.items()
              if (key[0][5] or fill_pair(layers) not in outlined)
              and (len(key[0]) != 18 or fill_pair(layers) not in isolated_solid)
@@ -472,6 +503,7 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
     for (spec, dx, dy), layers in valid.items():
         geometry = (spec[2]/dpr,spec[3]/dpr,spec[4]/dpr) + ((True,) if spec[8]>0 else ())
         control = outline_controls[geometry] if len(spec)>21 and spec[21] else None
+        focus = _observed_focus_prefix(spec,layers[0][0]) if len(spec)>23 and spec[23] else None
         for (x, y), values in cache[spec].items():
             if control:
                 rgb,width,height = control
@@ -480,6 +512,13 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
                     raise ProtocolError('native outline witness exceeds the matching Chromium aperture')
                 at=3*(py*width+px)
                 values=tuple(rgb[at:at+3]),values[1]
+            if focus:
+                rgb,width,height = focus
+                px,py = x-int(spec[0])+2,y-int(spec[1])+2
+                if not (0<=px<width and 0<=py<height):
+                    continue
+                at = 3*(py*width+px)
+                values = tuple(rgb[at:at+3]),values[1]
             pixels.setdefault((x + dx, y + dy), []).append((layers, values))
     return pixels
 

@@ -25,6 +25,7 @@ struct ShapeBlendSource {
     bool isolated_solid_fill{};
     bool independent_outline{};
     bool hard_backdrop{};
+    bool independent_focus_prefix{};
 };
 
 struct ShapeBlendSample {
