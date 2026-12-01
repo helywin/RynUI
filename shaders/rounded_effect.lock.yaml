@@ -86,8 +86,8 @@
       "bytes": 64
     },
     "shaders/rounded_effect_coverage.hlsli": {
-      "sha256": "0f92eb1c67d651ead3e8066536c853aa910fff4bb5aeeb1000539c8f1d0e658d",
-      "bytes": 21663
+      "sha256": "0121e8d557d188cf836def28ef98b55df07392c7971fd9495a588d436e0ee722",
+      "bytes": 22835
     },
     "shaders/rounded_effect_paint.hlsl": {
       "sha256": "1936f0a6a7b6a7f506284885b9c4e77d92b3c453a4b2985752868624d8a50177",
@@ -111,7 +111,7 @@
         "shaders/rounded_effect_coverage.hlsli",
         "shaders/scene_pass.hlsli"
       ],
-      "closure_sha256": "919eb927272ff6d2de5e49bd4cee24b3d67df2e72811f3b3d282ba80aae08350",
+      "closure_sha256": "97e1d285ce3a22d6be2a2f0696041daf1c50956e1e11e65b5f389ef5316e34d8",
       "vertex_inputs": [
         "float4",
         "float4",
@@ -156,7 +156,7 @@
         "shaders/rounded_effect_paint.hlsl",
         "shaders/scene_pass.hlsli"
       ],
-      "closure_sha256": "ce84d2d808487d5fbd7812bd3e8fb19b3cf7d3f0a32e1fe279ee821de7b22612",
+      "closure_sha256": "a8ccd57021d1a843dd4fbebc0d806473b7a262931bdc1f57059bd695d6bf9653",
       "vertex_inputs": [
         "float4",
         "float4",
@@ -309,7 +309,7 @@
         "shaders/rounded_effect_coverage.hlsli",
         "shaders/scene_pass.hlsli"
       ],
-      "closure_sha256": "b88c13c900a6af5946d1f01f9cec9619fb0846a81c3889e5eff9b97fd8d0dc26",
+      "closure_sha256": "d6c872e61af3cc38f7b264809679e5b7216970781ec7da4daeba95e4a1358c9c",
       "vertex_inputs": [
         "float4",
         "float4",
@@ -355,7 +355,7 @@
         "shaders/rounded_effect_paint_composition.hlsl",
         "shaders/scene_pass.hlsli"
       ],
-      "closure_sha256": "678cf254275597463187840db87e90d94632e51ebeb1b579f84dacbed21b814d",
+      "closure_sha256": "6c0e44d9455ebee82cd8061d1a454ccd8aab238a3faa7b514520fa6736d544bd",
       "vertex_inputs": [
         "float4",
         "float4",
@@ -394,7 +394,7 @@
         "shaders/rect_coverage.hlsli",
         "shaders/rounded_effect_coverage.hlsli"
       ],
-      "closure_sha256": "33464e63311a7bca2c934d1f818db5409573c7a6e771b3b70f5b8c6d5a45716c",
+      "closure_sha256": "14e791405cad91fd1387a870b635d4a5802700bfc15526fc6b516a052623f0e0",
       "vertex_inputs": [],
       "fragment_storage_buffers": 0,
       "vertex_uniform_buffers": 0,
@@ -452,7 +452,7 @@
         "shaders/rect_coverage.hlsli",
         "shaders/rounded_effect_coverage.hlsli"
       ],
-      "closure_sha256": "788cd972a43511147f57c73dd371fea776e80326af634a79e1e4f820afd46f54",
+      "closure_sha256": "5d044fc7bed22ddd48798bd1e8f05f243fcc6680d5a43ca86b865f8d20e11f30",
       "vertex_inputs": [],
       "fragment_storage_buffers": 0,
       "vertex_uniform_buffers": 0,

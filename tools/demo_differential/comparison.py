@@ -474,7 +474,7 @@ def _square_border_side(bounds,widths,edge):
         right,bottom=x+rect['width'],y+rect['height']
         return (x,y),(right,y),(right,bottom),(x,bottom)
     inner=_inset(bounds,widths)
-    if min(inner['width'],inner['height'])<=0:
+    if min(inner['width'],inner['height'])<0:
         raise RunError(3,'calibration','square border has no finite inner miter box')
     outside,inside=corners(bounds),corners(inner)
     other=(edge+1)%4
@@ -699,6 +699,13 @@ def _native_paint_inventory(checkpoint,origin,dpr=1):
                     raise ProtocolError('invalid captured exterior shadow filter')
                 row.update(kind='shadow',offset=a['offset'],blur=a['blur'],spread=a['spread'],knockout=True,
                            caster_inset=inset,shadow_filter=shadow_filter)
+            elif effect==7:
+                width=a.get('outline_width')
+                if (type(width) not in (int,float) or not math.isfinite(width) or
+                        not 0<width<=.5*min(bounds['width'],bounds['height']) or a.get('radius')!=0):
+                    raise ProtocolError('submitted bottom border has invalid miter geometry')
+                polygon,side_bounds=_square_border_side(bounds,(width,)*4,2)
+                row.update(kind='border-side',bounds=side_bounds,polygon=polygon)
             elif effect not in (0,1):raise RunError(3,'calibration','non-round effect unsupported in finite pilot')
         for group in group_paths[actual[0]['command']]:
             requests=stack.get('composition_requests',[])

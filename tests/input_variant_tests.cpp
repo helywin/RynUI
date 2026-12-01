@@ -67,10 +67,11 @@ void variant_matrix() {
                         require(background().geometry.shape.rect == root && near(viewport.x, root.x + inset) &&
                                     near(viewport.width, root.width - 2 * inset),
                                 "Underlined must keep full background and content insets through empty affixes");
-                        require(near(border().geometry.shape.rect.height, tokens.border_width) &&
-                                    near(border().geometry.shape.rect.y, root.y + root.height - tokens.border_width) &&
+                        require(border().geometry.kind == graphics::RoundedEffectKind::bottom_border &&
+                                    border().geometry.shape.rect == root &&
+                                    near(border().geometry.outline_width, tokens.border_width) &&
                                     border().geometry.shape.radius == 0,
-                                "Underlined is not an isolated square bottom edge");
+                                "Underlined must publish the square box and mitered bottom edge");
                         require(graphics::rounded_effect_coverage({root.x + root.width / 2, root.y + 4}, border(), 1) ==
                                     0,
                                 "Underlined painted the top or interior");

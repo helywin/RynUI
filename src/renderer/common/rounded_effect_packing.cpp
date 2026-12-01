@@ -74,6 +74,9 @@ namespace {
     if (encoded == 6.0F) {
         return RoundedEffectKind::exterior_shadow;
     }
+    if (encoded == 7.0F) {
+        return RoundedEffectKind::bottom_border;
+    }
     throw std::invalid_argument("Rounded effect GPU kind is invalid");
 }
 
@@ -93,6 +96,8 @@ namespace {
         return 5.0F;
     case RoundedEffectKind::exterior_shadow:
         return 6.0F;
+    case RoundedEffectKind::bottom_border:
+        return 7.0F;
     }
     throw std::invalid_argument("Rounded effect kind is invalid");
 }
@@ -330,6 +335,8 @@ float rounded_effect_gpu_coverage_reference(runtime::Point point_pixels, const R
                 point_pixels, shape,
                 {static_cast<graphics::TooltipArrowSide>(instance.material_params[2]), offset_x, offset_y, blur}),
             0, antialias_width);
+    case RoundedEffectKind::bottom_border:
+        return graphics::bottom_border_pixel_coverage(point_pixels, shape.rect, outline_width, antialias_width);
     }
     return 0.0F;
 }

@@ -3062,8 +3062,12 @@ void InputComponentHost::synchronize_input_geometry(runtime::Size window, runtim
                     effect.geometry.outline_width = std::max(0.001F, border);
                     effect.material.opacity = border > 0 ? 1.0F : 0.0F;
                 } else if (layer == input_border_layer && state->variant == InputVariant::Underlined) {
-                    effect.geometry.shape = {
-                        {root_bounds.x, root_bounds.y + root_bounds.height - border, root_bounds.width, border}, 0};
+                    if (border > 0) {
+                        effect = graphics::make_bottom_border_effect(root_bounds, border, presentation.colors[1],
+                                                                     graphics::EffectClip{1, clip});
+                    } else {
+                        effect.material.opacity = 0;
+                    }
                 } else if (layer == input_border_layer && state->variant == InputVariant::Filled) {
                     effect.geometry.shape = {
                         {root_bounds.x + border, root_bounds.y + border, root_bounds.width - 2 * border,

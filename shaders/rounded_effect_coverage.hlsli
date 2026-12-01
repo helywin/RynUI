@@ -363,6 +363,25 @@ float EffectOutputAlpha(float alpha, float kind, float filterMode) {
     return kind == 6.0 && filterMode == 1.0 ? floor(alpha * 255.0) / 255.0 : alpha;
 }
 
+float BottomBorderCutArea(float lo, float hi, float top, float bottom, float thickness) {
+    float full = clamp(thickness - hi, top, bottom);
+    float last = clamp(thickness - lo, full, bottom);
+    return (full - top) * (hi - lo) + (last - full) * (thickness - lo - 0.5 * (full + last));
+}
+
+float BottomBorderPixelCoverage(float2 samplePosition, float4 shape, float width, float pixelWidth) {
+    float2 local = (samplePosition - shape.xy - float2(0.0, shape.w - width)) / pixelWidth;
+    float extent = shape.z / pixelWidth;
+    float thickness = width / pixelWidth;
+    float left = clamp(local.x - 0.5, 0.0, extent);
+    float right = clamp(local.x + 0.5, left, extent);
+    float top = clamp(local.y - 0.5, 0.0, thickness);
+    float bottom = clamp(local.y + 0.5, top, thickness);
+    float leftCut = BottomBorderCutArea(left, right, top, bottom, thickness);
+    float rightCut = BottomBorderCutArea(extent - right, extent - left, top, bottom, thickness);
+    return saturate((right - left) * (bottom - top) - leftCut - rightCut);
+}
+
 float LegacyEffectCoverage(float2 samplePosition, float4 shapeRect, float4 shadowParams, float4 effectParams,
                            float4 materialParams) {
     float4 shape = shapeRect;
@@ -423,6 +442,8 @@ float LegacyEffectCoverage(float2 samplePosition, float4 shapeRect, float4 shado
     } else if (kind < 4.5) {
         coverage = DashedOutlineCoverage(samplePosition, shape, radius, outlineWidth, shadowParams.yzw,
                                          (uint)materialParams.z, materialParams.y);
+    } else if (kind == 7.0) {
+        coverage = BottomBorderPixelCoverage(samplePosition, shape, outlineWidth, materialParams.y);
     } else {
         coverage =
             GaussianEdge(TooltipDistance(samplePosition, shape, radius, shadowParams.yzw, (uint)materialParams.z), 0.0,

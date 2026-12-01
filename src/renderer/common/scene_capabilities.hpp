@@ -55,6 +55,7 @@ struct SceneBackendCapabilities final {
     bool glyph_coverage_transfer{};
     bool device_box_shadows{};
     bool opacity_groups{};
+    bool bottom_borders{};
 };
 
 [[nodiscard]] constexpr SceneBackendCapabilities baseline_scene_capabilities() noexcept {

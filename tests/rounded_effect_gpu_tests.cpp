@@ -249,6 +249,44 @@ void test_device_box_shadow_uses_the_physical_lattice() {
     }
 }
 
+void test_bottom_border_integrates_miters_in_one_pixel() {
+    using namespace ryn;
+    const auto effect = graphics::make_bottom_border_effect({10, 8, 12, 8.5F}, 1.5F, Color{.85F, .85F, .85F, 1}, {});
+    auto check = [&](runtime::Point sample, float expected) {
+        require(near(graphics::rounded_effect_coverage(sample, effect, 1), expected),
+                "logical bottom border failed to integrate a miter or straight edge");
+        const auto packed = detail::pack_rounded_effect_instance(effect, {32, 24, 1});
+        require(near(detail::rounded_effect_gpu_coverage_reference(sample, packed), expected),
+                "packed bottom border failed to preserve a miter or straight edge");
+    };
+    check({10.5F, 15}, 0);
+    check({11.5F, 15}, .375F);
+    check({12.5F, 15}, .5F);
+    check({10.5F, 16}, .5F);
+    check({21.5F, 16}, .5F);
+    check({20.5F, 15}, .375F);
+    check({14.5F, 16}, 1);
+    check({14.5F, 17}, 0);
+
+    const auto clipped = graphics::make_bottom_border_effect({10, 8, 12, 8.5F}, 1.5F, Color{0, 0, 0, 1},
+                                                             graphics::EffectClip{1, {11.5F, 15, 8, 4}});
+    const float scale = 1.5F;
+    const auto packed = detail::pack_rounded_effect_instance(clipped, {60, 48, scale});
+    require(near(detail::rounded_effect_gpu_coverage_reference({16.5F, 24.5F}, packed), 0),
+            "bottom border ignored its hard clip");
+    const runtime::Point surviving{17.5F, 24.5F};
+    require(near(detail::rounded_effect_gpu_coverage_reference(surviving, packed),
+                 graphics::rounded_effect_coverage({surviving.x / scale, surviving.y / scale}, clipped, 1 / scale)),
+            "bottom border logical and packed coverage disagree at fractional DPI");
+    graphics::RoundedEffectStore store;
+    static_cast<void>(store.add(effect));
+    auto capabilities = detail::baseline_scene_capabilities();
+    require_invalid([&] { detail::validate_scene_effect_requirements(capabilities, store.live_requirements()); },
+                    "baseline renderer silently admitted unsupported miter geometry");
+    capabilities.bottom_borders = true;
+    detail::validate_scene_effect_requirements(capabilities, store.live_requirements());
+}
+
 void test_straight_alpha_and_overlapping_layer_contract() {
     auto shadow = outer();
     shadow.material.color = ryn::Color(0.2F, 0.4F, 0.8F, 0.5F);
@@ -449,6 +487,7 @@ int main() {
         test_exterior_shadow_masks_the_unshifted_caster();
         test_sharp_exterior_shadow_samples_the_physical_square();
         test_device_box_shadow_uses_the_physical_lattice();
+        test_bottom_border_integrates_miters_in_one_pixel();
         test_straight_alpha_and_overlapping_layer_contract();
         test_invalid_metrics_rejected_and_clipped_pack_is_degenerate();
         test_zero_blur_pixel_coverage_and_quadrant_seams();

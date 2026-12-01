@@ -26,6 +26,7 @@ enum class RoundedEffectKind : std::uint8_t {
     dashed_outline,
     tooltip_fill,
     exterior_shadow,
+    bottom_border,
 };
 
 enum class ArcCap : std::uint8_t { Round, Butt, Square };
@@ -122,6 +123,10 @@ make_exterior_shadow_effect(LogicalRoundedRect shape, const ShadowLayer& layer, 
                                                         runtime::Point translation = {},
                                                         std::optional<EffectClip> ancestor_clip = std::nullopt);
 
+// The bottom edge of a square border box, mitered against equally wide sides.
+[[nodiscard]] RoundedEffectInstance make_bottom_border_effect(runtime::Rect box, float width, Color color,
+                                                              std::optional<EffectClip> ancestor_clip);
+
 // Finite clockwise circular centerline with round caps; zero sweep is empty.
 [[nodiscard]] RoundedEffectInstance make_arc_effect(runtime::Point center, float radius, float width,
                                                     float start_degrees, float sweep_degrees, Color color,
@@ -169,6 +174,8 @@ make_corner_shadow_effects(LogicalRoundedRect shape, std::array<bool, 4> rounded
                                                float antialias_width) noexcept;
 [[nodiscard]] float rounded_rect_pixel_coverage(runtime::Point point, LogicalRoundedRect shape,
                                                 float pixel_width) noexcept;
+[[nodiscard]] float bottom_border_pixel_coverage(runtime::Point point, runtime::Rect box, float width,
+                                                 float pixel_width) noexcept;
 
 struct RoundedPathSample final {
     float distance{};
@@ -255,6 +262,7 @@ struct RoundedEffectRequirements final {
     bool nonround_caps{};
     bool exterior_shadow{};
     bool device_box_shadow{};
+    bool bottom_border{};
 
     friend constexpr bool operator==(RoundedEffectRequirements, RoundedEffectRequirements) = default;
 };

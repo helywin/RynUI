@@ -331,6 +331,18 @@ RoundedEffectInstance make_outline_effect(LogicalRoundedRect shape, float width,
     return instance;
 }
 
+RoundedEffectInstance make_bottom_border_effect(runtime::Rect box, float width, Color color,
+                                                std::optional<EffectClip> ancestor_clip) {
+    RoundedEffectInstance instance;
+    instance.geometry.shape = {box, 0};
+    instance.geometry.kind = RoundedEffectKind::bottom_border;
+    instance.geometry.outline_width = width;
+    instance.geometry.ancestor_clip = std::move(ancestor_clip);
+    instance.material = {color, 1, true};
+    validate_rounded_effect(instance);
+    return instance;
+}
+
 RoundedEffectInstance make_arc_effect(runtime::Point center, float radius, float width, float start_degrees,
                                       float sweep_degrees, Color color, float opacity, runtime::Point translation,
                                       std::optional<EffectClip> ancestor_clip) {
@@ -418,6 +430,13 @@ void validate_rounded_effect(const RoundedEffectInstance& instance) {
         if (geometry.outline_width <= 0.0F || geometry.blur != 0.0F || geometry.spread != 0.0F ||
             geometry.offset != LogicalOffset{} || !std::holds_alternative<std::monostate>(geometry.path)) {
             throw std::invalid_argument("Outline effect geometry is invalid");
+        }
+        break;
+    case RoundedEffectKind::bottom_border:
+        if (geometry.outline_width <= 0 || geometry.outline_width > maximum_radius || geometry.shape.radius != 0 ||
+            geometry.outline_offset != 0 || geometry.blur != 0 || geometry.spread != 0 ||
+            geometry.offset != LogicalOffset{} || !std::holds_alternative<std::monostate>(geometry.path)) {
+            throw std::invalid_argument("Bottom border geometry is invalid");
         }
         break;
     case RoundedEffectKind::arc: {
@@ -771,6 +790,27 @@ float rounded_shadow_device_box(runtime::Point point, LogicalRoundedRect shape, 
     return static_cast<float>((total + divisor / 2) / divisor) / 255;
 }
 
+float bottom_border_pixel_coverage(runtime::Point point, runtime::Rect box, float width, float pixel_width) noexcept {
+    const float x = (point.x - box.x) / pixel_width;
+    const float y = ((point.y - box.y) - (box.height - width)) / pixel_width;
+    const float extent = box.width / pixel_width;
+    const float thickness = width / pixel_width;
+    const float left = std::clamp(x - .5F, 0.0F, extent);
+    const float right = std::clamp(x + .5F, left, extent);
+    const float top = std::clamp(y - .5F, 0.0F, thickness);
+    const float bottom = std::clamp(y + .5F, top, thickness);
+    // Integrate the part of the sample clipped off by each diagonal join.
+    // The clipped width is constant above the first crossing and linear
+    // between the two crossings.
+    const auto cut = [=](float lo, float hi) {
+        const float full = std::clamp(thickness - hi, top, bottom);
+        const float end = std::clamp(thickness - lo, full, bottom);
+        return (full - top) * (hi - lo) + (end - full) * (thickness - lo - (full + end) * .5F);
+    };
+    return std::clamp((right - left) * (bottom - top) - cut(left, right) - cut(extent - right, extent - left), 0.0F,
+                      1.0F);
+}
+
 float rounded_effect_coverage(runtime::Point point, const RoundedEffectInstance& instance, float antialias_width) {
     validate_rounded_effect(instance);
     if (!finite(antialias_width) || antialias_width <= 0.0F) {
@@ -836,6 +876,8 @@ float rounded_effect_coverage(runtime::Point point, const RoundedEffectInstance&
     case RoundedEffectKind::tooltip_fill:
         return gaussian_edge(tooltip_signed_distance(point, base, std::get<TooltipArrowPath>(geometry.path)), 0,
                              antialias_width);
+    case RoundedEffectKind::bottom_border:
+        return bottom_border_pixel_coverage(point, base.rect, geometry.outline_width, antialias_width);
     }
     return 0.0F;
 }
@@ -909,6 +951,11 @@ runtime::Rect rounded_effect_bounds(const RoundedEffectInstance& instance, float
         break;
     }
     case RoundedEffectKind::dashed_outline:
+        bounds = expand(bounds, antialias_guard);
+        break;
+    case RoundedEffectKind::bottom_border:
+        bounds.y += bounds.height - geometry.outline_width;
+        bounds.height = geometry.outline_width;
         bounds = expand(bounds, antialias_guard);
         break;
     case RoundedEffectKind::tooltip_fill: {
@@ -1261,10 +1308,12 @@ RoundedEffectRequirements RoundedEffectStore::live_requirements() const noexcept
             result.exterior_shadow || slot.instance->geometry.kind == RoundedEffectKind::exterior_shadow;
         result.device_box_shadow =
             result.device_box_shadow || slot.instance->geometry.shadow_filter == RoundedShadowFilter::device_box;
+        result.bottom_border = result.bottom_border || slot.instance->geometry.kind == RoundedEffectKind::bottom_border;
         if (const auto* arc = std::get_if<RoundedArcPath>(&slot.instance->geometry.path)) {
             result.nonround_caps = result.nonround_caps || arc->cap != ArcCap::Round;
         }
-        if (result.paint && result.nonround_caps && result.exterior_shadow && result.device_box_shadow) {
+        if (result.paint && result.nonround_caps && result.exterior_shadow && result.device_box_shadow &&
+            result.bottom_border) {
             break;
         }
     }

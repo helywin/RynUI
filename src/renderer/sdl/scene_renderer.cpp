@@ -110,6 +110,7 @@ SdlSceneRenderer::SdlSceneRenderer(PlatformState& platform, bool debug_mode, boo
     capabilities_ = baseline_scene_capabilities();
     capabilities_.exterior_shadows = true;
     capabilities_.device_box_shadows = true;
+    capabilities_.bottom_borders = true;
     capabilities_.glyph_coverage_transfer = true;
     capabilities_.effect_paints = false;
     // Integer geometry/union is still a candidate. Numerical certification and

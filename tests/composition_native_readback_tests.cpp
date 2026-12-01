@@ -155,6 +155,26 @@ void masks(SdlSceneRenderer& renderer, PlatformState& platform) {
     }
 }
 
+void bottom_border_miters(SdlSceneRenderer& renderer, PlatformState& platform) {
+    renderer.set_clear_color(Color{1, 1, 1, 1});
+    for (const float scale : {1.0F, 1.5F, 2.0F}) {
+        RawScene f(renderer, platform, scale);
+        constexpr float ink = 217.0F / 255;
+        const runtime::Rect box{10 / scale, 8.5F / scale, 12 / scale, 8.5F / scale};
+        (void)f.effects.add(make_bottom_border_effect(box, 1.5F / scale, Color{ink, ink, ink, 1}, {}));
+        f.order.append_command({SceneDrawKind::rounded_effect, 0, 1});
+        const auto frame = f.read();
+        pixel(frame, 10, 15, {255, 255, 255, 255}, 0);
+        pixel(frame, 11, 15, {241, 241, 241, 255});
+        pixel(frame, 12, 15, {236, 236, 236, 255});
+        pixel(frame, 10, 16, {236, 236, 236, 255});
+        pixel(frame, 11, 16, {217, 217, 217, 255}, 0);
+        pixel(frame, 20, 15, {241, 241, 241, 255});
+        pixel(frame, 21, 16, {236, 236, 236, 255});
+        pixel(frame, 15, 17, {255, 255, 255, 255}, 0);
+    }
+}
+
 void opacity_group(SdlSceneRenderer& renderer, PlatformState& platform) {
     for (const float scale : {1.0F, 1.5F}) {
         RawScene f(renderer, platform, scale);
@@ -872,6 +892,7 @@ int main(int argc, char** argv) {
         require((flags & SDL_WINDOW_HIDDEN) != 0 && (flags & SDL_WINDOW_INPUT_FOCUS) == 0,
                 "test window took desktop focus");
         masks(renderer, *platform.state);
+        bottom_border_miters(renderer, *platform.state);
         opacity_group(renderer, *platform.state);
 #if defined(RYNUI_TEST_LOCKED_SHAPE_COVERAGE)
         locked_coverage_in_composition(argv[1]);
