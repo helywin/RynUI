@@ -193,6 +193,31 @@ class WebBrowserTests(unittest.TestCase):
         self.assertTrue(all(e['trusted'] for x in records if x['type'] == 'receipt'
                             for e in x['resources'].get('input_events', [])))
 
+    def test_fractional_loading_uses_the_actual_stationary_svg_draw_origin(self):
+        from demo_differential import pilots
+        from demo_differential.adapters import web_definition
+
+        definition = web_definition(pilots.button())
+        definition['fixture']['viewport']['dpr'] = 1.5
+        req = {'schema_version': 1, 'nonce': uuid.uuid4().hex, 'definition': definition,
+               'font_files': json.loads(FONT_FILE.read_text(encoding='utf-8'))}
+        _, rows, _ = self.execute(req)
+        checkpoints = [row for row in rows if row['type']=='checkpoint']
+        self.assertEqual(len(checkpoints), 4)
+        for frame in checkpoints:
+            stack = frame['resources']['paint_stack']['layers']
+            owner, = (layer for layer in stack if layer['node_name']=='BUTTON' and
+                      'gallery.state.loading' in layer['owner_targets'])
+            surface = owner['opacity_surface']
+            draw = surface['svg_paint']
+            self.assertEqual(draw['source'], 'Chromium LayerTree.snapshotCommandLog')
+            self.assertEqual(draw['layer_id'], surface['member_layer'])
+            path, = (layer for layer in stack if layer['backend_node_id']==draw['path'])
+            self.assertIn(surface['member'], path['ancestry'])
+            self.assertEqual(draw['viewport']['width'], draw['bounds']['width'])
+            self.assertNotEqual(draw['bounds']['x'], draw['viewport']['x'])
+            self.assertEqual(draw['viewport']['x'], round(draw['bounds']['x']))
+
     def test_input_accept_reject_real_commit_selection_and_affixes(self):
         target = 'editor'
         steps = click(target) + [action('type-accepted', 'text-commit', target, {'text': 'ab'}),

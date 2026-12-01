@@ -467,7 +467,56 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLaye
   return matches.length===1 ? matches[0] : null;
 }
 
-async function observeOpacitySurface(cdp, node, layers, compositorLayers) {
+async function observeStationarySvg(cdp, child, layers, logByLayer) {
+  const member=layers.find(layer=>layer.backend_node_id===child.backendNodeId);
+  if (member?.actual.attributes?.role!=='img' || member.actual.attributes['aria-label']!=='loading' ||
+      !['none','matrix(1, 0, 0, 1, 0, 0)'].includes(member.style.transform)) return null;
+  const paths=layers.filter(layer=>layer.node_name.toLowerCase()==='path' && layer.ancestry.includes(child.backendNodeId));
+  if (paths.length!==1) return null;
+  const [path]=paths;
+  const svg=layers.find(layer=>layer.backend_node_id===path.ancestry[1] && layer.node_name.toLowerCase()==='svg');
+  const bounds=svg?.actual.bounds;
+  const transform=child.transform;
+  if (svg?.actual.attributes?.viewBox!=='0 0 1024 1024' || !bounds || bounds.width!==bounds.height ||
+      !Number.isInteger(bounds.width) || bounds.width<=0 || bounds.width!==child.width ||
+      path.style.fill!=='rgb(255, 255, 255)' || path.style['fill-opacity']!=='1' || transform?.length!==16 ||
+      ![transform[12],transform[13]].every(Number.isInteger) || transform.some((value,index)=>
+        index!==12 && index!==13 && value!==([0,5,10,15].includes(index)?1:0))) return null;
+  const log=await compositorCommands(cdp,child,logByLayer);
+  const [clear,save,translate]=log;
+  if (clear?.method!=='drawPaint' || clear.params.paint?.color!=='#00000000' ||
+      clear.params.paint.blendMode!=='Src' || save?.method!=='save' || translate?.method!=='translate' ||
+      translate.params.dx!==0 || !Number.isInteger(translate.params.dy)) return null;
+  const start=log[3]?.method==='drawTextBlob'?4:3;
+  const methods=['save','clipRect','save','concat44','drawPath','restore','restore','restore'];
+  if (log.length!==start+methods.length || !methods.every((method,index)=>log[start+index].method===method))
+    return null;
+  const {rect,softClipEdgeStyle}=log[start+1].params;
+  const matrix=log[start+3].params.matrix44;
+  const scale=bounds.width/1024;
+  const x=transform[12],y=transform[13]+translate.params.dy;
+  const expected=[scale,0,0,0,0,scale,0,0,0,0,1,0,0,0,0,1];
+  const matchesMatrix=(value,index)=>{
+    if (index===1 || index===4) return Math.abs(value)<=Number.EPSILON*scale;
+    // Matrix serialization retains normalization residues below one
+    // representable coordinate of the float raster transform.
+    if (index===12) return Math.fround(x+value)===x;
+    if (index===13) return Math.fround(y+value)===y;
+    return value===expected[index];
+  };
+  if (!rectMatches(rect,{left:0,top:0,right:bounds.width,bottom:bounds.height}) || softClipEdgeStyle!==true ||
+      log[start+1].params['SkRegion::Op']!=='kIntersect_Op' || matrix?.length!==16 ||
+      !matrix.every(matchesMatrix)) return null;
+  const params=log[start+4].params;
+  if (params.path?.fillType!=='Winding' || params.paint?.color!=='#FFFFFFFF' || params.paint.styleName!=='Fill' ||
+      !normalSourceOver(params.paint)) return null;
+  if (Math.abs(x-bounds.x)>.5 || Math.abs(y-bounds.y)>.5 || translate.params.dy<0 ||
+      translate.params.dy+bounds.height>child.height) return null;
+  return {source:'Chromium LayerTree.snapshotCommandLog',path:path.backend_node_id,layer_id:child.layerId,
+    command:start+4,bounds,viewport:{...bounds,x,y}};
+}
+
+async function observeOpacitySurface(cdp, node, layers, compositorLayers, logByLayer, dpr) {
   const bounds=node.actual.bounds;
   const owner=compositorLayers.filter(layer=>layer.drawsContent && layer.backendNodeId===node.backend_node_id &&
     layer.scrollRects?.some(({type,rect})=>type==='TouchEventHandler' && rect.x===0 && rect.y===0 &&
@@ -490,8 +539,9 @@ async function observeOpacitySurface(cdp, node, layers, compositorLayers) {
   const extent=origin?.length===16 && origin[12]===bounds.x && origin[13]===bounds.y &&
     origin.every((value,index)=>index===12 || index===13 || value===identity[index])
     ? [content.width,content.height] : null;
+  const svg=dpr===1.5 && extent ? await observeStationarySvg(cdp,child,layers,logByLayer) : null;
   return {source:'Chromium LayerTree',owner:node.backend_node_id,member:child.backendNodeId,extent,
-    owner_layer:owner[0].layerId,member_layer:child.layerId,parent_layer:child.parentLayerId};
+    owner_layer:owner[0].layerId,member_layer:child.layerId,parent_layer:child.parentLayerId,...(svg?{svg_paint:svg}:{})};
 }
 
 export async function observePaintStack(cdp, identities, {nonce,step,revision,viewport,compositorLayers=[]}) {
@@ -580,7 +630,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
         bounds.y<liveViewport.height && bounds.y+bounds.height>0 &&
         layer.style.transform==='none' && layer.style['mix-blend-mode']==='normal' &&
         layer.composition_group_path.every(group=>group.backend_node_id===layer.backend_node_id || group.opacity==='1')) {
-      const witness=await observeOpacitySurface(cdp,layer,layers,compositorLayers);
+      const witness=await observeOpacitySurface(cdp,layer,layers,compositorLayers,layerLogs,liveViewport.dpr);
       if (witness) layer.opacity_surface=witness;
     }
     if (layer.node_type!==1 || !bounds || !layer.stacking_context ||

@@ -107,13 +107,18 @@ class LayeredTests(unittest.TestCase):
         web_group = ('web', .65)
         native_group = ('native', struct.unpack('<f', encoding[1])[0])
         web_fill = dict(groups=[web_group], opacity_fill_encoding=(encoding, (104, 167, 255)))
-        native_fill = dict(groups=[native_group], opacity_fill_encoding=(encoding, (103, 166, 255)))
+        native_fill = dict(groups=[native_group], opacity_fill_encoding=(encoding, (103, 166, 255)),
+                           kind='fill',color=(22/255,119/255,1),alpha=1,opacity=1)
         path = dict(color=(1, 1, 1), alpha=1, opacity=1, formal_svg=True, web_svg_support=support,
                     groups=[web_group, ('layer', 1)])
         glyph = dict(color=(1, 1, 1), alpha=1, opacity=1, native_glyph_mask=support, groups=[native_group])
         sides = [dict(active=[fill, ink], variable=[1], coverages=[1., 1.])
                  for fill, ink in ((web_fill, path), (native_fill, glyph))]
         self.assertEqual(_white_ink_opacity_rgb8(sides, 3, 7), ((116, 174, 255), (116, 173, 255)))
+        self.assertIsNone(_white_ink_opacity_rgb8(sides, 3, 7, 'directwrite-3x1'))
+        path['verified_svg_paint_viewport'] = True
+        self.assertEqual(_white_ink_opacity_rgb8(sides, 3, 7, 'directwrite-3x1'),
+                         ((116, 174, 255), (116, 173, 255)))
         self.assertIsNone(_white_ink_opacity_rgb8(sides, 4, 7))
         glyph['groups'] = [('other-group', native_group[1])]
         self.assertIsNone(_white_ink_opacity_rgb8(sides, 3, 7))
@@ -674,6 +679,26 @@ class LayeredTests(unittest.TestCase):
         ink['rotation_degrees']=0
         source['svg_layout_snap']=False
         self.assertIsNone(place_layout_icon(masks,ink,bounds,1))
+
+    def test_fractional_svg_mask_origin_requires_the_actual_opacity_layer_member(self):
+        from demo_differential.comparison import _observed_svg_viewport
+
+        bounds = box(451.171875,121,14,14)
+        svg = dict(actual=dict(bounds=bounds))
+        member = dict(actual=dict(attributes={'role':'img','aria-label':'loading'}))
+        proof = dict(source='Chromium LayerTree.snapshotCommandLog',path=70,layer_id='12',command=8,
+                     bounds=bounds,viewport=box(451,121,14,14))
+        surface = dict(source='Chromium LayerTree',owner=65,member=31,member_layer='12',extent=[260,34],svg_paint=proof)
+        nodes = {69:svg,31:member,65:{'opacity_surface':surface}}
+        row = dict(source=dict(ancestry=[70,69,31,66,65]),svg_view_box='0 0 1024 1024',
+                   svg_viewport=box(371.171875,105,14,14))
+        self.assertEqual(_observed_svg_viewport(row,nodes),box(371,105,14,14))
+        self.assertEqual(row['svg_viewport']['x'],371.171875)
+        proof['layer_id'] = '11'
+        self.assertIsNone(_observed_svg_viewport(row,nodes))
+        proof['layer_id'] = '12'
+        proof['viewport'] = box(452,121,14,14)
+        self.assertIsNone(_observed_svg_viewport(row,nodes))
 
     def test_integral_svg_keeps_the_submitted_raster_mode(self):
         from demo_differential.formal_icon_source import resource

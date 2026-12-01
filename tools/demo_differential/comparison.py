@@ -1862,7 +1862,7 @@ def _white_ink_opacity_rgb8(sides, x, y, rasterizer=None):
     web, native = (side['active'][-1] for side in sides)
     if any(row['color'] != (1, 1, 1) or row['alpha'] != 1 or row['opacity'] != 1 for row in (web,native)):
         return None
-    if d3d12 and web.get('formal_svg'):
+    if d3d12 and web.get('formal_svg') and not web.get('verified_svg_paint_viewport'):
         return None
     coverage = _paired_white_ink_coverage(web,native,x,y,rasterizer)
     if not coverage:
@@ -2029,6 +2029,40 @@ def _white_backing_svg_codes(sides, x, y):
     return (255-browser_source,)*3, (255-_vulkan_svg_alpha_code(coverage,native_alpha),)*3
 
 
+def _observed_svg_viewport(row, nodes):
+    path = row['source']
+    ancestry = path.get('ancestry', ())
+    if len(ancestry) < 4 or row['svg_view_box'] != '0 0 1024 1024':
+        return None
+    svg, member = (nodes.get(index, {}) for index in ancestry[1:3])
+    attrs = member.get('actual', {}).get('attributes', {})
+    if attrs.get('role') != 'img' or attrs.get('aria-label') != 'loading':
+        return None
+    dom = svg.get('actual', {}).get('bounds')
+    owners = [surface for index in ancestry[3:]
+              if isinstance(surface := nodes.get(index, {}).get('opacity_surface'), dict) and
+              surface.get('member') == ancestry[2] and surface.get('owner') == index]
+    if not dom or len(owners) != 1:
+        return None
+    surface = owners[0]
+    paint = surface.get('svg_paint')
+    if not isinstance(paint, dict) or not isinstance(viewport := paint.get('viewport'), dict):
+        return None
+    if (surface.get('source') != 'Chromium LayerTree' or not surface.get('extent') or
+            paint.get('source') != 'Chromium LayerTree.snapshotCommandLog' or
+            paint.get('path') != ancestry[0] or paint.get('layer_id') != surface.get('member_layer') or
+            not isinstance(paint.get('layer_id'), str) or not paint['layer_id'].isdigit() or
+            type(paint.get('command')) is not int or paint['command'] not in (7,8) or paint.get('bounds') != dom or
+            set(viewport) != {'x','y','width','height'} or any(type(value) is not int for value in viewport.values()) or
+            any(viewport[key] != dom[key] for key in ('width','height')) or
+            any(abs(viewport[key]-dom[key]) > .5 for key in ('x','y'))):
+        return None
+    # The snapped draw viewport places the mask only. The actual CSS bounds
+    # still drive layout, clipping, formal path checks and semantic geometry.
+    layout = row['svg_viewport']
+    return dict(layout, x=layout['x']+viewport['x']-dom['x'], y=layout['y']+viewport['y']-dom['y'])
+
+
 def _bind_stationary_svg_support(web_layers, native_layers, nodes, dpr):
     from .formal_icon_source import single_path_for_glyph
 
@@ -2060,9 +2094,14 @@ def _bind_stationary_svg_support(web_layers, native_layers, nodes, dpr):
             continue
         signature = (re.sub(r'\s+', '', attrs.get('d') or ''), source['style'].get('fill-rule', 'nonzero'),
                      row['svg_view_box'])
+        paint_viewport = _observed_svg_viewport(row, nodes) if dpr==1.5 else None
+        if paint_viewport is not None:
+            viewport = paint_viewport
         physical = tuple(viewport[name] * dpr for name in ('x', 'y', 'width', 'height'))
         if (support := candidates.get((signature, physical))) is not None:
             row['web_svg_support'] = support
+            if paint_viewport is not None:
+                row['verified_svg_paint_viewport'] = True
 
 
 def _web_glyph_source(row,priors):
