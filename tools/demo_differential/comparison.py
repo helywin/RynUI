@@ -2052,7 +2052,7 @@ def _tinted_raster_ink_codes(sides,priors,point,dpr,rasterizer):
         sides,[sample[0] for sample in samples],point,dpr,rasterizer=rasterizer)
 
 
-def _opaque_backdrop_glyph_codes(sides,priors,point,dpr):
+def _paired_black_glyph_alpha(sides, priors, point, dpr, *, white_backing=False):
     from .glyph_witness import encoded_coverage
 
     if not priors or (priors.get('scenario_masks') or (None,))[0]!='fontations-skia-a8':
@@ -2068,7 +2068,8 @@ def _opaque_backdrop_glyph_codes(sides,priors,point,dpr):
                 glyph['color']!=(0,0,0) or any(opacity!=1 for row in (fill,glyph) for _,opacity in row['groups'])):
             return None
         backdrop=tuple(round(channel*255) for channel in fill['color'])
-        if (len(set(backdrop))==1 or struct.pack('<3f',*fill['color'])!=
+        if ((backdrop != (255,)*3 if white_backing else len(set(backdrop)) == 1) or
+                struct.pack('<3f',*fill['color'])!=
                 struct.pack('<3f',*(code/255 for code in backdrop))):
             return None
         result=_glyph_samples_at_pixel(side,priors,point,dpr)
@@ -2081,13 +2082,19 @@ def _opaque_backdrop_glyph_codes(sides,priors,point,dpr):
         sources.append((backdrop,struct.pack('<f',alpha),face,scalar,mask_byte))
     if sources[0]!=sources[1]:
         return None
-    # The last glyph uses the same independent A8 sample over an opaque
-    # RGB8 color. N32 truncates a 256-denominator product, while Vulkan
-    # BGRA8 rounds its UNORM product. Coverage still uses the pinned mask.
     backdrop,opacity,_,_,mask_byte=sources[0]
     material=math.floor(255*struct.unpack('<f',opacity)[0]+.5)
     coverage=round(255*encoded_coverage(mask_byte,(0,0,0),'fontations-skia-a8'))
-    alpha=material*(coverage+1)//256
+    return backdrop, material*(coverage+1)//256
+
+
+def _opaque_backdrop_glyph_codes(sides,priors,point,dpr):
+    paint = _paired_black_glyph_alpha(sides, priors, point, dpr)
+    if paint is None:
+        return None
+    # N32 truncates a 256-denominator product, while Vulkan BGRA8 rounds
+    # its UNORM product. Both use the same independently witnessed ink.
+    backdrop, alpha = paint
     return (tuple(channel*(256-alpha)//256 for channel in backdrop),
             tuple((channel*(255-alpha)+127)//255 for channel in backdrop))
 
@@ -2437,6 +2444,53 @@ def _encoded_shadow_over_svg(sides, observed, x, y):
         prefix['variable'] = [index for index in side['variable'] if index < count]
     ink = _white_backing_svg_codes(prefixes, x, y)
     return observed[0] if ink is not None and encode(ink) == observed else None
+
+
+def _encoded_shadow_over_leading_text(sides, observed, x, y, priors):
+    if observed[0] == observed[1] or not sides[0]['active']:
+        return None
+    shadow = sides[0]['active'][-1]
+    fact = shadow['source'].get('isolated_shadow_group')
+    if not isinstance(fact, dict) or fact.get('clip_command') != 8:
+        return None
+    leading = fact.get('leading_text')
+    if not isinstance(leading, dict) or leading.get('command') != 5:
+        return None
+    bound = _shadow_backdrop_sources(sides, x, y)
+    if bound is None:
+        return None
+    prefixes, encode = bound
+    web = prefixes[0]['active'][-1]
+    if web['kind'] != 'glyph' or web['alpha'] * web['opacity'] != .25:
+        return None
+    source = web['source']
+    actual = source.get('actual', {})
+    glyphs = (actual.get('text') or {}).get('semantic_groups', ())
+    baseline = leading.get('baseline')
+    if (source.get('backend_node_id') != leading.get('node') or
+            (clip := leading.get('bounds')) != actual.get('bounds') or not clip or
+            type(baseline) is not int or not glyphs or
+            any(glyph.get('inline_ink', {}).get('baseline') != baseline for glyph in glyphs)):
+        return None
+    origin_x = fact['bounds']['x'] - shadow['bounds']['x']
+    origin_y = fact['bounds']['y'] - shadow['bounds']['y']
+    if not _covers_pixel(clip, x+origin_x, y+origin_y):
+        return None
+    for side, prefix in zip(sides, prefixes, strict=True):
+        count = len(prefix['active'])
+        prefix['coverages'] = side['coverages'][:count]
+        prefix['variable'] = [index for index in side['variable'] if index < count]
+    paint = _paired_black_glyph_alpha(prefixes, priors, (x+.5, y+.5), 1, white_backing=True)
+    if paint is None:
+        return None
+    _, ink = paint
+    shadow_alpha = _shadow_alpha_at(shadow['bound_shadow_pair'][2], x, y)
+    # Chromium's transparent layer draws the text before its shadow group
+    # and then flattens onto white. Native draws the same ink onto white
+    # before the ordered UNORM8 shadow writes.
+    web_code = 255 - shadow_alpha - ink*(256-shadow_alpha)//256
+    _, native_codes = encode(((255,)*3, (255-ink,)*3))
+    return observed[0] if ((web_code,)*3, native_codes) == observed else None
 
 
 def _observed_svg_viewport(row, nodes):
@@ -3001,6 +3055,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             encoded=_encoded_shadow_over_blend(blend_pixels,sides,(a,b),x,y)
             if encoded is None:
                 encoded=_encoded_shadow_over_svg(sides,(a,b),x,y)
+            if encoded is None:
+                encoded=_encoded_shadow_over_leading_text(sides,(a,b),x,y,glyph_priors)
             if encoded is None:
                 encoded=_encoded_shadow_over_tint_edge(sides,(a,b),x,y)
             if encoded is None and sides[0]['active'] and 'locked_tint_edge_witness' in sides[0]['active'][-1]:

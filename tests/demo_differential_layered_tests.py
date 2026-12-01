@@ -942,6 +942,35 @@ class LayeredTests(unittest.TestCase):
         native_shadow['native_shadow_clip_chain'] = [box(12.5, 7, 2, 2)]
         self.assertIsNone(_encoded_shadow_over_svg(sides, observed, 12, 7))
 
+    def test_shadow_over_leading_text_requires_the_submitted_text_node_and_baseline(self):
+        from demo_differential.comparison import _encoded_shadow_over_leading_text
+
+        mask = GlyphWitness(0, 0, 1, 1, bytes((42,)))
+        clip = box(112, 207, 2, 1)
+        glyph = dict(kind='glyph', alpha=.25, opacity=1, groups=[], color=(0, 0, 0),
+                     source=dict(backend_node_id=40, actual=dict(bounds=clip,
+                                 text=dict(semantic_groups=[dict(inline_ink=dict(baseline=208))]))),
+                     web_glyph_mask=(mask,12,7), outline_source=dict(content='合', actual_font_sha256='font'))
+        leading = dict(node=40, command=5, bounds=clip, baseline=208)
+        fact = dict(leading_text=leading, clip_command=8, bounds=box(110,200,100,7))
+        white = dict(kind='fill', color=(1, 1, 1), alpha=1, opacity=1, groups=[])
+        web_alpha = bytes((8,)), 1, 1, (12, 7)
+        group = (object(), 2, web_alpha)
+        web_shadow = dict(kind='shadow', source=dict(isolated_shadow_group=fact), bounds=box(10,0,100,7),
+                          bound_shadow_pair=group)
+        native_shadow = dict(web_shadow, native_shadow_sources=((bytes((3,)),bytes((6,))),1,1,(12,7)),
+                             native_shadow_clip_chain=[box(11,6,3,3)])
+        sides = [dict(active=[white, dict(glyph), dict(shadow), shadow], variable=[1,2,3], coverages=[1,.2,.5,.5])
+                 for shadow in (web_shadow,native_shadow)]
+        priors = {'scenario_masks':('fontations-skia-a8',{})}
+        observed = ((238,)*3,(236,)*3)
+        self.assertEqual(_encoded_shadow_over_leading_text(sides, observed, 12, 7, priors), observed[0])
+        self.assertIsNone(_encoded_shadow_over_leading_text(sides, ((237,)*3,observed[1]),12,7,priors))
+        leading['baseline'] = 207
+        self.assertIsNone(_encoded_shadow_over_leading_text(sides, observed, 12, 7, priors))
+        leading.update(baseline=208, node=41)
+        self.assertIsNone(_encoded_shadow_over_leading_text(sides, observed, 12, 7, priors))
+
     def test_svg_tie_requires_matching_official_path_white_backdrop_and_exact_codes(self):
         from demo_differential.comparison import _tinted_svg_ink_codes,_witnessed_svg_rounding
         from demo_differential.formal_icon_source import resource

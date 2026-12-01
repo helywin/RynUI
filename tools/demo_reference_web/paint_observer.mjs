@@ -229,7 +229,7 @@ function isolatedShadowCommands(log, layer, bounds) {
       const white=fill?.method==='drawRRect' && coordinate(fill.params.rrect,0) &&
         radius(fill.params.rrect,casterRadius) && fill.params.paint?.color==='#FFFFFFFF' &&
         fill.params.paint.styleName==='Fill' && normalSourceOver(fill.params.paint);
-      matches.push({radius:casterRadius,shadows,...(white?{white_fill_command:next+1}:{})});
+      matches.push({radius:casterRadius,shadows,clip_command:index,...(white?{white_fill_command:next+1}:{})});
     }
   }
   return matches.length===1 ? matches[0] : null;
@@ -640,7 +640,33 @@ async function observeHardShadowBackdrop(cdp,node,compositorLayers,logByLayer,dp
   }
 }
 
-async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLayer) {
+function leadingShadowText(log,layer,popup,nodes,witness) {
+  if (witness.clip_command!==8) return null;
+  const space=paintSpace(log,layer);
+  if (space?.start!==3) return null;
+  const [save,clip,draw,restore,nextSave]=log.slice(3,8);
+  const rect=clip.params?.rect;
+  const paint=draw.params?.paint;
+  if (save.method!=='save' || clip.method!=='clipRect' || clip.params['SkRegion::Op']!=='kIntersect_Op' ||
+      clip.params.softClipEdgeStyle!==true || draw.method!=='drawTextBlob' || paint?.color!=='#40000000' ||
+      paint.styleName!=='Fill' || paint.flags!=='AntiAlias' || !normalSourceOver(paint) ||
+      restore.method!=='restore' || nextSave.method!=='save' || !rect || draw.params.x!==rect.left) return null;
+  const dx=layer.transform[12]+space.dx,dy=layer.transform[13]+space.dy;
+  const bounds={x:rect.left+dx,y:rect.top+dy,width:rect.right-rect.left,height:rect.bottom-rect.top};
+  const baseline=draw.params.y+dy;
+  if (![...Object.values(bounds),baseline].every(Number.isInteger) || bounds.width<=0 || bounds.height<=0) return null;
+  const matches=nodes.filter(node=>{
+    const actual=node.actual?.bounds,groups=node.actual?.text?.semantic_groups;
+    return node.node_type===3 && actual && Object.keys(bounds).every(key=>bounds[key]===actual[key]) &&
+      node.paint_order<popup.paint_order && node.style.color==='rgba(0, 0, 0, 0.25)' &&
+      node.composition_group_path.every(group=>group.opacity==='1') &&
+      groups?.length>0 && groups.every(group=>group.inline_ink?.baseline===baseline &&
+        group.color==='rgba(0, 0, 0, 0.25)' && group.opacity===1);
+  });
+  return matches.length===1 ? {node:matches[0].backend_node_id,command:5,bounds,baseline} : null;
+}
+
+async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLayer, nodes, dpr) {
   const bounds=node.actual.bounds;
   const matrix=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
   const layers=compositorLayers.filter(layer=>layer.drawsContent && layer.transform?.length===matrix.length &&
@@ -653,7 +679,11 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLaye
     // Hit-test rectangles can change when the popup shares a layer with its
     // trigger. Match the exact rounded knockout and its shadow draws.
     const witness=isolatedShadowCommands(log,layer,bounds);
-    if (witness) matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,bounds,...witness});
+    if (witness) {
+      const text=dpr===1?leadingShadowText(log,layer,node,nodes,witness):null;
+      matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,bounds,...witness,
+        ...(text?{leading_text:text}:{})});
+    }
   }
   return matches.length===1 ? matches[0] : null;
 }
@@ -917,7 +947,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
         !layer.style['box-shadow'] || layer.style['box-shadow']==='none' ||
         bounds.y>=liveViewport.height || bounds.y+bounds.height<=0 ||
         layer.style.transform!=='none' || layer.composition_group_path.some(group=>group.opacity!=='1')) continue;
-    const witness=await observeIsolatedShadowGroup(cdp,layer,compositorLayers,layerLogs);
+    const witness=await observeIsolatedShadowGroup(cdp,layer,compositorLayers,layerLogs,layers,liveViewport.dpr);
     if (witness) layer.isolated_shadow_group=witness;
   }
   const focused=layers.find(layer=>layer.actual.editor?.focused);

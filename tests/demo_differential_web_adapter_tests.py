@@ -520,6 +520,17 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertEqual(len(rgb),344*38*3)
         pixel = 3*(5*344+2)
         self.assertEqual(tuple(rgb[pixel:pixel+3]), (158,201,255))
+        virtual_popup, = (row for row in tile['paint_stack']['layers'] if 'isolated_shadow_group' in row and
+                          'gallery.select.virtual.popup' in row['owner_targets'])
+        shadow = virtual_popup['isolated_shadow_group']
+        leading = shadow['leading_text']
+        ink, = (row for row in tile['paint_stack']['layers'] if row['backend_node_id'] == leading['node'])
+        self.assertEqual((leading['command'], shadow['clip_command'], ink['node_type']), (5, 8, 3))
+        self.assertIn('gallery.select.virtual', ink['owner_targets'])
+        self.assertEqual(leading['bounds'], ink['actual']['bounds'])
+        self.assertEqual(ink['style']['color'], 'rgba(0, 0, 0, 0.25)')
+        self.assertTrue(all(glyph['inline_ink']['baseline'] == leading['baseline']
+                            for glyph in ink['actual']['text']['semantic_groups']))
         delivered_ref = observed['checkpoints']['async-delivered']['resources']['context_tiles'][2]
         delivered_tile = json.loads((output / delivered_ref['path']).read_bytes())
         popup, = (row for row in delivered_tile['paint_stack']['layers'] if 'isolated_shadow_group' in row and
