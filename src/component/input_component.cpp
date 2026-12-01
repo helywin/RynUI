@@ -202,6 +202,7 @@ struct InputState {
     bool focus_visible{};
     bool active{true};
     TextDirection direction{TextDirection::Auto};
+    bool align_inherited_direction{};
     std::optional<runtime::SemanticTypography> inherited_typography;
     std::function<void(String)> on_internal_commit;
     std::function<void(String)> on_internal_blur;
@@ -588,6 +589,7 @@ struct InputPropsAccess {
         state.controlled = props.common_.value_.has_value();
         state.authoritative_value = props.common_.value_;
         state.direction = direction;
+        state.align_inherited_direction = !props.common_.explicit_direction_ && !state.textarea && !state.otp;
         state.size = size;
         state.status = status;
         state.variant = variant;
@@ -2863,8 +2865,11 @@ void InputComponentHost::synchronize_input_geometry(runtime::Size window, runtim
                       .value();
         // Whole physical pixels preserve the cached glyph raster phase.
         state->geometry.scroll_offset = std::ceil(scroll * display_scale_) / display_scale_;
-        const float inline_alignment =
-            state->layout.right_to_left ? std::max(0.0F, viewport.width - measurement.width) : 0.0F;
+        // A provider sets inline start for a single-line editor. An explicit paragraph
+        // direction still controls shaping without moving the editor or its affixes.
+        const bool right_aligned = state->layout.right_to_left ||
+                                   (state->align_inherited_direction && state->direction == TextDirection::RightToLeft);
+        const float inline_alignment = right_aligned ? std::max(0.0F, viewport.width - measurement.width) : 0.0F;
         if (inline_alignment > 0) {
             state->geometry.scroll_offset = -inline_alignment;
         }
@@ -2892,9 +2897,8 @@ void InputComponentHost::synchronize_input_geometry(runtime::Size window, runtim
             state->geometry.baseline = viewport.y + caret_stop.baseline - area.vertical_scroll;
         }
         const auto line_x = [&](float shaped_x) {
-            return state->layout.right_to_left && display.placeholder
-                       ? viewport.x + viewport.width
-                       : viewport.x + shaped_x - state->geometry.scroll_offset;
+            return right_aligned && display.placeholder ? viewport.x + viewport.width
+                                                        : viewport.x + shaped_x - state->geometry.scroll_offset;
         };
         const auto x = [&](std::size_t byte) {
             return line_x(state->carets.at(byte, state->carets.revision()).value().x);

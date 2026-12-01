@@ -508,6 +508,15 @@ function consumedInputs(queryStep = 'setup', initial = false) {
         const slot = popup?.isConnected && popup.contains(host) ? 'popup' : live[parent]?.contains(host) ? 'prefix' : '';
         if (slot) { instance.parent_target = parent; instance.slot = slot;
           (slotTargets[parent] ??= {})[slot] = [...(slotTargets[parent]?.[slot] ?? []), { control: target }]; }
+        if (slot === 'popup' && popup) {
+          // The official Select's portal can set an inline direction below the
+          // enclosing React ConfigProvider. Bind it to the actual popup host.
+          const context = contexts[target];
+          const config = { locale: context.locale, format_locale: context.format_locale,
+            direction: getComputedStyle(popup).direction };
+          contexts[target] = { ...context, ...config, config_scope: hostToken(popup) + ':config',
+            config_generation: scopeGeneration(popup, 'config', config) };
+        }
       }
     } else {
       if (document.querySelector(`[data-testid="${CSS.escape(target)}"]`)?.isConnected)

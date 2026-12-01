@@ -104,7 +104,7 @@ def _base(component, controls, data, slots, composition, actions, oracle, target
             'demo_path': f'components/{component}/demo/{demo}', 'demo_sha256': demo_hash,
             'source_paths': [{'path': f'components/{component}/{source}', 'sha256': source_hash}],
             'adapter_id': 'antd665.reference-web.v1',
-            'adapter_sha256': '128c01e84f3c1c4c82a18a49f024dbd5edcbd3985dc4f259d871c65668989f32',
+            'adapter_sha256': '9335af9ad7aadc9eafdd0fc97a24512c844c2d1bd6243ce5fa04603c622368be',
             'mode': 'official-component-adapted', 'adaptation': [
                 {'field': field, 'value': deepcopy(fixture[field]),
                  'reason': f'{function}: declared public {field}; original sample content and default local Theme remain required; no measured native input'}

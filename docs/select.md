@@ -63,6 +63,8 @@ Multiple 选择既有选项，Tags 允许通过 Enter 创建字符串值。分�
 
 `popupRender(SelectPopupRenderer)` 接收本次同步构建中必须调用一次的 origin 函数，可用 Flex 加入额外原生内容；额外内容参与测量，子 popup 保持最近窗口层的 wheel/Escape 归属。更换 popup renderer 释放其 body，保留主编辑器。`placement` 支持 Top/Bottom Left/Right，`popupWidth`、`popupMatchSelectWidth`、`direction` 提供宽度/非虚拟和 RTL 合同。自定义 suffix slot 替代默认图标；typed `clearIcon`、`suffixIcon`、`searchIcon`、`loadingIcon`、`removeIcon`、`menuItemSelectedIcon` 使用现有 IconSource。
 
+选项标签沿弹层的行内起始边对齐，选中图标位于另一侧。弹层中的富内容继承 Select 当前方向，子控件显式设置的方向优先。动态切换方向会更新现有子控件的布局，保留草稿与控件身份。
+
 `virtualList` 默认开启；超过 32 项时只创建窗口与 overscan 普通行，Home/End/上下键滚入实际可见区域。离窗普通行释放，已访问的富内容作为不活动 keyed 子树暂存以保留草稿，删除 key 后释放；富内容缓存随访问 key 增长，普通行数量有界。过滤/离窗/禁用清除隐藏输入的 focus、capture 和 IME。`motion(true)` 提供 Theme fast duration 的有限淡入，默认保持旧版即时行为；hidden/reduced motion/Theme motion=false 停止，idle 不持续请求帧。
 
 弹层和选项分别使用 Theme 的大圆角和小圆角。`SelectTokenOverride::border_radius` 继续同时覆盖两处。`option_border_radius` 可单独设置选项圆角。

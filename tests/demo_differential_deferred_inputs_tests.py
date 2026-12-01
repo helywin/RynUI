@@ -79,6 +79,24 @@ def stream(side):
 
 
 class DeferredInputTests(unittest.TestCase):
+    def test_popup_slot_has_its_owners_direction_on_both_sides(self):
+        definition = case()
+        definition['fixture']['props']['controls']['parent']['direction'] = 'rtl'
+        for side in ('web', 'native'):
+            with self.subTest(side=side):
+                observed = stream(side)
+                for row in observed['records']:
+                    for query in row['resources'].values():
+                        query['controls']['parent']['direction'] = 'rtl'
+                        if 'note' in query['contexts']:
+                            query['contexts']['note'].update(direction='rtl', config_scope='popup-config')
+                validate_timeline(definition, observed, side)
+                wrong = deepcopy(observed)
+                query = wrong['records'][1]['resources']['actual_inputs']
+                query['contexts']['note']['direction'] = 'ltr'
+                with self.assertRaisesRegex(ProtocolError, r'actual applied context differs: note\.direction'):
+                    validate_timeline(definition, wrong, side)
+
     def feedback_stream(self, side):
         definition = case()
         definition['fixture']['props']['composition']['children'].append(

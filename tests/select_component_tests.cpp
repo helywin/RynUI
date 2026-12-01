@@ -2,6 +2,8 @@
 #include "runtime/invalidation.hpp"
 #include "support/input_fixture.hpp"
 
+#include <ryn/flex.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -154,6 +156,58 @@ void rtl_selector_aligns_text_and_hit_testing_with_the_inline_start() {
               f.inputs.text_layers(input.component).base == layers.base &&
               f.inputs.editors().require(input.editor).value() == "abcd",
           "Changing Select direction remounted its text or discarded the active query");
+}
+
+void popup_rows_and_draft_follow_retained_direction() {
+    Fixture f;
+    Signal<TextDirection> direction{TextDirection::RightToLeft};
+    f.services.mount(Content{[&] {
+        Select(SelectProps{}
+                   .defaultOpen(true)
+                   .options({{1, u8"One"}})
+                   .direction(direction)
+                   .optionRender(SelectOptionRenderer{[](SelectRenderInfo info) {
+                       if (info.value != SelectValue{1}) {
+                           return;
+                       }
+                       Button(ButtonProps{}, ButtonContent{[label = info.label] { Text(TextProps{}.content(label)); }});
+                   }})
+                   .popupRender(SelectPopupRenderer{[](std::function<void()> origin) {
+                       Flex(FlexProps{}.vertical(true).align(FlexAlign::Stretch),
+                            FlexContent{[origin = std::move(origin)] {
+                                origin();
+                                Input(InputProps{}.defaultValue(u8"Popup draft"));
+                                Input(InputProps{}.defaultValue(u8"Fixed draft").direction(TextDirection::LeftToRight));
+                            }});
+                   }})
+                   .layout(LayoutStyle{}.width(dp(220))));
+    }});
+    f.synchronize();
+    const auto id = f.services.select().mounted().front();
+    const auto rtl = f.services.select().snapshot(id);
+    check(rtl.visible && !rtl.rows.empty() && f.buttons.mounted_buttons().size() == 1 &&
+              f.inputs.mounted_inputs().size() == 3,
+          "Select did not mount its real option and popup slots");
+    const auto option = f.buttons.mounted_buttons().front().component;
+    const auto draft = f.inputs.mounted_inputs()[1];
+    const auto fixed_draft = f.inputs.mounted_inputs()[2];
+    const auto row = bounds(f, rtl.rows.front());
+    const auto rtl_option = bounds(f, option);
+    const auto rtl_draft = f.inputs.layout_snapshot(draft.component);
+    check(rtl_option.x > row.x + row.width / 2, "RTL did not align the rich label at inline start");
+    check(rtl_draft.scroll_offset == rtl_draft.text_width - rtl_draft.viewport.width,
+          "Popup input did not align inherited RTL text at inline start");
+    check(f.inputs.layout_snapshot(fixed_draft.component).scroll_offset == 0,
+          "Popup direction overrode an explicit direction on its input");
+
+    direction.set(TextDirection::LeftToRight);
+    f.synchronize();
+    const auto ltr = f.services.select().snapshot(id);
+    const auto ltr_option = bounds(f, option);
+    check(ltr.rows == rtl.rows && f.inputs.mounted_inputs()[1].editor == draft.editor &&
+              f.inputs.editors().require(draft.editor).value() == "Popup draft" &&
+              f.inputs.layout_snapshot(draft.component).scroll_offset == 0 && ltr_option.x < row.x + row.width / 2,
+          "Changing Select direction did not mirror retained popup children");
 }
 
 void empty_tags_editor_uses_the_selector_inset() {
@@ -1009,6 +1063,7 @@ int main() {
         direction_and_rich_affix_size();
         multiple_selection_uses_the_leading_inset();
         rtl_selector_aligns_text_and_hit_testing_with_the_inline_start();
+        popup_rows_and_draft_follow_retained_direction();
         empty_tags_editor_uses_the_selector_inset();
         built_in_selection_chips_follow_control_density();
         open_popup_remains_attached_during_document_scroll();

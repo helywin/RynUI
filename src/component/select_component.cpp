@@ -5,6 +5,7 @@
 #include "component/option_list_support.hpp"
 #include "component/localized_prop.hpp"
 #include "input/text_boundary.hpp"
+#include <ryn/config_provider.hpp>
 #include <ryn/tag.hpp>
 #include <ryn/flex.hpp>
 #include "component/input_component.hpp"
@@ -1181,27 +1182,31 @@ void SelectComponentHost::mount_label(runtime::ComponentId id, runtime::Componen
     const auto value = row->index ? s->model.options()[*row->index].value : SelectValue{};
     const auto selected_icon = s->selected_icon;
     const auto multiple = s->multiple;
+    const auto label_node = build.root(root);
+    auto* services = services_;
+    // Use the full padded row so inline start and the selected mark use opposite edges.
+    static_cast<void>(connect_prop(
+        build.scope(root), Prop<bool>{bind([direction] { return direction.get() == TextDirection::RightToLeft; })},
+        [services, label_node](bool rtl) {
+            services->layout().set_layout(label_node, layout::FlexLayout{.fill_width = true,
+                                                                         .justify = layout::FlexJustify::space_between,
+                                                                         .align = layout::FlexAlign::center,
+                                                                         .right_to_left = rtl});
+            services->dirty().invalidate_subtree(label_node,
+                                                 runtime::DirtyFlags::Layout | runtime::DirtyFlags::Geometry);
+        }));
     build.mount_slot_with_semantic_text_style(
         root, Content{[=] {
-            Flex(FlexProps{}
-                     .direction(bind([direction] {
-                         return direction.get() == TextDirection::RightToLeft ? FlexDirection::RightToLeft
-                                                                              : FlexDirection::LeftToRight;
-                     }))
-                     .align(FlexAlign::Center)
-                     .justify(FlexJustify::SpaceBetween),
-                 FlexContent{[=] {
-                     if (render) {
-                         render({value, label, selected, disabled, {}});
-                     } else if (const auto* content = rich.content()) {
-                         SlotContentAccess::function (*content)();
-                     } else {
-                         Text(TextProps{}.content(label).direction(direction));
-                     }
-                     Icon(IconProps{}.source(selected_icon).visible(bind([multiple, selected] {
-                         return multiple.get() && selected.get();
-                     })));
-                 }});
+            if (render) {
+                render({value, label, selected, disabled, {}});
+            } else if (const auto* content = rich.content()) {
+                SlotContentAccess::function (*content)();
+            } else {
+                Text(TextProps{}.content(label).direction(direction));
+            }
+            Icon(IconProps{}.source(selected_icon).visible(bind([multiple, selected] {
+                return multiple.get() && selected.get();
+            })));
         }},
         row->foreground, row->typography);
     // Keep pointer-operable rich controls in the compound control's single Tab boundary.
@@ -1843,31 +1848,35 @@ void SelectComponentHost::mount_popup(runtime::ComponentId id) {
         return;
     }
     auto& build = runtime::require_component_build_context();
+    const auto direction = s->direction;
     s->popup_body = select_group(*services_);
-    build.mount_slot(s->popup_body, Content{[this, id] {
-                         auto* s = select_state(*services_, id);
-                         if (!s) {
-                             return;
-                         }
-                         const auto render = s->popup_renderer;
-                         render([this, id] {
-                             auto* s = select_state(*services_, id);
-                             if (!s) {
-                                 return;
-                             }
-                             if (s->list.valid()) {
-                                 throw std::invalid_argument("Select popupRender must mount origin exactly once");
-                             }
-                             s->list = select_group(*services_, true);
-                             const auto list = s->list;
-                             services_->nodes().require(services_->components().root(list)).clip_content = true;
-                             runtime::require_component_build_context().mount_slot(
-                                 list, Content{[this, id] { mount_rows(id); }});
-                         });
-                         if (const auto* live = select_state(*services_, id); live && !live->list.valid()) {
-                             throw std::invalid_argument("Select popupRender must mount origin exactly once");
-                         }
-                     }});
+    build.mount_slot(
+        s->popup_body, Content{[this, id, direction] {
+            ConfigProvider(ConfigProviderProps{}.direction(direction), ConfigProviderContent{[this, id] {
+                               auto* s = select_state(*services_, id);
+                               if (!s) {
+                                   return;
+                               }
+                               const auto render = s->popup_renderer;
+                               render([this, id] {
+                                   auto* s = select_state(*services_, id);
+                                   if (!s) {
+                                       return;
+                                   }
+                                   if (s->list.valid()) {
+                                       throw std::invalid_argument("Select popupRender must mount origin exactly once");
+                                   }
+                                   s->list = select_group(*services_, true);
+                                   const auto list = s->list;
+                                   services_->nodes().require(services_->components().root(list)).clip_content = true;
+                                   runtime::require_component_build_context().mount_slot(
+                                       list, Content{[this, id] { mount_rows(id); }});
+                               });
+                               if (const auto* live = select_state(*services_, id); live && !live->list.valid()) {
+                                   throw std::invalid_argument("Select popupRender must mount origin exactly once");
+                               }
+                           }});
+        }});
 }
 
 void SelectComponentHost::rebuild_popup(runtime::ComponentId id) {

@@ -435,15 +435,23 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('missing checkpoint target', (negative / 'error.json').read_text(encoding='utf-8'))
 
-    def test_delivered_select_popup_retains_shadow_draw_evidence(self):
+    def test_select_portal_observes_delivered_shadows_and_inherited_direction(self):
         from demo_differential import pilots
         from demo_differential.adapters import web_definition
+        from demo_differential.actual_inputs import validate_timeline
 
         definition = web_definition(pilots.select_case())
         definition['fixture']['viewport']['dpr'] = 1.5
         req = {'schema_version': 1, 'nonce': uuid.uuid4().hex, 'definition': definition,
                'font_files': json.loads(FONT_FILE.read_text(encoding='utf-8'))}
         _, rows, _ = self.execute(req)
+        validate_timeline(definition, {'records': rows}, 'web')
+        drafted = next(row for row in rows if row['type'] == 'checkpoint' and row['step'] == 'virtual-drafted')
+        contexts = drafted['resources']['actual_inputs']['contexts']
+        popup_context = contexts['gallery.select.popup-note']
+        trigger_context = contexts['gallery.select.virtual']
+        self.assertEqual((popup_context['direction'], trigger_context['direction']), ('rtl', 'ltr'))
+        self.assertNotEqual(popup_context['config_scope'], trigger_context['config_scope'])
         delivered = next(row for row in rows if row['type'] == 'checkpoint' and row['step'] == 'async-delivered')
         stack = delivered['resources']['paint_stack']
         popup_id = next(root['backend_node_id'] for root in stack['roots'] if root['identity'] == 'gallery.select.async.popup')

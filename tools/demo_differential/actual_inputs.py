@@ -474,8 +474,13 @@ def verify_control(fixture, actual, target, side, *, first=False, initial=False)
             if not exact(actual['slots'][target].get(key), expected):
                 raise ProtocolError('web actual slot differs: ' + target + '.' + key)
     context = actual['contexts'][target]
+    owner = slot_owners(fixture).get(target)
+    direction = fixture['direction']
+    if owner and owner[1] == 'popup':
+        direction = fixture['props']['controls'][owner[0]].get('direction', direction)
     for key in ('locale', 'format_locale', 'direction'):
-        if context[key] != fixture[key]:
+        expected = direction if key == 'direction' else fixture[key]
+        if context[key] != expected:
             raise ProtocolError(side + ' actual applied context differs: ' + target + '.' + key)
 
 
