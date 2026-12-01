@@ -1359,6 +1359,32 @@ def _opaque_shadow_pixel(readback, x, y):
     return tuple(rgba[offset:offset+3]) if rgba[offset+3]==255 else None
 
 
+def _encoded_d3d12_white_shadow(sides, observed, x, y):
+    if observed[0]==observed[1] or not all(side['variable'] for side in sides):
+        return None
+    key = 'd3d12_shadow_backdrop'
+    groups = []
+    for side in sides:
+        active = side['active']
+        if not active or (group := active[-1].get(key)) is None:
+            return None
+        first = len(active)-1
+        while first>0 and active[first-1].get(key) is group:
+            first -= 1
+        if (len(active)-first>group[0] or side['variable'][0]<first or
+                any(row['kind']!='fill' or row['color']!=(1,)*3 or row['alpha']!=1 or row['opacity']!=1
+                    or any(opacity!=1 for _,opacity in row['groups']) for row in active[:first])):
+            return None
+        groups.append(group)
+    if groups[0] is not groups[1]:
+        return None
+    _,web_mask,read_native = groups[0]
+    opacity = _shadow_alpha_at(web_mask,x,y)
+    if opacity is None or (255-opacity,)*3!=observed[0]:
+        return None
+    return observed[0] if _opaque_shadow_pixel(read_native((255,)*3),x,y)==observed[1] else None
+
+
 def _encoded_shadow_over_straight_border(sides, observed, x, y, *, dpr=1):
     if observed[0]==observed[1]:
         return None
@@ -2745,6 +2771,10 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         encoded=verified_blend(blend_pixels,x,y,dpr,sides,(a,b)) if blend_pixels else None
         if encoded is None:
             encoded=_encoded_white_popup(sides,(a,b),x,y)
+        if encoded is None and flat_black_rgb8 and dpr==1.5:
+            encoded=_encoded_d3d12_white_shadow(sides,(a,b),x,y)
+            if encoded is not None:
+                verified_shadow_encoding_pixels+=1
         if encoded is None and software_vulkan_rgb8 and dpr==1:
             encoded=_encoded_shadow_over_blend(blend_pixels,sides,(a,b),x,y)
             if encoded is None:
