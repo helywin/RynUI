@@ -232,6 +232,7 @@ def _stacks(rows, side, dpr, split_coverage=False):
                 or border['alpha'] != 1 or any(row['opacity'] != 1 or
                        any(opacity != 1 for _, opacity in row['groups']) for row in layers)):
             continue
+        centerline_fill = False
         if side == 'web':
             if (border['source'] is not fill['source'] or len(set(border['widths'])) != 1
                     or border['bounds'] != fill['bounds'] or _radius(border) != _radius(fill)):
@@ -241,7 +242,10 @@ def _stacks(rows, side, dpr, split_coverage=False):
             width = border['width']
             radius = _radius(border) + width
             bounds = _inset(border['bounds'], -width)
-            fill_inset = 0 if translucent_fill else width * .5
+            # Select can submit the stroke-centerline shape while Button
+            # submits the outer box. The submitted fill selects the witness.
+            centerline_fill = translucent_fill and fill['bounds'] == _inset(bounds, width * .5)
+            fill_inset = width * .5 if centerline_fill or not translucent_fill else 0
             if (border['offset_width'] != 0 or fill['bounds'] != _inset(bounds, fill_inset)
                     or _radius(fill) != radius - fill_inset):
                 continue
@@ -257,7 +261,10 @@ def _stacks(rows, side, dpr, split_coverage=False):
                 translucent_fill, translucent_fill)
         if translucent_fill:
             spec += (0, struct.unpack('<f', _ACTIVE_BLACK)[0])
-        yield (spec, dx, dy), layers
+        if not centerline_fill:
+            yield (spec, dx, dy), layers
+        if translucent_fill and (side == 'web' or centerline_fill):
+            yield (spec + (True,), dx, dy), layers
 
 
 def _samples(samples):
@@ -288,6 +295,8 @@ def _batch(root, binary, needed, cache):
             stack['isolated_opacity']=spec[17]
         if len(spec)>18:
             stack['fill_alpha']=spec[18]
+        if len(spec)>19:
+            stack['native_fill_centerline']=spec[19]
         stacks.append(stack)
     write_json(request, dict(stacks=stacks))
     process([binary, '--shape-blend-witnesses', request, '--output', output], work / 'process', 60, failure_code=3)

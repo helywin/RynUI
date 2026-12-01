@@ -330,6 +330,8 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
         const float isolated_opacity = probe.object().contains("isolated_opacity") ? number("isolated_opacity") : 0;
         const float fill_alpha = probe.object().contains("fill_alpha") ? number("fill_alpha") : 1;
         const bool translucent_fill = fill_alpha == .04F;
+        const bool native_fill_centerline =
+            probe.object().contains("native_fill_centerline") && probe.at("native_fill_centerline").boolean();
         const bool isolated = isolated_opacity > 0;
         const bool bordered = width > 0;
         const bool focus = outline_gap > 0;
@@ -361,12 +363,14 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
                     (!focus || (bordered && !split_border && translucent_caster)) &&
                     (fill_alpha == 1 ||
                      (translucent_fill && opaque_stroke && !focus && !isolated && split_border && split_fill)) &&
+                    (!native_fill_centerline || translucent_fill) &&
                     (!split_border || (integer_stroke && (translucent_caster || translucent_fill))) &&
                     (!split_fill || translucent_fill || (!bordered && !focus && translucent_caster && integer_body)),
                 "rounded blend source outside the fixed physical domain");
         LockedShapeGeometry outer{bounds, radius};
-        LockedShapeGeometry fill =
-            (focus || translated_stroke || translucent_fill) ? outer : inset(outer, width * 0.5F);
+        LockedShapeGeometry fill = (focus || translated_stroke || (translucent_fill && !native_fill_centerline))
+                                       ? outer
+                                       : inset(outer, width * 0.5F);
         LockedShapeGeometry border = focus ? outer : inset(outer, width);
         border.kind = LockedShapeKind::outline;
         border.outline_width = width;

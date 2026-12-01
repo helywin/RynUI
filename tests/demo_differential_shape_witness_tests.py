@@ -193,6 +193,15 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         self.assertIsNone(verified_blend(pixels, x + 7, y + 4, 1, sides, (colors[0], (240, 240, 240))))
         native[0]['bounds'] = dict(native[0]['bounds'], x=.5)
         self.assertFalse(list(_stacks(native, 'native', 1, True)))
+        native[0].update(bounds=dict(x=.5, y=132.5, width=259, height=31), radii=5.5)
+        centerline = (request + (True,), x, y)
+        self.assertEqual(list(_stacks(native, 'native', 1, True)), [(centerline, native)])
+        self.assertEqual([key for key, _ in _stacks(web, 'web', 1, True)], [(request, x, y), centerline])
+        centered_colors = ((241, 241, 241), (242, 242, 242))
+        cache[centerline[0]] = _samples([[7, 4, *centered_colors[0], *centered_colors[1]]])
+        pixels = bind_blends((web, native), 1, Path.cwd(), Path('out/bin/mock'), cache, split_coverage=True)
+        self.assertEqual(verified_blend(pixels, x + 7, y + 4, 1, sides, centered_colors), centered_colors[0])
+        self.assertIsNone(verified_blend(pixels, x + 7, y + 4, 1, sides, colors))
 
     def test_isolated_shadow_requires_actual_zero_origin_layer_extent(self):
         web,native=[hard_shadow_stack(side)[:2] for side in ('web','native')]
