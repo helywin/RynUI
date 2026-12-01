@@ -167,6 +167,7 @@ def _shadow_plane(output, entry, name, size):
 
 class ShapeWitnesses:
     def __init__(self, manifest, root, *, outline_controls=None):
+        self.manifest = manifest
         self.root = root
         self.binary = root / relative_path(manifest['tools']['control_binary'])
         self.samples = {}
@@ -175,6 +176,7 @@ class ShapeWitnesses:
         self.shadow_groups = {}
         self.shadow_opaque = {}
         self.shadow_sources = {}
+        self.native_zero_shadow_groups = {}
         environment = manifest.get('environment', {})
         native = environment.get('native', {})
         capture = environment.get('native_capture', {})
@@ -200,7 +202,7 @@ class ShapeWitnesses:
                            fractional_outline=self.fractional_translucent_outline,
                            outline_controls=self.outline_controls)
 
-    def bind_shadow_groups(self, layers, dpr, *, native_layers=(), native_rasterizer=None):
+    def bind_shadow_groups(self, layers, dpr, *, native_layers=(), native_rasterizer=None, native_origin=None):
         if dpr==1 and self.paired_shadow_rgb8 and native_rasterizer=='skia-rounded-coverage':
             bind_hard_shadow_backdrops(layers,native_layers,self.root,self.binary,self.blend_samples)
         owned = {}
@@ -217,6 +219,9 @@ class ShapeWitnesses:
             witness = self.shadow_groups[spec], spec[6], spec[7], shift
             for row in rows:
                 row['isolated_shadow_witness'] = witness
+            if (self.flat_black_rgb8 and dpr == 1.5 and native_rasterizer == 'skia-rounded-coverage' and
+                    native_origin is not None and (native := _native_shadow_group(rows,native_layers))):
+                self._bind_native_zero_shadow(rows,native,spec,shift,witness,native_origin)
             if (self.paired_shadow_rgb8 and native_rasterizer == 'skia-rounded-coverage' and
                     (opaque := self.shadow_opaque.get(spec)) is not None and
                     (staged := _native_shadow_group(rows, native_layers))):
@@ -242,6 +247,34 @@ class ShapeWitnesses:
                      (opaque,spec[6],spec[7],shift))
             for row in (*web_rows,*native_rows):
                 row['white_popup_group'] = group
+
+    def _bind_native_zero_shadow(self, web, native, spec, shift, witness, origin):
+        from .native_shadow_witness import capture_zero_shadow_plane
+
+        metrics = self.manifest['environment']['metrics']
+        dpr = metrics['dpr']
+        px,py = origin['x']*dpr,origin['y']*dpr
+        if dpr!=1.5 or px!=round(px) or py!=round(py):
+            return
+        viewport = dict(x=-origin['x'],y=-origin['y'],width=metrics['logical_width'],height=metrics['logical_height'])
+        if any(row['clips'] != [viewport] for row in native):
+            return
+        bounds = native[0]['bounds']
+        caster = dict(bounds,x=bounds['x']+origin['x'],y=bounds['y']+origin['y'])
+        radius = native[0]['radii']
+        if any(value*dpr!=round(value*dpr) for value in (*caster.values(),radius)):
+            return
+        key = (spec,shift,px,py)
+        if key not in self.native_zero_shadow_groups:
+            if len(self.native_zero_shadow_groups)>=24:
+                return
+            aperture = (int(px)+shift[0],int(py)+shift[1],spec[6],spec[7])
+            sources = [(*row['offset'],row['blur'],row['spread'],row['alpha']) for row in native]
+            self.native_zero_shadow_groups[key] = capture_zero_shadow_plane(
+                self.manifest,self.root,self.binary,caster,radius,sources,aperture)
+        plane = (self.native_zero_shadow_groups[key],spec[6],spec[7],shift)
+        for row in (*web,*native):
+            row['zero_shadow_pair'] = (witness,plane)
 
     def _shadow_batch(self, specs):
         work = self.root / 'out/demo-differential/shadow-group-witnesses' / uuid.uuid4().hex

@@ -109,6 +109,52 @@ class RoundedWitnessTests(unittest.TestCase):
         web, native = candidates()
         self.assertIsNone(sample(web, native+deepcopy(native)))
 
+    def test_d3d12_zero_shadow_requires_both_readbacks_and_an_exact_device_aperture(self):
+        bounds = dict(x=0, y=0, width=60, height=38)
+        shadows = [dict(offset=[0, 9], spread=8), dict(offset=[0, 6], spread=0)]
+        source = dict(source_material_id='popup', actual=dict(bounds=bounds), owner_targets=['fixture.popup'],
+                      isolated_shadow_group=dict(source='Chromium LayerTree.snapshotCommandLog',
+                                                 layer_id='5', bounds=bounds, radius=8, shadows=shadows))
+        metrics = dict(logical_width=1280, logical_height=900, pixel_width=1920, pixel_height=1350, dpr=1.5)
+        manifest = {'tools': {'control_binary': 'out/bin/mock'}, 'environment': {
+            'native': {'backend': 'direct3d12'}, 'metrics': metrics,
+            'native_capture': {'framebuffer_format': 'BGRA8_UNORM'},
+            'web': {'version': '141.0.7390.37', 'actual_gpu': {'feature_status': {'rasterization': 'disabled_software'}}}}}
+        witnesses = ShapeWitnesses(manifest, Path.cwd())
+        origin = dict(x=100, y=100)
+        clip = dict(x=-100, y=-100, width=1280, height=900)
+        base = dict(kind='shadow', bounds=bounds, color=(0, 0, 0), clips=[], opacity=1,
+                    caster_inset=1, knockout=True, groups=[], radii=8, blur=16, alpha=.05)
+        web = [dict(base, source=source, **shadow) for shadow in shadows]
+        native = [dict(row, source={'owner_targets': ['fixture.popup']}, clips=[clip], shadow_filter=1) for row in web]
+        spec, (left, top) = shadow_group_request(web, 1.5)
+        count = spec[6] * spec[7]
+        witnesses.shadow_groups[spec] = bytes([0, 1]) + bytes(count-2)
+
+        def bind(origin):
+            witnesses.bind_shadow_groups(web, 1.5, native_layers=native, native_rasterizer='skia-rounded-coverage',
+                                         native_origin=origin)
+
+        with patch('demo_differential.native_shadow_witness.capture_zero_shadow_plane',
+                   return_value=bytes([0, 0, 1]) + bytes(count-3)) as capture:
+            bind(dict(origin, x=100.5))
+            self.assertNotIn('zero_shadow_pair', web[0])
+            native[0]['clips'] = [dict(clip, width=1279)]
+            bind(origin)
+            self.assertNotIn('zero_shadow_pair', web[0])
+            capture.assert_not_called()
+            native[0]['clips'] = [clip]
+            bind(origin)
+            bind(origin)
+            capture.assert_called_once()
+            self.assertEqual(capture.call_args.args[3], dict(bounds, x=100, y=100))
+            self.assertEqual(capture.call_args.args[6], (150+left, 150+top, *spec[6:8]))
+        for row in (*web, *native):
+            self.assertTrue(comparison._bound_shadow_is_transparent(row, left, top))
+            self.assertFalse(comparison._bound_shadow_is_transparent(row, left+1, top))
+            self.assertFalse(comparison._bound_shadow_is_transparent(row, left+2, top))
+            self.assertFalse(comparison._bound_shadow_is_transparent(row, left-1, top))
+
     def test_border_and_outline_share_the_same_physical_geometry(self):
         native = native_outline()
         web = dict(native, kind='border', side='web', bounds=dict(x=0, y=132, width=260, height=32),

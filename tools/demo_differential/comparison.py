@@ -39,7 +39,8 @@ def algorithm_hash():
     from .protocol import FIXTURES
     files={name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
            for name in ('comparison.py', 'regions.py', 'color_metrics.py','calibration.py','schema_definitions.py',
-                        'pilots.py','glyph_witness.py','formal_icon_source.py','shape_witness.py','shape_blend_witness.py')}
+                        'pilots.py','glyph_witness.py','formal_icon_source.py','shape_witness.py','shape_blend_witness.py',
+                        'native_shadow_witness.py')}
     files['profile.schema.json']=hashlib.sha256((FIXTURES/'profile.schema.json').read_bytes()).hexdigest()
     return digest(files)
 
@@ -1105,7 +1106,8 @@ def _bound_shadow_is_transparent(row,x,y):
     pair=row.get('bound_shadow_pair')
     # Zero on both independently rendered RGB8 maps proves that the black
     # shadow group cannot change this pixel, including over a nonwhite layer.
-    return bool(pair and _shadow_alpha_at(pair[2],x,y)==_shadow_alpha_at(pair[3],x,y)==0)
+    masks=pair[2:] if pair else row.get('zero_shadow_pair')
+    return bool(masks and _shadow_alpha_at(masks[0],x,y)==_shadow_alpha_at(masks[1],x,y)==0)
 
 
 def _isolated_shadow_backdrop(layers, coverages):
@@ -2341,7 +2343,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     if shape_witnesses is not None:
         shape_witnesses.bind([*web_layers,*native_layers],dpr)
         shape_witnesses.bind_shadow_groups(web_layers,dpr,native_layers=native_layers,
-                                          native_rasterizer=native.get('provenance',{}).get('shape_rasterizer'))
+                                          native_rasterizer=native.get('provenance',{}).get('shape_rasterizer'),
+                                          native_origin=origins[1])
         if getattr(shape_witnesses,'opacity_surface_rgb8',False):
             nodes={node['backend_node_id']:node for node in web_stack['layers']}
             for row in web_layers:
