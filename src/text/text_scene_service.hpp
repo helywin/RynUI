@@ -129,7 +129,7 @@ public:
 
     [[nodiscard]] bool synchronize(TextSceneId id);
     [[nodiscard]] bool synchronize_measurement(TextSceneId id);
-    [[nodiscard]] bool synchronize_caret_map(TextSceneId id, text::TextCaretMap& output);
+    [[nodiscard]] bool synchronize_caret_map(TextSceneId id, text::TextCaretMap& output, bool rtl_editor_edges = false);
     [[nodiscard]] bool synchronize_line_caret_map(TextSceneId id, text::TextCaretMap& output);
     [[nodiscard]] bool synchronize_measurement(TextSceneId id, float width_constraint);
     [[nodiscard]] bool synchronize(TextSceneId id, graphics::GlyphPlacement placement);

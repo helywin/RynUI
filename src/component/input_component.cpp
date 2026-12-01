@@ -282,6 +282,7 @@ struct InputState {
     std::unique_ptr<InputMaterialTransition> transition;
     text::TextCaretMap carets;
     text::TextCaretAffinity affinity{text::TextCaretAffinity::Downstream};
+    bool mapped_rtl_editor_edges{};
     std::vector<TextCoverageClip> selected_clips;
     std::vector<graphics::QuadInstance> selection_quads;
     std::vector<graphics::QuadInstance> overlay_quads;
@@ -292,6 +293,22 @@ struct InputState {
     std::unique_ptr<InputNumberState> number;
     String mask_glyph{u8"•"};
 };
+
+bool synchronize_input_carets(TextSceneService& scene, InputState& state) {
+    const auto display = state.display.snapshot();
+    const bool rtl_editor_edges = state.align_inherited_direction && state.direction == TextDirection::RightToLeft &&
+                                  !state.number && !state.password && !display.placeholder && !display.composing;
+    if (state.carets.revision() == scene.text_state(state.text_scene).revision() &&
+        state.mapped_rtl_editor_edges == rtl_editor_edges) {
+        return true;
+    }
+    const bool mapped = state.textarea ? scene.synchronize_line_caret_map(state.text_scene, state.carets)
+                                       : scene.synchronize_caret_map(state.text_scene, state.carets, rtl_editor_edges);
+    if (mapped) {
+        state.mapped_rtl_editor_edges = rtl_editor_edges;
+    }
+    return mapped;
+}
 
 struct InputSlotState {};
 
@@ -1833,9 +1850,7 @@ void InputComponentHost::dispatch_pointer(runtime::ComponentId component, input:
     }
     update_text(component, false);
     auto& scene = host_->text().scene_service();
-    if (state->carets.revision() != scene.text_state(state->text_scene).revision() &&
-        !(state->textarea ? scene.synchronize_line_caret_map(state->text_scene, state->carets)
-                          : scene.synchronize_caret_map(state->text_scene, state->carets))) {
+    if (!synchronize_input_carets(scene, *state)) {
         throw std::runtime_error("Input pointer caret mapping failed");
     }
     const auto x = event.x - viewport.x + state->geometry.scroll_offset;
@@ -2110,9 +2125,7 @@ bool InputComponentHost::dispatch_keyboard(runtime::ComponentId component, const
     } else if (navigation) {
         update_text(component, false);
         auto& scene = host_->text().scene_service();
-        if (state->carets.revision() != scene.text_state(state->text_scene).revision() &&
-            !(state->textarea ? scene.synchronize_line_caret_map(state->text_scene, state->carets)
-                              : scene.synchronize_caret_map(state->text_scene, state->carets))) {
+        if (!synchronize_input_carets(scene, *state)) {
             throw std::runtime_error("Input navigation caret mapping failed");
         }
         const auto revision = state->carets.revision();
@@ -2849,9 +2862,7 @@ void InputComponentHost::synchronize_input_geometry(runtime::Size window, runtim
         update_text(mounted.component, false, false);
         record_phase(update_started, sync_profile_.update_text_nanoseconds);
         auto& text_scene = host_->text().scene_service();
-        if (state->carets.revision() != text_scene.text_state(state->text_scene).revision() &&
-            !(state->textarea ? text_scene.synchronize_line_caret_map(state->text_scene, state->carets)
-                              : text_scene.synchronize_caret_map(state->text_scene, state->carets))) {
+        if (!synchronize_input_carets(text_scene, *state)) {
             throw std::runtime_error("Input caret mapping failed");
         }
         auto viewport = translated_bounds(host_->nodes(), state->viewport);
@@ -2949,19 +2960,25 @@ void InputComponentHost::synchronize_input_geometry(runtime::Size window, runtim
                                    : caret_clip.y;
         const auto caret_height = state->textarea ? state->typography.line_height : caret_clip.height;
         state->geometry.caret = {caret_left, caret_top, std::min(thickness, caret_clip.width), caret_height};
-        if (state->embedded_font_box_caret && !display.composing) {
-            // The empty Select query uses the font box, including when the
-            // selected label changes from a dim preview to the settled value.
+        const bool rtl_editor_caret = state->carets.uses_rtl_editor_edges();
+        if ((state->embedded_font_box_caret || rtl_editor_caret) && !display.composing) {
             const auto& metrics = text_scene.text_state(state->text_scene).shaped().default_metrics;
             const float font_height =
                 std::min(viewport.height, std::round(metrics.ascent) - std::round(metrics.descent));
             if (font_height > 0 && viewport.width > 0) {
                 const auto width = std::min(1.0F, viewport.width);
-                const auto inline_start = right_aligned ? viewport.x + viewport.width : viewport.x;
+                // The empty Select anchors at inline start. Typed RTL editor
+                // text keeps the resolved caret stop and measured baseline.
+                const auto stroke_edge = rtl_editor_caret ? state->geometry.caret_x
+                                         : right_aligned  ? viewport.x + viewport.width
+                                                          : viewport.x;
                 const auto stroke_x =
-                    std::clamp(std::round(inline_start), viewport.x, viewport.x + viewport.width - width);
-                const auto stroke_y = viewport.y + std::round((viewport.height - font_height) * .5F);
-                state->geometry.caret_x = inline_start;
+                    std::clamp(std::round(stroke_edge), viewport.x, viewport.x + viewport.width - width);
+                const auto stroke_y =
+                    rtl_editor_caret ? std::clamp(std::round(state->geometry.baseline) - std::round(metrics.ascent),
+                                                  viewport.y, viewport.y + viewport.height - font_height)
+                                     : viewport.y + std::round((viewport.height - font_height) * .5F);
+                state->geometry.caret_x = stroke_edge;
                 state->geometry.caret = {stroke_x, stroke_y, width, font_height};
             }
         }

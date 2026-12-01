@@ -37,12 +37,19 @@ void TextCaretMap::reserve(std::size_t stops, std::size_t glyphs) {
 }
 
 bool TextCaretMap::assign(const ShapedText& shaped, std::span<const std::size_t> boundaries, std::uint64_t revision,
-                          float baseline) {
-    return unwrapped_caret_geometry(shaped, baseline, unwrapped_) && assign(shaped, unwrapped_, boundaries, revision);
+                          float baseline, bool rtl_editor_edges) {
+    return unwrapped_caret_geometry(shaped, baseline, unwrapped_) &&
+           assign_lines(shaped, unwrapped_, boundaries, revision, rtl_editor_edges);
 }
 
 bool TextCaretMap::assign(const ShapedText& shaped, const TextMeasurement& measurement,
                           std::span<const std::size_t> boundaries, std::uint64_t revision) {
+    return assign_lines(shaped, measurement, boundaries, revision, false);
+}
+
+bool TextCaretMap::assign_lines(const ShapedText& shaped, const TextMeasurement& measurement,
+                                std::span<const std::size_t> boundaries, std::uint64_t revision,
+                                bool rtl_editor_edges) {
     if (!revision || boundaries.empty() || boundaries.front() != 0 ||
         boundaries.back() != shaped.normalized_size_bytes || measurement.lines.empty() ||
         !std::isfinite(measurement.height) || measurement.height <= 0 || measurement.lines.front().byte_start != 0 ||
@@ -70,6 +77,7 @@ bool TextCaretMap::assign(const ShapedText& shaped, const TextMeasurement& measu
     std::size_t expected_glyph{};
     std::size_t expected_cluster{};
     std::size_t previous_end{};
+    bool published_rtl_editor_edges{};
     for (std::size_t index = 0; index < measurement.lines.size(); ++index) {
         const auto& line = measurement.lines[index];
         if (!std::isfinite(line.baseline) || !std::isfinite(line.width) || line.width < 0 ||
@@ -180,6 +188,20 @@ bool TextCaretMap::assign(const ShapedText& shaped, const TextMeasurement& measu
                     {*boundary, *(boundary + 1), index, std::min(first, last), std::abs(last - first)});
             }
         }
+        std::uint8_t base_level{};
+        for (const auto& paragraph : shaped.bidi.paragraphs()) {
+            if (paragraph.byte_begin <= line.byte_start && line.byte_end <= paragraph.byte_end) {
+                base_level = paragraph.base_level;
+                break;
+            }
+        }
+        // In a single RTL editor line containing an LTR run, the two
+        // terminal stops belong to the paragraph. Interior stops keep the
+        // run's measured order, and selection coverage still follows its ink.
+        const bool rtl_line_edges = rtl_editor_edges && measurement.lines.size() == 1 && (base_level & 1) &&
+                                    line.width > 0 && !clusters_.empty() &&
+                                    std::ranges::none_of(clusters_, [](const auto& c) { return c.level & 1; });
+        published_rtl_editor_edges |= rtl_line_edges;
         const auto first_boundary = std::lower_bound(boundaries.begin(), boundaries.end(), line.byte_start);
         const auto last_boundary = std::upper_bound(first_boundary, boundaries.end(), line.byte_end);
         for (auto boundary = first_boundary; boundary != last_boundary; ++boundary) {
@@ -205,9 +227,13 @@ bool TextCaretMap::assign(const ShapedText& shaped, const TextMeasurement& measu
                 range_end = glyph_end;
             }
             const auto stop = [&](const Cluster& cluster, TextCaretAffinity affinity) {
-                return TextCaretStop{
-                    byte,  range_begin, range_end - range_begin, coordinate(cluster, byte), line.baseline,
-                    index, affinity};
+                float x = coordinate(cluster, byte);
+                if (rtl_line_edges && byte == line.byte_start) {
+                    x = line.width;
+                } else if (rtl_line_edges && byte == line.byte_end) {
+                    x = 0;
+                }
+                return TextCaretStop{byte, range_begin, range_end - range_begin, x, line.baseline, index, affinity};
             };
             if (before && after) {
                 const auto upstream = stop(*before, TextCaretAffinity::Upstream);
@@ -222,13 +248,6 @@ bool TextCaretMap::assign(const ShapedText& shaped, const TextMeasurement& measu
                 pending_.push_back(stop(*after, TextCaretAffinity::Downstream));
             } else {
                 pending_.push_back({byte, glyph_end, 0, 0, line.baseline, index});
-            }
-        }
-        std::uint8_t base_level{};
-        for (const auto& paragraph : shaped.bidi.paragraphs()) {
-            if (paragraph.byte_begin <= line.byte_start && line.byte_end <= paragraph.byte_end) {
-                base_level = paragraph.base_level;
-                break;
             }
         }
         pending_lines_.push_back(
@@ -264,6 +283,7 @@ bool TextCaretMap::assign(const ShapedText& shaped, const TextMeasurement& measu
     coverage_.swap(pending_coverage_);
     lines_.swap(pending_lines_);
     revision_ = revision;
+    rtl_editor_edges_ = published_rtl_editor_edges;
     return true;
 }
 
@@ -378,7 +398,7 @@ std::optional<TextCaretStop> TextCaretMap::adjacent_visual(TextCaretStop current
 }
 
 bool TextEngine::map_carets(const ShapedText& shaped, StringView source, std::uint64_t revision, float baseline,
-                            TextCaretMap& output) const {
+                            TextCaretMap& output, bool rtl_editor_edges) const {
     if (source.size_bytes() != shaped.normalized_size_bytes) {
         return false;
     }
@@ -398,7 +418,8 @@ bool TextEngine::map_carets(const ShapedText& shaped, StringView source, std::ui
         return false;
     }
     input::TextBoundaryMap boundaries;
-    return boundaries.assign(source.bytes()) && output.assign(shaped, boundaries.grapheme_bytes(), revision, baseline);
+    return boundaries.assign(source.bytes()) &&
+           output.assign(shaped, boundaries.grapheme_bytes(), revision, baseline, rtl_editor_edges);
 }
 
 bool TextEngine::map_carets(const ShapedText& shaped, StringView source, std::uint64_t revision,

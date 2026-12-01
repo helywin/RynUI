@@ -820,14 +820,14 @@ bool TextSceneService::synchronize_measurement(TextSceneId id) {
     return record.state->synchronize();
 }
 
-bool TextSceneService::synchronize_caret_map(TextSceneId id, text::TextCaretMap& output) {
+bool TextSceneService::synchronize_caret_map(TextSceneId id, text::TextCaretMap& output, bool rtl_editor_edges) {
     ensure_owner_thread();
     auto& state = *require_record(id).state;
     if (!state.synchronize()) {
         return false;
     }
     return engine_->map_carets(state.shaped(), state.content(), state.revision(), state.measurement().first_baseline,
-                               output);
+                               output, rtl_editor_edges);
 }
 
 bool TextSceneService::synchronize_line_caret_map(TextSceneId id, text::TextCaretMap& output) {

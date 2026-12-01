@@ -42,7 +42,7 @@ public:
     void reserve(std::size_t stops, std::size_t glyphs);
     // Failure leaves the last published map intact. Allocation errors propagate.
     [[nodiscard]] bool assign(const ShapedText&, std::span<const std::size_t> graphemes, std::uint64_t revision,
-                              float baseline);
+                              float baseline, bool rtl_editor_edges = false);
     [[nodiscard]] bool assign(const ShapedText&, const TextMeasurement&, std::span<const std::size_t> graphemes,
                               std::uint64_t revision);
 
@@ -52,6 +52,10 @@ public:
 
     [[nodiscard]] std::uint64_t revision() const noexcept {
         return revision_;
+    }
+
+    [[nodiscard]] bool uses_rtl_editor_edges() const noexcept {
+        return rtl_editor_edges_;
     }
 
     [[nodiscard]] std::optional<TextCaretStop>
@@ -105,6 +109,9 @@ public:
     [[nodiscard]] std::span<const TextCaretStop> line_stops(std::size_t line) const noexcept;
 
 private:
+    [[nodiscard]] bool assign_lines(const ShapedText&, const TextMeasurement&, std::span<const std::size_t> graphemes,
+                                    std::uint64_t revision, bool rtl_editor_edges);
+
     struct Cluster {
         std::size_t byte_begin{};
         std::size_t byte_end{};
@@ -144,6 +151,7 @@ private:
     std::vector<Line> lines_;
     std::vector<Line> pending_lines_;
     std::uint64_t revision_{};
+    bool rtl_editor_edges_{};
     // Allocated before fault-injected assign; preparation never constructs a
     // noexcept Debug STL container while allocation failure is enabled.
     TextMeasurement unwrapped_;

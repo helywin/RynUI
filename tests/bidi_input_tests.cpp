@@ -129,6 +129,50 @@ void disjoint_selection_and_affinity() {
           "controlled bidi update rebuilt owner");
 }
 
+void rtl_paragraph_edges_for_ltr_input() {
+    Fixture f;
+    fonts(f);
+    InputRef ref;
+    f.inputs.mount(Content{[&] {
+        ConfigProvider(ConfigProviderProps{}.direction(TextDirection::RightToLeft),
+                       ConfigProviderContent{[&] { Input(InputProps{}.ref(ref)); }});
+    }});
+    f.synchronize();
+    const auto mounted = f.inputs.mounted_inputs().front();
+    auto& editor = f.inputs.editors().require(mounted.editor);
+    check(ref.focus() && f.inputs.dispatch(input::TextCommitted{String{u8"popup draft"}, f.inputs.sessions().active()}),
+          "LTR draft was not committed in the RTL editor");
+    f.synchronize();
+    const auto view = f.inputs.layout_snapshot(mounted.component);
+    const auto& map = f.inputs.caret_map(mounted.component);
+    const auto& metrics = f.scene.text_state(f.inputs.text_scene(mounted.component)).shaped().default_metrics;
+    check(editor.selection().caret == 11 && map.uses_rtl_editor_edges() &&
+              std::abs(view.caret.x - std::round(view.viewport.x + view.viewport.width - view.text_width)) < .01F &&
+              view.caret.y == std::round(view.baseline) - std::round(metrics.ascent) &&
+              view.caret.height == std::round(metrics.ascent) - std::round(metrics.descent),
+          "typed LTR draft caret did not use the RTL paragraph end and font baseline");
+    key(f, input::Key::left);
+    check(editor.selection().caret == 11, "Left moved beyond the RTL paragraph end");
+    key(f, input::Key::right);
+    f.synchronize();
+    check(f.inputs.layout_snapshot(mounted.component).caret.x > view.caret.x,
+          "Right did not follow the measured visual stops");
+    key(f, input::Key::end);
+    check(editor.selection().caret == 0, "End did not reach the physical right edge");
+    key(f, input::Key::home);
+    check(editor.selection().caret == 11, "Home did not reach the physical left edge");
+    check(ref.select(0, 2), "LTR run selection failed");
+    f.synchronize();
+    std::vector<text::TextCoverageSegment> selection;
+    check(map.visit_coverage(0, 2, map.revision(), [&](auto segment) { selection.push_back(segment); }) &&
+              selection.size() == 1 && selection.front().x == 0 && selection.front().width < view.text_width,
+          "paragraph caret relocation changed run coverage");
+    check(bool(f.inputs.dispatch(input::CompositionChanged{String{u8"test"}, {}, f.inputs.sessions().active()})),
+          "RTL input preedit failed");
+    f.synchronize();
+    check(!map.uses_rtl_editor_edges(), "paragraph edges replaced positions of live preedit");
+}
+
 void wrapped_and_masked() {
     Fixture f;
     fonts(f);
@@ -231,6 +275,7 @@ int main() {
     try {
         visual_navigation_and_transactions();
         disjoint_selection_and_affinity();
+        rtl_paragraph_edges_for_ltr_input();
         wrapped_and_masked();
         reactive_direction_and_invalid_configuration();
         std::cout << "Bidi input navigation, selection, session, clipboard and mask contracts passed\n";

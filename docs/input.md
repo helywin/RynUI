@@ -6,6 +6,8 @@ Input、Password、Search 使用共用 typed Props 和长期编辑器。单行�
 
 055 接入 Unicode 17 双向排版：`.direction(Prop<TextDirection>)` 默认 Auto，支持 LeftToRight/RightToLeft；Input/Password/Search/TextArea 共用该段落配置，非法值拒绝且后续合法值可恢复。左右键使用视觉位置，Home/End 使用当前行物理边缘，primary Home/End 使用逻辑文档起止；Shift 保留逻辑 anchor。同一 byte 在方向交界/软换行可以有两个视觉位置，点击保留精确 affinity。删除、clipboard、history 仍操作原始 UTF-8。选区和 preedit 按每行多个不连续片段绘制，selected glyph view 共享 shaping 并限制逻辑 cluster 与视觉 coverage；IME area 跟随当前视觉 caret。Password/OTP mask 保留原有敏感文本与 grapheme 映射合同。详见 [双向文本](bidirectional-text.md)。
 
+继承 RTL 布局的普通单行 Input 中，如果整行文本使用 LTR 排版，逻辑文首和文尾的光标位于 RTL 段落的起止边缘。字间光标和选区使用实际文字的位置。
+
 单行编辑器未设置 `direction` 时，继承的 RTL 会让短文本和空输入的光标靠行内起始边。前后缀位置沿用组件布局。直接设置 `.direction(...)` 仍控制段落排版。
 
 ## 焦点引用与系统输入提示
