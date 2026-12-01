@@ -2038,6 +2038,46 @@ def _tinted_raster_ink_codes(sides,priors,point,dpr,rasterizer):
         sides,[sample[0] for sample in samples],point,dpr,rasterizer=rasterizer)
 
 
+def _opaque_backdrop_glyph_codes(sides,priors,point,dpr):
+    from .glyph_witness import encoded_coverage
+
+    if not priors or (priors.get('scenario_masks') or (None,))[0]!='fontations-skia-a8':
+        return None
+    sources=[]
+    x,y=(math.floor(value*dpr) for value in point)
+    for side in sides:
+        active=side['active']
+        if len(active)<2 or side['variable']!=[len(active)-1] or side['coverages'][-2]!=1:
+            return None
+        fill,glyph=active[-2:]
+        if (fill['kind']!='fill' or fill['alpha']*fill['opacity']!=1 or glyph['kind']!='glyph' or
+                glyph['color']!=(0,0,0) or any(opacity!=1 for row in (fill,glyph) for _,opacity in row['groups'])):
+            return None
+        backdrop=tuple(round(channel*255) for channel in fill['color'])
+        if (len(set(backdrop))==1 or struct.pack('<3f',*fill['color'])!=
+                struct.pack('<3f',*(code/255 for code in backdrop))):
+            return None
+        result=_glyph_samples_at_pixel(side,priors,point,dpr)
+        if result is None or len(result[0])!=1:
+            return None
+        ((face,scalar,mask,left,top,_),alpha),=result[0]
+        mask_byte=mask.at(x-left,y-top)
+        if not mask_byte or not 0<alpha<1:
+            return None
+        sources.append((backdrop,struct.pack('<f',alpha),face,scalar,mask_byte))
+    if sources[0]!=sources[1]:
+        return None
+    # The last glyph uses the same independent A8 sample over an opaque
+    # RGB8 color. N32 truncates a 256-denominator product, while Vulkan
+    # BGRA8 rounds its UNORM product. Coverage still uses the pinned mask.
+    backdrop,opacity,_,_,mask_byte=sources[0]
+    material=math.floor(255*struct.unpack('<f',opacity)[0]+.5)
+    coverage=round(255*encoded_coverage(mask_byte,(0,0,0),'fontations-skia-a8'))
+    alpha=material*(coverage+1)//256
+    return (tuple(channel*(256-alpha)//256 for channel in backdrop),
+            tuple((channel*(255-alpha)+127)//255 for channel in backdrop))
+
+
 def _opacity_surface_owner(source,nodes):
     fact=source.get('opacity_surface')
     if not isinstance(fact,dict) or fact.get('source')!='Chromium LayerTree':
@@ -2823,7 +2863,11 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                          side=side,pixel=point,expected=expected,actual=observed)
             if tinted==(a,b):
                 a=b=tinted[1]
-        elif (svg_masks and a!=b and (flat_black_rgb8 or software_vulkan_rgb8) and
+        solid_backdrop_ink = (tinted is None and software_vulkan_rgb8 and dpr==1 and (a!=b or domain_failures) and
+                              _opaque_backdrop_glyph_codes(sides,glyph_priors,point,dpr)==(a,b))
+        if solid_backdrop_ink:
+            a=b
+        elif (tinted is None and svg_masks and a!=b and (flat_black_rgb8 or software_vulkan_rgb8) and
               _tinted_svg_ink_codes(sides,svg_masks,point,dpr,svg_placements,vulkan_svg=software_vulkan_rgb8)==(a,b)):
             # An exact pair proves this encoding. Other SVG paint paths keep
             # their calibrated opacity, outline, and pixel checks.
@@ -2884,7 +2928,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 encoded=_encoded_shadow_over_tint_edge(sides,(a,b),x,y)
         if encoded is not None:
             a=b=encoded
-        else:
+        elif not solid_backdrop_ink:
             # The continuous inverse can reject a boundary RGB8 value. A
             # verified pair already proves the exact encoded source order.
             for side in domain_failures:

@@ -19,7 +19,7 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
                                           _glyph_fully_occluded,
                                           _witnessed_black_glyph_over_tint,_opaque_fill_encoding,_flat_opacity_fill,
                                           _opacity_fill_under_svg_guard,_white_ink_opacity_rgb8,_glyph_witness_endpoints,
-                                          _possibly_solid_glyph_ink)
+                                          _possibly_solid_glyph_ink,_opaque_backdrop_glyph_codes)
 from demo_differential.calibration import CAPS
 from demo_differential.adapters import RunError
 from demo_differential.color_metrics import in_contribution_domain
@@ -665,6 +665,23 @@ class LayeredTests(unittest.TestCase):
         inset=dict(row,kind='inset-shadow',offset=[3,0],blur=2)
         self.assertTrue(_shadow_tail(inset,(130,148),1.5))
         self.assertFalse(_shadow_tail(inset,(5.25,148),1.5))
+
+    def test_solid_glyph_over_an_identical_opaque_colored_backdrop(self):
+        fill=dict(kind='fill',alpha=1,opacity=1,groups=[],color=(186/255,224/255,1.))
+        source=dict(actual_font_sha256='fixed-face',content='桌')
+        mask=GlyphWitness(0,0,1,1,bytes([255]))
+        ink=dict(kind='glyph',alpha=.88,opacity=1,groups=[],color=(0.,0.,0.),
+                 web_glyph_mask=(mask,0,0),outline_source=source)
+        side=lambda fill,ink:dict(active=[fill,ink],coverages=[1,1],variable=[1])
+        priors={'scenario_masks':('fontations-skia-a8',{})}
+        sample=lambda native: _opaque_backdrop_glyph_codes((side(fill,ink),native),priors,(.5,.5),1)
+        self.assertEqual(sample(side(fill,ink)),((23,28,31),(23,27,31)))
+        self.assertIsNone(sample(side(dict(fill,alpha=.99),ink)))
+        self.assertIsNone(sample(side(fill,dict(ink,alpha=.87))))
+        self.assertIsNone(sample(side(fill,dict(ink,outline_source=dict(source,actual_font_sha256='other')))))
+        partial=GlyphWitness(0,0,1,1,bytes([254]))
+        self.assertIsNone(sample(side(fill,dict(ink,web_glyph_mask=(partial,0,0)))))
+        self.assertIsNone(sample(side(dict(fill,color=(186/255,223/255,1.)),ink)))
 
     def test_glyph_rounding_requires_identical_witnesses_and_exposed_ink(self):
         source=dict(font=dict(sha256='font',face_index=0,logical_pixel_size=14),display_scale=1,
