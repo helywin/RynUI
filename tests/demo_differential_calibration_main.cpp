@@ -347,7 +347,10 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
                                   std::floor(offset.x) == offset.x && std::floor(offset.y) == offset.y;
         const bool split_focus = focus && integer_body && caster_inset == 1 && split_border && split_fill &&
                                  std::floor(width) == width && std::floor(outline_gap) == outline_gap;
-        const bool opaque_stroke = alpha == 0 && integer_stroke && spread == 0 && max_offset == 0 && caster_inset == 0;
+        const bool fractional_stroke =
+            translucent_fill && integer_body && width == 1.5F && !split_border && !split_fill;
+        const bool opaque_stroke =
+            alpha == 0 && (integer_stroke || fractional_stroke) && spread == 0 && max_offset == 0 && caster_inset == 0;
         const bool translated_stroke = integer_stroke && integer_body && split_border && caster_inset == 1 &&
                                        max_offset > 0 && max_offset <= 32 && spread == 0;
         const bool translucent_caster =
@@ -365,8 +368,8 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
                     radius <= 0.5F * std::min(bounds.width, bounds.height) && (opaque_stroke || translucent_caster) &&
                     outline_gap >= 0 && outline_gap <= 16 &&
                     (!focus || (bordered && translucent_caster && ((!split_border && !split_fill) || split_focus))) &&
-                    (fill_alpha == 1 ||
-                     (translucent_fill && opaque_stroke && !focus && !isolated && split_border && split_fill)) &&
+                    (fill_alpha == 1 || (translucent_fill && opaque_stroke && !focus && !isolated &&
+                                         ((split_border && split_fill) || fractional_stroke))) &&
                     (!native_fill_centerline || translucent_fill) &&
                     (!isolated_solid_fill || (isolated && split_fill && fill_alpha == 1)) &&
                     (!split_border || split_focus || (integer_stroke && (translucent_caster || translucent_fill))) &&

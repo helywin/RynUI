@@ -168,10 +168,13 @@ class ShapeWitnesses:
         rasterization = web.get('actual_gpu', {}).get('feature_status', {}).get('rasterization')
         self.flat_black_rgb8 = chromium and d3d12_bgra8 and rasterization == 'disabled_software'
         self.paired_shadow_rgb8 = chromium and self.split_coverage and rasterization == 'disabled_software'
+        self.fractional_translucent_outline = (self.flat_black_rgb8 and
+            capture.get('shape_rasterizer') == 'skia-rounded-coverage')
 
     def blend_pixels(self, inventories, dpr):
         return bind_blends(inventories, dpr, self.root, self.binary, self.blend_samples,
-                           split_coverage=self.split_coverage, isolated_opacity=self.opacity_surface_rgb8)
+                           split_coverage=self.split_coverage, isolated_opacity=self.opacity_surface_rgb8,
+                           fractional_outline=self.fractional_translucent_outline)
 
     def bind_shadow_groups(self, layers, dpr, *, native_layers=(), native_rasterizer=None):
         owned = {}

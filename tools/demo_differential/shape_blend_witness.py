@@ -114,7 +114,7 @@ def _isolated_opacity_stacks(rows, side, dpr, split_coverage=False):
             yield (solid,round(x),round(y)),(shadow,fill)
 
 
-def _stacks(rows, side, dpr, split_coverage=False):
+def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False):
     translated_borders = set()
     for shadow, fill, border in zip(rows, rows[1:], rows[2:]):
         layers = (shadow, fill, border)
@@ -233,7 +233,9 @@ def _stacks(rows, side, dpr, split_coverage=False):
         layers = (fill, border)
         if fill['kind'] != 'fill' or border['kind'] != ('border' if side == 'web' else 'outline'):
             continue
-        translucent_fill = (split_coverage and dpr == 1 and fill['color'] == (0., 0., 0.)
+        split_stroke = split_coverage and dpr == 1
+        fractional_stroke = fractional_outline and dpr == 1.5
+        translucent_fill = ((split_stroke or fractional_stroke) and fill['color'] == (0., 0., 0.)
                             and struct.pack('<f', fill['alpha']) == _ACTIVE_BLACK)
         if ((not translucent_fill and (fill['color'] != (1., 1., 1.) or fill['alpha'] != 1))
                 or border['alpha'] != 1 or any(row['opacity'] != 1 or
@@ -259,13 +261,15 @@ def _stacks(rows, side, dpr, split_coverage=False):
         color = _rgb8(border['color'])
         x, y, w, h, radius, width = (value * dpr for value in (
             bounds['x'], bounds['y'], bounds['width'], bounds['height'], radius, width))
-        if (color is None or width != 1 or not width < radius <= .5 * min(w, h) or max(w, h) + 9 > 512
+        expected_width = 1.5 if translucent_fill and fractional_stroke else 1
+        if (color is None or width != expected_width or not width < radius <= .5 * min(w, h) or max(w, h) + 9 > 512
                 or any(value != round(value) for value in (x, y, w, h, radius))):
             continue
         dx, dy = round(x) - 4, round(y) - 4
         fill_color = (0, 0, 0) if translucent_fill else (255, 255, 255)
+        split = translucent_fill and split_stroke
         spec = (4, 4, w, h, radius, width, 0, 0, 0, (0, 0, 0), color, fill_color, 0, 0, 0,
-                translucent_fill, translucent_fill)
+                split, split)
         if translucent_fill:
             spec += (0, struct.unpack('<f', _ACTIVE_BLACK)[0])
         if not centerline_fill:
@@ -317,10 +321,11 @@ def _batch(root, binary, needed, cache):
     cache.update({spec: _samples(item) for spec, item in zip(needed, receipt['stacks'], strict=True)})
 
 
-def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False, isolated_opacity=False):
+def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
+                isolated_opacity=False, fractional_outline=False):
     paired = {}
     for side, rows in zip(('web', 'native'), inventories, strict=True):
-        for key, layers in _stacks(rows, side, dpr, split_coverage):
+        for key, layers in _stacks(rows, side, dpr, split_coverage, fractional_outline):
             paired.setdefault(key, {}).setdefault(side, []).append(layers)
         if isolated_opacity:
             for key,layers in _isolated_opacity_stacks(rows,side,dpr,split_coverage):

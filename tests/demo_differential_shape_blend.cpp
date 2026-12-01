@@ -224,8 +224,8 @@ std::vector<ShapeBlendSample> shape_blend_samples(const ShapeBlendSource& source
                 sample.native[i] = static_cast<std::uint8_t>(output);
                 adjacent_codes &= std::abs(int(sample.web[i]) - int(sample.native[i])) <= 1;
             }
-            if (sample.web != sample.native &&
-                ((source.border && caster.shadow_alpha > 0) || source.split_fill || adjacent_codes)) {
+            if (sample.web != sample.native && ((source.border && caster.shadow_alpha > 0) || source.fill_alpha != 1 ||
+                                                source.split_fill || adjacent_codes)) {
                 different.push_back(sample);
             }
         }

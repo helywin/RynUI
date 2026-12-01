@@ -237,6 +237,24 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         self.assertEqual(verified_blend(pixels, x + 7, y + 4, 1, sides, centered_colors), centered_colors[0])
         self.assertIsNone(verified_blend(pixels, x + 7, y + 4, 1, sides, colors))
 
+    def test_translucent_fractional_stroke_requires_captured_d3d12_domain(self):
+        web, native = [hard_shadow_stack(side)[1:] for side in ('web', 'native')]
+        for fill, _ in (web, native):
+            fill.update(bounds=web[0]['bounds'], radii=6, alpha=.04, color=(0., 0., 0.))
+        self.assertFalse(list(_stacks(web, 'web', 1.5)))
+        self.assertFalse(list(_stacks(web, 'web', 1.25, fractional_outline=True)))
+        (request, x, y), _ = next(_stacks(web, 'web', 1.5, fractional_outline=True))
+        self.assertEqual(request[5], 1.5)
+        self.assertEqual(request[15:17], (False, False))
+        self.assertEqual((request, x, y), next(_stacks(native, 'native', 1.5, fractional_outline=True))[0])
+        centered_web = list(_stacks(web, 'web', 1.5, fractional_outline=True))[-1][0]
+        cache = {request: _samples([[1, 4, 238, 238, 238, 235, 235, 235]]), centered_web[0]: {}}
+        bound = bind_blends((web, native), 1.5, Path.cwd(), Path('out/bin/mock'), cache, fractional_outline=True)
+        sides = tuple({'active': rows} for rows in (web, native))
+        observed = ((238,)*3, (235,)*3)
+        self.assertEqual(verified_blend(bound, x+1, y+4, 1.5, sides, observed), observed[0])
+        self.assertIsNone(verified_blend(bound, x+1, y+4, 1.5, sides, (observed[0], (236,)*3)))
+
     def test_isolated_shadow_requires_actual_zero_origin_layer_extent(self):
         web,native=[hard_shadow_stack(side)[:2] for side in ('web','native')]
         for source,side in ((web,'web'),(native,'native')):
