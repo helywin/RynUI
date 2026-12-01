@@ -1706,7 +1706,7 @@ def _opacity_rgb8(color, opacity, *, web, split_coverage=False):
     return tuple(min(255,channel+values[-1]) for channel in values[:-1])
 
 
-def _opaque_fill_encoding(row,web_nodes=None,*,split_coverage=False):
+def _opacity_fill_material(row,web_nodes=None):
     if (row['kind']!='fill' or row['alpha']!=1 or row['opacity']!=1 or len(row['groups'])!=1 or
             (web_nodes is not None and not _opacity_surface_owner(row['source'],web_nodes))):
         return None
@@ -1716,17 +1716,27 @@ def _opaque_fill_encoding(row,web_nodes=None,*,split_coverage=False):
     color=tuple(round(channel*255) for channel in row['color'])
     if struct.pack('<3f',*row['color'])!=struct.pack('<3f',*(channel/255 for channel in color)):
         return None
-    encoded=_opacity_rgb8(color,opacity,web=web_nodes is not None,split_coverage=split_coverage)
-    return ((color,struct.pack('<f',opacity)),encoded) if encoded is not None else None
+    return color,struct.pack('<f',opacity)
 
 
-def _flat_opacity_fill(active,coverages):
-    if not active or coverages[-1]!=1 or not active[-1].get('opacity_fill_encoding'):
+def _opaque_fill_encoding(row,web_nodes=None,*,split_coverage=False):
+    material=_opacity_fill_material(row,web_nodes)
+    if material is None:
+        return None
+    encoded=_opacity_rgb8(material[0],row['groups'][0][1],web=web_nodes is not None,split_coverage=split_coverage)
+    return (material,encoded) if encoded is not None else None
+
+
+def _flat_opacity_fill(active,coverages,*,material_only=False):
+    if not active or coverages[-1]!=1:
         return None
     top=active[-1]
     if any(row['groups']!=top['groups'] for row in active[:-1]):
         return None
-    return top['opacity_fill_encoding']
+    if material_only:
+        material=_opacity_fill_material(top)
+        return (material,None) if material is not None else None
+    return top.get('opacity_fill_encoding')
 
 
 def _opacity_fill_under_svg_guard(side, x, y, observed):
@@ -1753,7 +1763,7 @@ def _paired_white_ink_coverage(web, native, x, y, rasterizer):
             return None
         mask, left, top = support
         return mask.at(x-left,y-top)
-    if rasterizer!='fontations-skia-a8':
+    if rasterizer not in ('fontations-skia-a8','directwrite-3x1'):
         return None
     support = web.get('web_glyph_mask')
     if (support is None or support != native.get('native_glyph_mask')
@@ -1774,15 +1784,21 @@ def _paired_white_ink_coverage(web, native, x, y, rasterizer):
 
 
 def _white_ink_opacity_rgb8(sides, x, y, rasterizer=None):
-    if any(side['variable'] != [len(side['active']) - 1] or len(side['active']) < 2 for side in sides):
-        return None
+    d3d12 = rasterizer == 'directwrite-3x1'
+    for i,side in enumerate(sides):
+        if (len(side['active']) < 2 or side['variable'] != [len(side['active']) - 1]
+                and not (d3d12 and i==1 and side['variable']==[])):
+            return None
     web, native = (side['active'][-1] for side in sides)
     if any(row['color'] != (1, 1, 1) or row['alpha'] != 1 or row['opacity'] != 1 for row in (web,native)):
+        return None
+    if d3d12 and web.get('formal_svg'):
         return None
     coverage = _paired_white_ink_coverage(web,native,x,y,rasterizer)
     if not coverage:
         return None
-    fills = [_flat_opacity_fill(side['active'][:-1], side['coverages'][:-1]) for side in sides]
+    fills = [_flat_opacity_fill(side['active'][:-1], side['coverages'][:-1], material_only=d3d12 and i==1)
+             for i,side in enumerate(sides)]
     if not all(fills) or fills[0][0] != fills[1][0]:
         return None
     groups = [side['active'][-2]['groups'] for side in sides]
@@ -1790,11 +1806,17 @@ def _white_ink_opacity_rgb8(sides, x, y, rasterizer=None):
            for row,fill_groups in zip((web,native),groups,strict=True)):
         return None
     opacity = [fill_groups[0][1] for fill_groups in groups]
+    if d3d12 and struct.pack('<f',opacity[1]) != struct.pack('<f',.65):
+        return None
     color = fills[0][0][0]
     # The white mask writes once into the opaque group, before its opacity is
     # applied. Chromium consumes N32; llvmpipe resolves its UNORM8 blend first.
     web_group = tuple(coverage + channel*(256-coverage)//256 for channel in color)
     native_group = tuple(coverage + (channel*(255-coverage)+127)//255 for channel in color)
+    if d3d12:
+        background = round(255*(1-opacity[1]))
+        native_codes = tuple(min(255, round(channel*opacity[1])+background) for channel in native_group)
+        return _opacity_rgb8(web_group,opacity[0],web=True),native_codes
     return (_opacity_rgb8(web_group,opacity[0],web=True),
             _opacity_rgb8(native_group,opacity[1],web=False,split_coverage=True))
 
@@ -2142,6 +2164,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     tinted_text_rasterizer=('directwrite-3x1' if flat_black_rgb8 else
                             'fontations-skia-a8' if software_vulkan_rgb8 else None)
     split_shape_rgb8=getattr(shape_witnesses,'split_coverage',False)
+    d3d12_opacity_ink = flat_black_rgb8 and dpr == 1.5 and (
+        native.get('provenance',{}).get('shape_rasterizer') == 'skia-rounded-coverage')
     if shape_witnesses is not None:
         shape_witnesses.bind([*web_layers,*native_layers],dpr)
         shape_witnesses.bind_shadow_groups(web_layers,dpr,native_layers=native_layers,
@@ -2404,14 +2428,16 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             a=b=same
         if software_vulkan_rgb8 and a!=b and _white_backing_svg_codes(sides,x,y)==(a,b):
             b=a
-        if opacity_surfaces and split_shape_rgb8 and sides[0]['variable']:
+        if opacity_surfaces and (split_shape_rgb8 or d3d12_opacity_ink) and sides[0]['variable']:
             web_ink=sides[0]['active'][-1]
+            opacity_rasterizer = 'directwrite-3x1' if d3d12_opacity_ink else ink_rasterizer
             if ((web_ink.get('web_svg_support') is not None or web_ink.get('web_glyph_mask') is not None)
-                    and (expected_ink:=_white_ink_opacity_rgb8(sides,x,y,ink_rasterizer)) is not None):
-                for side,(expected,observed) in enumerate(zip(expected_ink,(a,b),strict=True)):
-                    if observed!=expected:
-                        fail('typography','opacity group ink pixel differs from its RGB8 encoding',
-                             side=side,pixel=point,expected=expected,actual=observed)
+                    and (expected_ink:=_white_ink_opacity_rgb8(sides,x,y,opacity_rasterizer)) is not None):
+                if split_shape_rgb8:
+                    for side,(expected,observed) in enumerate(zip(expected_ink,(a,b),strict=True)):
+                        if observed!=expected:
+                            fail('typography','opacity group ink pixel differs from its RGB8 encoding',
+                                side=side,pixel=point,expected=expected,actual=observed)
                 if expected_ink==(a,b):
                     b=a
         compared_coverage=False

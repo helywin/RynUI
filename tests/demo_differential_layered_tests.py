@@ -132,6 +132,26 @@ class LayeredTests(unittest.TestCase):
         path['outline_source']['actual_font_sha256'] = 'different-face'
         self.assertIsNone(_white_ink_opacity_rgb8(sides, 3, 7, rasterizer))
 
+    def test_directwrite_white_ink_replays_the_admitted_d3d12_opacity_group(self):
+        material = ((64,150,255),struct.pack('<f',.65))
+        web_group = [('web',.65)]
+        native_group = [('native',struct.unpack('<f',material[1])[0])]
+        source = dict(kind='fill',color=(64/255,150/255,1.),alpha=1,opacity=1)
+        web_fill = dict(source,groups=web_group,opacity_fill_encoding=(material,(131,186,255)))
+        native_fill = dict(source,groups=native_group)
+        mask = (GlyphWitness(0,0,1,1,b'\x03'),3,7)
+        ink = dict(color=(1,1,1),alpha=1,opacity=1)
+        web = dict(ink,groups=web_group,web_glyph_mask=mask,
+                   outline_source={'actual_font_sha256':'face','content':'加'})
+        native = dict(ink,groups=native_group,native_glyph_mask=mask,
+                      glyph_source=({'content':'加'}, {'byte_begin':0,'byte_end':3,
+                          'atlas_source':{'font':{'sha256':'face'}}}))
+        sides = [dict(active=[fill,row],variable=[1],coverages=[1,1])
+                 for fill,row in ((web_fill,web),(native_fill,native))]
+        self.assertEqual(_white_ink_opacity_rgb8(sides,3,7,'directwrite-3x1'),((145,194,255),(144,194,255)))
+        native_fill['groups'] = [('native',.66)]
+        self.assertIsNone(_white_ink_opacity_rgb8(sides,3,7,'directwrite-3x1'))
+
     def test_opacity_fill_guard_requires_zero_stationary_svg_and_exact_web_rgb8(self):
         encoding = ((22, 119, 255), struct.pack('<f', .65)), (104, 167, 255)
         fill = dict(groups=[('group', .65)], opacity_fill_encoding=encoding)
