@@ -18,15 +18,24 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
     for (const geometry of sources.values()) {
       const {width:w,height:h,radius,stroke,color,shadow}=geometry;
       const isolated=color[0]!==64;
+      const boxShadow=shadow?'rgba(0, 0, 0, 0.02) 0px 2px 0px 0px':'none';
       const apertureHeight=h+(shadow?2:0);
       if (left+w>=width || top+apertureHeight>=height || ![w*dpr,apertureHeight*dpr].every(Number.isInteger)) continue;
       await page.setContent(`<style>html,body{margin:0;background:white} div{box-sizing:border-box;position:absolute;
         left:${left}px;top:${top}px;width:${w}px;height:${h}px;border:${stroke}px solid rgb(${color.join(',')});
-        border-radius:${radius}px;background:white;${isolated?'transform:translateZ(0)':''}
-        ${shadow?'box-shadow:rgba(0,0,0,.02) 0px 2px 0px 0px':''}}</style><div></div>`);
-      const rendered=await page.locator('div').boundingBox();
+        border-radius:${radius}px;background:white;${isolated?'transform:translateZ(0);':''}
+        box-shadow:${boxShadow};}</style><div></div>`);
+      const shape=page.locator('div');
+      const rendered=await shape.boundingBox();
       if (rendered?.x!==left || rendered.y!==top || rendered.width!==w || rendered.height!==h) {
         throw new Error('independent opaque outline source has different geometry');
+      }
+      const actual=await shape.evaluate(element=>{
+        const style=getComputedStyle(element);
+        return {boxShadow:style.boxShadow,hasTransform:style.transform!=='none'};
+      });
+      if (actual.boxShadow!==boxShadow || actual.hasTransform!==isolated) {
+        throw new Error('independent opaque outline lost its shadow or compositor transform');
       }
       const png=await page.screenshot({clip:{x:left,y:top,width:w,height:apertureHeight},scale:'device',
         animations:'disabled',caret:'hide',timeout:5000});
