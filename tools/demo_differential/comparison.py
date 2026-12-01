@@ -1324,9 +1324,9 @@ def _encoded_popup_over_chip(sides, group, x, y):
     return (web_code,)*3,(native_code,)*3
 
 
-def _covers_pixel(clip, x, y):
-    return (clip['x']<=x and x+1<=clip['x']+clip['width'] and
-            clip['y']<=y and y+1<=clip['y']+clip['height'])
+def _covers_pixel(clip, x, y, dpr=1):
+    return (clip['x']*dpr<=x and x+1<=(clip['x']+clip['width'])*dpr and
+            clip['y']*dpr<=y and y+1<=(clip['y']+clip['height'])*dpr)
 
 
 def _shadow_backdrop_sources(sides, x, y):
@@ -1371,7 +1371,7 @@ def _encoded_shadow_over_blend(pixels, sides, observed, x, y):
     return verified_blend(pixels,x,y,1,prefixes,observed,encode=encode)
 
 
-def _locked_black_tint_edge_codes(prefixes,x,y,alpha):
+def _locked_black_tint_edge_codes(prefixes,x,y,alpha,*,dpr=1):
     masks = []
     for side in prefixes:
         rows = side['active']
@@ -1381,7 +1381,7 @@ def _locked_black_tint_edge_codes(prefixes,x,y,alpha):
         witness = tint.get('locked_tint_edge_witness')
         if (witness is None or struct.pack('<f',tint['alpha'])!=struct.pack('<f',alpha) or
                 any(row['color']!=(1,1,1) for row in rows[:-1]) or
-                any(not _covers_pixel(clip,x,y) for clip in tint['clips'])):
+                any(not _covers_pixel(clip,x,y,dpr) for clip in tint['clips'])):
             return None
         samples,(left,top) = witness
         masks.append(samples.get((x-left,y-top)))
@@ -1391,8 +1391,8 @@ def _locked_black_tint_edge_codes(prefixes,x,y,alpha):
     attenuation = coverage*prefixes[1]['active'][-1]['alpha']
     if abs(attenuation-math.floor(attenuation)-.5)<=2**-14:
         return None
-    # Skia modulates the integer source alpha by the A8 edge. Vulkan rounds
-    # the single rounded fill before the ordered soft shadow writes.
+    # Skia modulates the integer source alpha by the A8 edge. The native
+    # BGRA8 target rounds the single rounded fill before any later writes.
     web = 255-(coverage+1)*math.floor(alpha*255+.5)//256
     native = 255-round(attenuation)
     return (web,)*3,(native,)*3
@@ -1415,10 +1415,12 @@ def _encoded_shadow_over_tint(sides, observed, x, y):
     return observed[0] if encode(values)==observed else None
 
 
-def _encoded_plain_tint_edge(sides,observed,x,y):
-    if observed[0]==observed[1] or any(side['variable']!=[len(side['active'])-1] for side in sides):
+def _encoded_plain_tint_edge(sides,observed,x,y,*,dpr=1):
+    if observed[0]==observed[1] or any(not side['active'] or side['variable']!=[len(side['active'])-1] for side in sides):
         return None
-    return observed[0] if _locked_black_tint_edge_codes(sides,x,y,.04)==observed else None
+    alpha = sides[0]['active'][-1]['alpha']
+    admits_tag = dpr==1.5 and struct.pack('<f',alpha)==struct.pack('<f',.06)
+    return observed[0] if _locked_black_tint_edge_codes(sides,x,y,.06 if admits_tag else .04,dpr=dpr)==observed else None
 
 
 def _straight_border_aperture(row, x, y, *, web, dpr, partial=False):
@@ -3238,6 +3240,9 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             encoded=a
         if encoded is None:
             encoded=_encoded_white_popup(sides,(a,b),x,y)
+        if encoded is None and flat_black_rgb8 and dpr==1.5 and sides[0]['active']:
+            if 'locked_tint_edge_witness' in sides[0]['active'][-1]:
+                encoded=_encoded_plain_tint_edge(sides,(a,b),x,y,dpr=dpr)
         if encoded is None and flat_black_rgb8 and dpr==1.5:
             encoded=_encoded_d3d12_white_shadow(sides,(a,b),x,y)
             if encoded is None:

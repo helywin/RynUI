@@ -644,6 +644,20 @@ class LayeredTests(unittest.TestCase):
             row['bounds']['x'] += .25
             self.assertTrue(_layer_coverage(row,(1.5,20.5),1)[1])
 
+    def test_d3d12_tint_edge_requires_full_physical_clip_and_exact_bytes(self):
+        pixel=(6,9)
+        mask=({(0,0):92/255},pixel)
+        white=dict(color=(1,)*3)
+        tint=dict(alpha=.06,clips=[box(4,6,1,1)],locked_tint_edge_witness=mask)
+        sides=[dict(active=[white,dict(tint)],variable=[1]) for _ in range(2)]
+        observed=((250,)*3,(249,)*3)
+        self.assertEqual(_encoded_plain_tint_edge(sides,observed,*pixel,dpr=1.5),observed[0])
+        self.assertIsNone(_encoded_plain_tint_edge(sides,observed,*pixel))
+        self.assertIsNone(_encoded_plain_tint_edge(sides,((255,)*3,observed[1]),*pixel,dpr=1.5))
+        self.assertIsNone(_encoded_plain_tint_edge(sides,(observed[0],(255,)*3),*pixel,dpr=1.5))
+        sides[1]['active'][-1]['clips']=[box(4.1,6,1,1)]
+        self.assertIsNone(_encoded_plain_tint_edge(sides,observed,*pixel,dpr=1.5))
+
     def test_packed_solid_fill_uses_same_byte_grid_as_exact_css_color(self):
         white=dict(kind='fill',color=(1.,)*3,alpha=1,opacity=1,groups=[])
         def gray_fill(code):
