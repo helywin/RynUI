@@ -510,6 +510,26 @@ def _square_side_coverage(polygon,point,dpr):
     return min(1.,.5*abs(sum(x*v-y*u for (x,y),(u,v) in zip(clipped,clipped[1:]+clipped[:1]))))
 
 
+_PIXEL_DIAGONAL_REACH = math.sqrt(.5)
+
+
+def _rounded_stroke_transition(bounds,radii,point,dpr,distance):
+    reach=abs(distance)*dpr
+    if reach<.5 or reach>_PIXEL_DIAGONAL_REACH:
+        return reach<.5
+    radius=max(radii) if isinstance(radii,(tuple,list)) else radii
+    left,top=bounds['x'],bounds['y']
+    right,bottom=left+bounds['width'],top+bounds['height']
+    x,y=point
+    half=.5/dpr
+    straight=(left+radius+half<=x<=right-radius-half or top+radius+half<=y<=bottom-radius-half)
+    if straight and all(edge*dpr==round(edge*dpr) for edge in (left,top,right,bottom)):
+        # The aperture can meet only a flat side on an integer device edge.
+        # Touching that side without interior overlap contributes no coverage.
+        return False
+    return True
+
+
 def _layer_coverage(layer,point,dpr):
     """Independent source geometry; transitions are exactly <=1 physical pixel."""
     if any(not _contains(clip,point) for clip in layer.get('clips',[])):return 0,False
@@ -556,7 +576,7 @@ def _layer_coverage(layer,point,dpr):
     distance=_shape_distance(point,b,r)
     # A hard shape can partially cover a unit pixel only if an edge reaches
     # its square aperture. The half diagonal bounds every edge direction.
-    pixel_reach=math.sqrt(.5)
+    pixel_reach=_PIXEL_DIAGONAL_REACH
     if kind in ('shadow','inset-shadow'):
         if (kind=='shadow' and layer.get('knockout') and layer['blur']==0 and layer['spread']==0 and
                 not any(layer['offset'])):
@@ -594,9 +614,15 @@ def _layer_coverage(layer,point,dpr):
         if not _pixel_aperture_overlaps(outer,point,dpr):
             return 0,False
         inner=_inset(b,-layer['offset_width'])
-        od=_shape_distance(point,outer,r+layer['offset_width']+layer['width'])
-        ind=_shape_distance(point,inner,r+layer['offset_width'])
-        return float(od<=0 and ind>=0),min(abs(od),abs(ind))*dpr<=pixel_reach
+        outer_radius=r+layer['offset_width']+layer['width']
+        inner_radius=r+layer['offset_width']
+        od=_shape_distance(point,outer,outer_radius)
+        ind=_shape_distance(point,inner,inner_radius)
+        if od<=0 and ind>=0:
+            return 1.,min(abs(od),abs(ind))*dpr<=pixel_reach
+        return 0.,(
+            _rounded_stroke_transition(outer,outer_radius,point,dpr,od) or
+            _rounded_stroke_transition(inner,inner_radius,point,dpr,ind))
     if kind=='border':
         inner=_inset(b,layer['widths']);inner_r=tuple(max(0,v-max(layer['widths'])) for v in r)
         inner_distance=_shape_distance(point,inner,inner_r) if inner['width'] and inner['height'] else math.inf
@@ -604,7 +630,11 @@ def _layer_coverage(layer,point,dpr):
             # Each aperture is wholly inside or outside both snapped
             # rectangles, including a pixel touching a straight edge.
             return float(distance <= 0 and inner_distance >= 0), False
-        return float(distance<=0 and inner_distance>=0),min(abs(distance),abs(inner_distance))*dpr<=pixel_reach
+        if distance<=0 and inner_distance>=0:
+            return 1.,min(abs(distance),abs(inner_distance))*dpr<=pixel_reach
+        return 0.,(
+            _rounded_stroke_transition(b,r,point,dpr,distance) or
+            _rounded_stroke_transition(inner,inner_r,point,dpr,inner_distance))
     if layer.get('device_aligned_square'):
         return float(distance <= 0), False
     return float(distance<=0),abs(distance)*dpr<=pixel_reach

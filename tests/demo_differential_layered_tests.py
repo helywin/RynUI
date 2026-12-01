@@ -494,6 +494,18 @@ class LayeredTests(unittest.TestCase):
         receipt.pop('command')
         self.assertEqual(_black_glyph_over_tint_codes(sides, 17), ((230,)*3, (231,)*3))
 
+    def test_integral_straight_stroke_has_no_transition_at_a_touching_aperture(self):
+        from demo_differential.comparison import _layer_coverage
+
+        border = dict(kind='border',bounds=box(0,0,260,32),radii=(6,)*4,widths=(1,)*4)
+        outline = dict(kind='outline',bounds=box(1,1,258,30),radii=5,width=1,offset_width=0)
+        for row in (border,outline):
+            self.assertEqual(_layer_coverage(row,(.5,20.5),1),(1,True))
+            self.assertEqual(_layer_coverage(row,(1.5,20.5),1),(0,False))
+            self.assertTrue(_layer_coverage(row,(2.5,2.5),1)[1])
+            row['bounds']['x'] += .25
+            self.assertTrue(_layer_coverage(row,(1.5,20.5),1)[1])
+
     def test_packed_solid_fill_uses_same_byte_grid_as_exact_css_color(self):
         white=dict(kind='fill',color=(1.,)*3,alpha=1,opacity=1,groups=[])
         def gray_fill(code):
