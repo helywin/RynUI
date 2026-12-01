@@ -484,7 +484,7 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         self.assertIsNone(_encoded_shadow_pair(sides, observed, 3, 4))
 
     def test_d3d12_popup_shadow_matches_only_the_two_opaque_white_readbacks(self):
-        from demo_differential.comparison import _encoded_d3d12_white_shadow
+        from demo_differential.comparison import _encoded_d3d12_white_shadow, _native_d3d12_white_shadow_matches
 
         origin = 3,4
         web = bytes([13]),1,1,origin
@@ -495,6 +495,8 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         sides = [dict(active=[fill,row,row],variable=[1,2]) for _ in range(2)]
         observed = (242,)*3,(239,)*3
         self.assertEqual(_encoded_d3d12_white_shadow(sides,observed,*origin),observed[0])
+        self.assertTrue(_native_d3d12_white_shadow_matches([fill,row,row],[1,2],observed[1],*origin))
+        self.assertFalse(_native_d3d12_white_shadow_matches([fill,row,row],[1,2],observed[0],*origin))
         self.assertIsNone(_encoded_d3d12_white_shadow(sides,((243,242,242),observed[1]),*origin))
         self.assertIsNone(_encoded_d3d12_white_shadow(sides,(observed[0],(240,239,239)),*origin))
         self.assertIsNone(_encoded_d3d12_white_shadow(sides,observed,4,4))
@@ -503,6 +505,25 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         sides[1]['active'][0] = fill
         sides[1]['active'][-1] = dict(row,d3d12_shadow_backdrop=(3,web,None))
         self.assertIsNone(_encoded_d3d12_white_shadow(sides,observed,*origin))
+
+    def test_d3d12_uses_shared_halo_proof_only_above_the_actual_focus_box(self):
+        from demo_differential.comparison import _encoded_d3d12_halo_shadow
+
+        origin = 3,4
+        browser = bytes([22,22,22,22]),1,4,origin
+        group = 3,browser,None
+        captured = bytes([210,222,233,255])*4,1,4,origin
+        proof = group,(bytes([230,244,255])*4,1,4,origin),lambda: captured
+        halo = dict(kind='shadow',d3d12_focus_halos={id(group):proof})
+        popup = dict(kind='shadow',d3d12_shadow_backdrop=group)
+        sides = [dict(active=[halo,popup],variable=[0,1]) for _ in range(2)]
+        actual = (210,223,233),(210,222,233)
+        self.assertEqual(_encoded_d3d12_halo_shadow(sides,actual,*origin),actual[0])
+        self.assertIsNone(_encoded_d3d12_halo_shadow(sides,actual,3,7))
+        self.assertIsNone(_encoded_d3d12_halo_shadow(sides,((211,223,233),actual[1]),*origin))
+        self.assertIsNone(_encoded_d3d12_halo_shadow(sides,(actual[0],(211,222,233)),*origin))
+        sides[1]['active'][0] = dict(kind='shadow')
+        self.assertIsNone(_encoded_d3d12_halo_shadow(sides,actual,*origin))
 
     def test_translucent_rounded_fill_requires_matching_physical_branches(self):
         web, native = [hard_shadow_stack(side)[1:] for side in ('web', 'native')]

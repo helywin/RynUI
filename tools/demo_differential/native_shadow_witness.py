@@ -58,10 +58,13 @@ def read_shadow_plane(output, process_dir, request, request_path, manifest, bina
         verify_native_control_geometry(cell,row,commands)
         source = row['source']
         shadow = cell['shadow']
-        if (row.get('identity') != cell['identity'] or row.get('rect') != caster or source.get('radius') != cell['radius'] or
-                source.get('foreground') != [0]*3 or struct.pack('<f',source['alpha']) != struct.pack('<f',shadow['alpha']) or
+        if (row.get('identity') != cell['identity'] or row.get('rect') != cell['rect'] or
+                source.get('radius') != cell['radius'] or source.get('foreground') != shadow['rgb'] or
+                struct.pack('<f',source['alpha']) != struct.pack('<f',shadow['alpha']) or
                 any(source[key] != shadow[key] for key in ('offset','blur','spread')) or source.get('effect_kind') != 6 or
                 source.get('paint_opacity') != 1 or source.get('packed_index_commands') != [2*index+1] or
+                source.get('caster_knockout') is not True or source.get('caster_inset') != 1 or
+                source.get('caster_filter') != 1 or source.get('translation') != [0,0] or
                 source['occluding_fill'].get('foreground') != [255]*3 or source['occluding_fill'].get('alpha') != 1):
             raise ProtocolError('hidden native shadow material or order differs')
 
@@ -86,7 +89,7 @@ def read_shadow_plane(output, process_dir, request, request_path, manifest, bina
     return bytes(plane)
 
 
-def capture_shadow_plane(manifest, root, binary, caster, radius, shadows, aperture, backdrop):
+def capture_shadow_plane(manifest, root, binary, caster, radius, shadows, aperture, backdrop, *, halo=None):
     from .calibration import KIND, request_bytes
 
     launch_id = uuid.uuid4().hex
@@ -96,10 +99,13 @@ def capture_shadow_plane(manifest, root, binary, caster, radius, shadows, apertu
     environment = manifest['environment']
     metrics = environment['metrics']
     capture = environment['native_capture']
-    cells = [dict(identity=f'shadow-{index}',kind='shadow',alpha=1,background=list(backdrop),foreground=[0]*3,
-                  radius=radius,rect=caster,occluding_fill=dict(alpha=1,rgb=[255]*3),
-                  shadow=dict(alpha=alpha,blur=blur,offset=[ox,oy],rgb=[0]*3,spread=spread))
-             for index,(ox,oy,blur,spread,alpha) in enumerate(shadows)]
+    layers = [(caster,radius,(ox,oy,blur,spread,alpha),(0,0,0)) for ox,oy,blur,spread,alpha in shadows]
+    if halo is not None:
+        layers.insert(0,halo)
+    cells = [dict(identity=f'shadow-{index}',kind='shadow',alpha=1,background=list(backdrop),foreground=list(rgb),
+                  radius=r,rect=rect,occluding_fill=dict(alpha=1,rgb=[255]*3),
+                  shadow=dict(alpha=alpha,blur=blur,offset=[ox,oy],rgb=list(rgb),spread=spread))
+             for index,(rect,r,(ox,oy,blur,spread,alpha),rgb) in enumerate(layers)]
     request = dict(schema_version=1,calibration_kind=KIND,nonce=uuid.uuid4().hex,process_launch_id=launch_id,
                    side='native',partition='train',board='train',fault='none',restart=False,repetitions=1,
                    actual_dpr=metrics['dpr'],font_files=[],binding=manifest['binding'],cells=cells,

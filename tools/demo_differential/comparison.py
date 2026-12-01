@@ -1359,30 +1359,81 @@ def _opaque_shadow_pixel(readback, x, y):
     return tuple(rgba[offset:offset+3]) if rgba[offset+3]==255 else None
 
 
-def _encoded_d3d12_white_shadow(sides, observed, x, y):
-    if observed[0]==observed[1] or not all(side['variable'] for side in sides):
-        return None
+def _d3d12_shadow_suffix(active, variable):
     key = 'd3d12_shadow_backdrop'
-    groups = []
-    for side in sides:
-        active = side['active']
-        if not active or (group := active[-1].get(key)) is None:
-            return None
-        first = len(active)-1
-        while first>0 and active[first-1].get(key) is group:
-            first -= 1
-        if (len(active)-first>group[0] or side['variable'][0]<first or
-                any(row['kind']!='fill' or row['color']!=(1,)*3 or row['alpha']!=1 or row['opacity']!=1
-                    or any(opacity!=1 for _,opacity in row['groups']) for row in active[:first])):
-            return None
-        groups.append(group)
-    if groups[0] is not groups[1]:
+    if not variable or not active or (group := active[-1].get(key)) is None:
         return None
-    _,web_mask,read_native = groups[0]
+    first = len(active)-1
+    while first>0 and active[first-1].get(key) is group:
+        first -= 1
+    if len(active)-first>group[0] or variable[-1]<first:
+        return None
+    return first,group
+
+
+def _white_backdrop_rows(rows):
+    return all(row['kind']=='fill' and row['color']==(1,)*3 and row['alpha']==1 and row['opacity']==1 and
+               all(opacity==1 for _,opacity in row['groups']) for row in rows)
+
+
+def _d3d12_white_shadow_group(active, variable):
+    suffix = _d3d12_shadow_suffix(active,variable)
+    if suffix is None:
+        return None
+    first,group = suffix
+    return group if variable[0]>=first and _white_backdrop_rows(active[:first]) else None
+
+
+def _d3d12_halo_shadow(active, variable, x, y, *, web):
+    suffix = _d3d12_shadow_suffix(active,variable)
+    if suffix is None:
+        return None
+    first,group = suffix
+    if (first==0 or variable[0]<first-1 or not _white_backdrop_rows(active[:first-1]) or
+            (proof:=active[first-1].get('d3d12_focus_halos',{}).get(id(group))) is None or proof[0] is not group):
+        return None
+    _,(rgb,width,_,(left,top)),read_halo = proof
+    # Only the exterior physical rows above the focus box are admitted. The
+    # control's white caster is otherwise allowed to cover its own interior.
+    if not (left<=x<left+width and top<=y<top+3):
+        return None
+    opacity = _shadow_alpha_at(group[1],x,y)
+    if opacity is None:
+        return None
+    if web:
+        at = 3*((y-top)*width+x-left)
+        pixel = tuple(code*(256-opacity)//256 for code in rgb[at:at+3])
+    else:
+        pixel = _opaque_shadow_pixel(read_halo(),x,y)
+    return (proof,pixel) if pixel is not None else None
+
+
+def _native_d3d12_white_shadow_matches(active, variable, observed, x, y):
+    group = _d3d12_white_shadow_group(active,variable)
+    return group is not None and _opaque_shadow_pixel(group[2]((255,)*3),x,y)==observed
+
+
+def _encoded_d3d12_white_shadow(sides, observed, x, y):
+    if observed[0]==observed[1]:
+        return None
+    web,native = (_d3d12_white_shadow_group(side['active'],side['variable']) for side in sides)
+    if web is None or web is not native:
+        return None
+    _,web_mask,read_native = web
     opacity = _shadow_alpha_at(web_mask,x,y)
     if opacity is None or (255-opacity,)*3!=observed[0]:
         return None
     return observed[0] if _opaque_shadow_pixel(read_native((255,)*3),x,y)==observed[1] else None
+
+
+def _encoded_d3d12_halo_shadow(sides, observed, x, y):
+    if observed[0]==observed[1]:
+        return None
+    web = _d3d12_halo_shadow(sides[0]['active'],sides[0]['variable'],x,y,web=True)
+    if web is None or web[1]!=observed[0]:
+        return None
+    native = _d3d12_halo_shadow(sides[1]['active'],sides[1]['variable'],x,y,web=False)
+    return observed[0] if native is not None and native[0] is web[0] and native[1]==observed[1] else None
 
 
 def _encoded_shadow_over_straight_border(sides, observed, x, y, *, dpr=1):
@@ -2668,9 +2719,19 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 # Gaussian source geometry is independently fixed, and can
                 # expose a missing same-color shadow even when its alpha cannot
                 # be individually unmixed from the final RGB.
-                if (not _matches_soft_shadow_rgb(active,coverages,variable,observed,predicted) and
-                        not _matches_isolated_shadow_rgb(active,coverages,variable,observed,x,y)):
-                    fail('visual','independent soft-shadow profile/tail differs',side=side,pixel=point)
+                native_halo = (_d3d12_halo_shadow(active,variable,x,y,web=False)
+                               if side==1 and flat_black_rgb8 and dpr==1.5 else None)
+                if native_halo is not None:
+                    if native_halo[1]!=observed:
+                        fail('visual','native halo and popup shadow differ from their D3D12 readback',
+                             side=side,pixel=point,expected=native_halo[1],actual=observed)
+                elif (not _matches_soft_shadow_rgb(active,coverages,variable,observed,predicted) and
+                        not _matches_isolated_shadow_rgb(active,coverages,variable,observed,x,y) and
+                        not (side==1 and flat_black_rgb8 and dpr==1.5 and
+                             _native_d3d12_white_shadow_matches(active,variable,observed,x,y))):
+                    halo = _d3d12_halo_shadow(active,variable,x,y,web=True) if side==0 and flat_black_rgb8 and dpr==1.5 else None
+                    if halo is None or halo[1]!=observed:
+                        fail('visual','independent soft-shadow profile/tail differs',side=side,pixel=point)
             if len(variable)==1:
                 position=variable[0];row=active[position]
                 low=coverages.copy();high=coverages.copy();low[position]=0.;high[position]=1.
@@ -2773,6 +2834,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             encoded=_encoded_white_popup(sides,(a,b),x,y)
         if encoded is None and flat_black_rgb8 and dpr==1.5:
             encoded=_encoded_d3d12_white_shadow(sides,(a,b),x,y)
+            if encoded is None:
+                encoded=_encoded_d3d12_halo_shadow(sides,(a,b),x,y)
             if encoded is not None:
                 verified_shadow_encoding_pixels+=1
         if encoded is None and software_vulkan_rgb8 and dpr==1:

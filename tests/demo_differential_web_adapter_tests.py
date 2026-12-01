@@ -417,6 +417,32 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertEqual(observed['slots'], req['definition']['fixture']['slots'])
         self.assertNotIn('disabled', observed['props']['controls']['editor'])
 
+    def test_select_focus_halo_can_be_isolated_from_a_shared_layer_at_150_percent(self):
+        from demo_differential import pilots
+        from demo_differential.adapters import web_definition
+
+        definition = web_definition(pilots.select_case())
+        definition['fixture']['viewport']['dpr'] = 1.5
+        req = {'schema_version': 1, 'nonce': uuid.uuid4().hex, 'definition': definition,
+               'font_files': json.loads(FONT_FILE.read_text(encoding='utf-8'))}
+        _, rows, output = self.execute(req)
+        checkpoint = next(row for row in rows if row['type']=='checkpoint' and row['step']=='async-mounted')
+        reference = checkpoint['resources']['context_tiles'][2]
+        tile = json.loads((output/reference['path']).read_bytes())
+        owner, = (row for row in tile['paint_stack']['layers'] if 'focus_halo' in row and
+                  'gallery.select.async' in row['owner_targets'])
+        halo = owner['focus_halo']
+        self.assertEqual(halo['source'],'Chromium LayerTree.replaySnapshot')
+        self.assertEqual(halo['bounds'],owner['actual']['bounds'])
+        self.assertEqual((halo['width'],halo['height'],halo['radius']),(516,54,6))
+        self.assertGreater(halo['command'],5)
+        rgb = base64.b64decode(halo['rgb'],validate=True)
+        self.assertEqual(len(rgb),516*54*3)
+        center = 3*258
+        inside = center+3*18*516
+        self.assertEqual(tuple(rgb[center:center+3]),(230,244,255))
+        self.assertEqual(tuple(rgb[inside:inside+3]),(255,255,255))
+
     def test_full_select_deferred_children_have_real_portal_instances_and_input_receipts(self):
         from demo_differential import pilots
         from demo_differential.adapters import web_definition

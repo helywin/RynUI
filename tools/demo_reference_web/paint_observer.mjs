@@ -424,22 +424,105 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
   return matches.length===1 ? matches[0] : null;
 }
 
-async function opaqueSnapshotRgb({png,width,height}) {
+async function opaqueSnapshotRgb({png,width,height,crop}) {
   const bytes=Uint8Array.from(atob(png),value=>value.charCodeAt(0));
   const bitmap=await createImageBitmap(new Blob([bytes],{type:'image/png'}),{colorSpaceConversion:'none'});
-  if (bitmap.width!==width || bitmap.height!==height) throw new Error('snapshot aperture differs');
+  if (bitmap.width!==width || bitmap.height!==height) {
+    bitmap.close();
+    throw new Error('snapshot aperture differs');
+  }
+  const region=crop??{x:0,y:0,width,height};
   const canvas=document.createElement('canvas');
-  canvas.width=width;
-  canvas.height=height;
+  canvas.width=region.width;
+  canvas.height=region.height;
   const ctx=canvas.getContext('2d',{willReadFrequently:true});
   ctx.fillStyle='white';
-  ctx.fillRect(0,0,width,height);
-  ctx.drawImage(bitmap,0,0);
+  ctx.fillRect(0,0,region.width,region.height);
+  ctx.drawImage(bitmap,-region.x,-region.y);
   bitmap.close();
-  const rgba=ctx.getImageData(0,0,width,height).data;
+  const rgba=ctx.getImageData(0,0,region.width,region.height).data;
   let rgb='';
   for (let i=0;i<rgba.length;i+=4) rgb+=String.fromCharCode(rgba[i],rgba[i+1],rgba[i+2]);
   return btoa(rgb);
+}
+
+function focusHaloCommand(log,layer,bounds) {
+  const [clear,save,translate]=log;
+  if (clear?.method!=='drawPaint' || clear.params.paint?.color!=='#00000000' ||
+      clear.params.paint.blendMode!=='Src' || save?.method!=='save' || translate?.method!=='translate') return null;
+  const left=bounds.x-layer.transform[12]-translate.params.dx;
+  const top=bounds.y-layer.transform[13]-translate.params.dy;
+  const box={left,top,right:left+bounds.width,bottom:top+bounds.height};
+  const roundRect=(rect,inset,radius)=>rect?.type==='Simple' && rectMatches(rect,box,inset) &&
+    skCorners.every(corner=>rect[corner]?.xRadius===radius-inset && rect[corner]?.yRadius===radius-inset);
+  let depth=1;
+  let match=null;
+  for (let index=3;index<log.length;index++) {
+    const {method}=log[index];
+    if (depth===1) {
+      if (method==='restore') break;
+      if (['clipRect','clipRRect','clipPath','translate','setMatrix','scale','concat','concat44','setM44'].includes(method))
+        return null;
+      if (method==='save') {
+        const [clip,halo,pop,fill,stroke]=log.slice(index+1,index+6);
+        const radius=clip?.params?.rrect?.upperLeftRadius?.xRadius+1;
+        const shape=(entry,color,style,width,inset)=>entry?.method==='drawRRect' &&
+          entry.params.paint?.color===color && entry.params.paint.styleName===style &&
+          entry.params.paint.strokeWidth===width && normalSourceOver(entry.params.paint) &&
+          roundRect(entry.params.rrect,inset,radius);
+        if (radius>1 && clip?.method==='clipRRect' && clip.params['SkRegion::Op']==='kDifference_Op' &&
+            clip.params.softClipEdgeStyle===true && roundRect(clip.params.rrect,1,radius) &&
+            shape(halo,'#FF000000','Fill',0,-2) && pop?.method==='restore' &&
+            shape(fill,'#FFFFFFFF','Fill',0,.5) && shape(stroke,'#FF1677FF','Stroke',1,.5)) {
+          if (match!==null) return null;
+          match={command:index+2,radius};
+        }
+      }
+    }
+    if (method==='save' || method==='saveLayer') depth++;
+    if (method==='restore') depth--;
+  }
+  return match;
+}
+
+async function observeFocusHalo(cdp,node,compositorLayers,logByLayer) {
+  const bounds=node.actual.bounds;
+  const aperture={x:bounds.x-2,y:bounds.y-2,width:bounds.width+4,height:bounds.height+4};
+  const scale=1.5;
+  if (!Object.values(aperture).every(value=>Number.isInteger(value*scale)) ||
+      aperture.width*scale>544 || aperture.height*scale>80) return null;
+  const matches=[];
+  for (const layer of compositingLayersForBounds(compositorLayers,aperture)) {
+    const width=layer.width*scale,height=layer.height*scale;
+    const crop={x:(aperture.x-layer.transform[12])*scale,y:(aperture.y-layer.transform[13])*scale,
+      width:aperture.width*scale,height:aperture.height*scale};
+    if (width>768 || height>384 || ![width,height,...Object.values(crop)].every(Number.isInteger) ||
+        crop.x<0 || crop.y<0 || crop.x+crop.width>width || crop.y+crop.height>height) continue;
+    const log=await compositorCommands(cdp,layer,logByLayer);
+    const match=focusHaloCommand(log,layer,bounds);
+    if (match) matches.push({layer,crop,width,height,log,...match});
+  }
+  if (matches.length!==1) return null;
+  const {layer,crop,width,height,log,command,radius}=matches[0];
+  const {snapshotId}=await cdp.send('LayerTree.makeSnapshot',{layerId:layer.layerId});
+  try {
+    const {commandLog}=await cdp.send('LayerTree.snapshotCommandLog',{snapshotId});
+    if (JSON.stringify(commandLog.slice(0,command+4))!==JSON.stringify(log.slice(0,command+4))) return null;
+    // Isolate the one shadow draw. The replay retains its transforms and
+    // knockout clip, and emits no earlier draws from the squashed layer.
+    const {dataURL}=await cdp.send('LayerTree.replaySnapshot',{snapshotId,scale,fromStep:command,toStep:command+1});
+    const prefix='data:image/png;base64,';
+    if (typeof dataURL!=='string' || !dataURL.startsWith(prefix) || dataURL.length>131072)
+      throw new Error('bounded Chromium halo snapshot unavailable');
+    const input={png:dataURL.slice(prefix.length),width,height,crop};
+    const rgb=await cdp.send('Runtime.evaluate',{
+      expression:`(${opaqueSnapshotRgb.toString()})(${JSON.stringify(input)})`,awaitPromise:true,returnByValue:true});
+    if (rgb.exceptionDetails || typeof rgb.result?.value!=='string') throw new Error('Chromium halo replay could not be decoded');
+    return {source:'Chromium LayerTree.replaySnapshot',layer_id:layer.layerId,
+      command,bounds,radius,width:crop.width,height:crop.height,rgb:rgb.result.value};
+  } finally {
+    await cdp.send('LayerTree.releaseSnapshot',{snapshotId});
+  }
 }
 
 async function observeHardShadowBackdrop(cdp,node,compositorLayers,logByLayer,dpr) {
@@ -695,8 +778,13 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
       if (layer.node_type===1 && layer.style['box-shadow']==='rgba(5, 145, 255, 0.1) 0px 0px 0px 2px' &&
           layer.style.opacity==='1' && layer.style.transform==='none' && layer.style['mix-blend-mode']==='normal' &&
           layer.composition_group_path.every(group=>group.opacity==='1')) {
-        const witness=await observeHardShadowBackdrop(cdp,layer,compositorLayers,layerLogs,liveViewport.dpr);
-        if (witness) layer.hard_shadow_backdrop=witness;
+        if (liveViewport.dpr===1.5) {
+          const witness=await observeFocusHalo(cdp,layer,compositorLayers,layerLogs);
+          if (witness) layer.focus_halo=witness;
+        } else {
+          const witness=await observeHardShadowBackdrop(cdp,layer,compositorLayers,layerLogs,liveViewport.dpr);
+          if (witness) layer.hard_shadow_backdrop=witness;
+        }
       }
     }
     if (layer.node_type===1 && bounds && opacity===1 &&

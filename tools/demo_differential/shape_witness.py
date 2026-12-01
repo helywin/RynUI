@@ -1,6 +1,7 @@
 """Source-only physical samples for locked rounded fills and borders."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import math
 import struct
@@ -9,7 +10,7 @@ import uuid
 from .adapters import process
 from .protocol import ProtocolError, read, relative_path
 from .reporting import write_json
-from .shape_blend_witness import bind_blends, bind_hard_shadow_backdrops
+from .shape_blend_witness import _hard_backdrop_source, bind_blends, bind_hard_shadow_backdrops
 
 
 def shape_request(row, dpr):
@@ -153,6 +154,31 @@ def _white_popup_fill(shadows, layers, *, web):
     return fill
 
 
+def _focus_halo(row):
+    source = row['source']
+    receipt = source.get('focus_halo')
+    if receipt is None or row['clips'] or not _hard_backdrop_source(row):
+        return None
+    left,top,width,height = ((row['bounds'][key]+delta)*1.5 for key,delta in
+                             (('x',-2),('y',-2),('width',4),('height',4)))
+    if (not isinstance(receipt,dict) or receipt.get('source')!='Chromium LayerTree.replaySnapshot' or
+            not isinstance(receipt.get('layer_id'),str) or not receipt['layer_id'].isdigit() or
+            type(receipt.get('command')) is not int or receipt['command']<5 or
+            receipt.get('bounds')!=source.get('actual',{}).get('bounds') or receipt.get('radius')!=row['radii'] or
+            not all(value==int(value) for value in (left,top,width,height)) or
+            (receipt.get('width'),receipt.get('height'))!=(width,height) or not 0<width<=544 or not 0<height<=80 or
+            not isinstance(encoded:=receipt.get('rgb'),str) or len(encoded)!=4*((3*int(width)*int(height)+2)//3)):
+        raise ProtocolError('Chromium focus halo differs from its isolated draw or aperture')
+    try:
+        raw = base64.b64decode(encoded,validate=True)
+    except ValueError as error:
+        raise ProtocolError('invalid isolated Chromium halo color bytes') from error
+    if (len(raw)!=3*width*height or all(value==255 for value in raw) or
+            any(229>r or r>g or g<243 or b!=255 for r,g,b in zip(raw[::3],raw[1::3],raw[2::3],strict=True))):
+        raise ProtocolError('Chromium halo replay differs from its blue source')
+    return raw,int(width),int(height),(int(left),int(top))
+
+
 def _shadow_plane(output, entry, name, size):
     if not isinstance(entry, dict) or entry.get('path') != name:
         raise ProtocolError('CPU shadow witness names differ from the bounded request')
@@ -177,6 +203,7 @@ class ShapeWitnesses:
         self.shadow_opaque = {}
         self.shadow_sources = {}
         self.native_shadow_apertures = {}
+        self.native_halo_apertures = {}
         self.d3d12_opacity_codes = None
         environment = manifest.get('environment', {})
         native = environment.get('native', {})
@@ -229,7 +256,7 @@ class ShapeWitnesses:
                 row['isolated_shadow_witness'] = witness
             if (self.flat_black_rgb8 and dpr == 1.5 and native_rasterizer == 'skia-rounded-coverage' and
                     native_origin is not None and (native := _native_shadow_group(rows,native_layers))):
-                self._bind_native_shadow_aperture(rows,native,spec,shift,witness,native_origin)
+                self._bind_native_shadow_aperture(rows,native,spec,shift,witness,native_origin,layers,native_layers)
             if (self.paired_shadow_rgb8 and native_rasterizer == 'skia-rounded-coverage' and
                     (opaque := self.shadow_opaque.get(spec)) is not None and
                     (staged := _native_shadow_group(rows, native_layers))):
@@ -258,7 +285,7 @@ class ShapeWitnesses:
             for row in (*web_rows,*native_rows):
                 row['white_popup_group'] = group
 
-    def _bind_native_shadow_aperture(self, web, native, spec, shift, witness, origin):
+    def _bind_native_shadow_aperture(self, web, native, spec, shift, witness, origin, web_layers, native_layers):
         from .native_shadow_witness import capture_shadow_plane
 
         metrics = self.manifest['environment']['metrics']
@@ -296,6 +323,48 @@ class ShapeWitnesses:
         for row in (*web,*native):
             row['zero_shadow_pair'] = (witness,plane)
             row['d3d12_shadow_backdrop'] = backdrop
+        # A nearby focus halo can underlie the popup shadow. Match the source
+        # preceding that popup on both sides before preparing a joined readback.
+        web_start = next(index for index,row in enumerate(web_layers) if row is web[0])
+        native_start = next(index for index,row in enumerate(native_layers) if row is native[0])
+        for lower in web_layers[:web_start]:
+            lower_bounds = lower['bounds']
+            if not (lower.get('source',{}).get('focus_halo') and lower_bounds['x']==bounds['x'] and
+                    lower_bounds['width']==bounds['width'] and 0<=lower_bounds['y']-bounds['y']-bounds['height']<=20):
+                continue
+            rgb = _focus_halo(lower)
+            if rgb is None:
+                continue
+            owners = set(lower['source']['owner_targets'])
+            _,span,_,(left,top) = rgb
+            def contains_halo(clip):
+                return (clip['x']*dpr<=left and (clip['x']+clip['width'])*dpr>=left+span and
+                        clip['y']*dpr<=top and (clip['y']+clip['height'])*dpr>=top+3)
+
+            matches = [row for row in native_layers[:native_start] if row['bounds']==lower_bounds and
+                       all(map(contains_halo,row['clips'])) and row['radii']==lower['radii'] and _hard_backdrop_source(row) and
+                       row.get('shadow_filter')==1 and not row['groups'] and
+                       owners.intersection(row['source']['owner_targets'])]
+            if len(matches)!=1:
+                continue
+            lower_native = matches[0]
+            shape = dict(lower_bounds,x=lower_bounds['x']+origin['x'],y=lower_bounds['y']+origin['y'])
+            if any(value*dpr!=round(value*dpr) for value in (*shape.values(),lower_native['radii'])):
+                continue
+            halo = (shape,lower_native['radii'],(0,0,0,2,lower_native['alpha']),(5,145,255))
+
+            def read_halo(halo=halo):
+                key = spec,shift,px,py,tuple(halo[0].values()),halo[1:]
+                if key not in self.native_halo_apertures:
+                    if len(self.native_halo_apertures)>=8:
+                        return None
+                    self.native_halo_apertures[key] = capture_shadow_plane(
+                        self.manifest,self.root,self.binary,caster,radius,sources,aperture,(255,)*3,halo=halo)
+                return self.native_halo_apertures[key],width,height,shift
+
+            proof = backdrop,rgb,read_halo
+            for row in (lower,lower_native):
+                row.setdefault('d3d12_focus_halos',{})[id(backdrop)] = proof
 
     def _shadow_batch(self, specs):
         work = self.root / 'out/demo-differential/shadow-group-witnesses' / uuid.uuid4().hex
