@@ -107,6 +107,11 @@ def _isolated_opacity_stacks(rows, side, dpr, split_coverage=False):
         alpha=struct.unpack('<f',struct.pack('<f',shadow['alpha']))[0]
         spec=(0,0,w,h,radius,0,dpr,0,alpha,shadow_color,(0,0,0),(0,0,0),0,oy,0,False,split_coverage,opacity)
         yield (spec,round(x),round(y)),(shadow,fill)
+        if split_coverage and (fill_color := _rgb8(fill['color'])) is not None:
+            # Both independently observed stacks must agree on the fill color
+            # to reconstruct the entire isolated surface.
+            solid = spec[:11] + (fill_color,) + spec[12:] + (1, False, True)
+            yield (solid,round(x),round(y)),(shadow,fill)
 
 
 def _stacks(rows, side, dpr, split_coverage=False):
@@ -217,9 +222,11 @@ def _stacks(rows, side, dpr, split_coverage=False):
         if (focus_color is None or not 0 < stroke <= 16 or stroke >= radius or not 0 < gap <= 16 or
                 max(w, h) + 2 * pad + 1 > 512 or any(value * 4 != round(value * 4) for value in (stroke, gap))):
             continue
+        split_focus = (split_coverage and dpr == 1 and
+                       all(value == round(value) for value in (x, y, w, h, radius, ox, oy, stroke, gap)))
         dx, dy = math.floor(x) - pad, math.floor(y) - pad
         spec = (x - dx, y - dy, w, h, radius, stroke, inset, 0, alpha, shadow_color, focus_color,
-                fill_color, ox, oy, gap, False, False)
+                fill_color, ox, oy, gap, split_focus, split_focus)
         layers = (shadow, fill, outline) if side == 'web' else (shadow, outline, fill)
         yield (spec, dx, dy), layers
     for fill, border in zip(rows, rows[1:]):
@@ -297,6 +304,8 @@ def _batch(root, binary, needed, cache):
             stack['fill_alpha']=spec[18]
         if len(spec)>19:
             stack['native_fill_centerline']=spec[19]
+        if len(spec)>20:
+            stack['isolated_solid_fill']=spec[20]
         stacks.append(stack)
     write_json(request, dict(stacks=stacks))
     process([binary, '--shape-blend-witnesses', request, '--output', output], work / 'process', 60, failure_code=3)
@@ -318,6 +327,16 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False, 
                 paired.setdefault(key,{}).setdefault(side,[]).append(layers)
     valid = {key: (sides['web'][0], sides['native'][0]) for key, sides in paired.items()
              if len(sides) == 2 and all(len(value) == 1 for value in sides.values())}
+    # A paired focus stack already covers its translated shadow and fill.
+    # Keep the complete stack as the single witness for those exact layers.
+    def fill_pair(layers):
+        return tuple(tuple(id(row) for row in side if row['kind'] != 'outline') for side in layers)
+
+    outlined = {fill_pair(layers) for (spec, _, _), layers in valid.items() if spec[14] > 0}
+    isolated_solid = {fill_pair(layers) for (spec, _, _), layers in valid.items() if len(spec) > 20 and spec[20]}
+    valid = {key: layers for key, layers in valid.items()
+             if (key[0][5] or fill_pair(layers) not in outlined)
+             and (len(key[0]) != 18 or fill_pair(layers) not in isolated_solid)}
     needed = list(dict.fromkeys(spec for spec, _, _ in valid if spec not in cache))
     for start in range(0, len(needed), 32):
         _batch(root, binary, needed[start:start+32], cache)

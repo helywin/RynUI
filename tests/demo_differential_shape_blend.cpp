@@ -48,7 +48,7 @@ void draw_web(SkBitmap& bitmap, const ShapeBlendSource& source) {
         canvas.restore();
         paint.setColorFilter(nullptr);
     }
-    if (source.isolated_opacity > 0) {
+    if (source.isolated_opacity > 0 && !source.isolated_solid_fill) {
         return;
     }
     const auto& fill = source.fill_color;
@@ -156,29 +156,36 @@ std::vector<ShapeBlendSample> shape_blend_samples(const ShapeBlendSource& source
             const auto fill_alpha =
                 static_cast<unsigned>(std::lround(coverage(*fill, x + native_pad, y + native_pad) * source.fill_alpha));
             if (isolated) {
-                // Fill colors may animate independently. Prove both fill masks
-                // are empty at this sample before comparing just the shadow.
-                if (!shadow_alpha || fill_alpha ||
-                    SkColorGetA(*web_fill.getAddr32(static_cast<int>(x), static_cast<int>(y))) != 0) {
-                    continue;
+                if (!source.isolated_solid_fill) {
+                    // Fill colors can differ. The shadow-only witness requires
+                    // the independently reconstructed fill masks to be empty.
+                    if (!shadow_alpha || fill_alpha ||
+                        SkColorGetA(*web_fill.getAddr32(static_cast<int>(x), static_cast<int>(y))) != 0) {
+                        continue;
+                    }
                 }
                 const auto pixel = *bitmap.getAddr32(static_cast<int>(x), static_cast<int>(y));
                 const auto web_background = 255 - SkColorGetA(pixel) * opacity_scale / 256;
-                const auto background_term = 255 - shadow_alpha * double(source.isolated_opacity);
+                const auto native_alpha =
+                    source.isolated_solid_fill ? over_rgb8_split(255, shadow_alpha, fill_alpha) : shadow_alpha;
+                const auto background_term = 255 - native_alpha * double(source.isolated_opacity);
                 if (!source.split_fill && half_code(background_term)) {
                     continue;
                 }
                 // The split UNORM path quantizes the foreground and its alpha
                 // before blending against the white backbuffer.
                 const auto native_background = source.split_fill
-                                                   ? 255U - llvmpipe_opacity_code(shadow_alpha, source.isolated_opacity)
+                                                   ? 255U - llvmpipe_opacity_code(native_alpha, source.isolated_opacity)
                                                    : static_cast<unsigned>(std::lround(background_term));
                 const std::array<unsigned, 3> web_premultiplied{SkColorGetR(pixel), SkColorGetG(pixel),
                                                                 SkColorGetB(pixel)};
                 ShapeBlendSample sample{x, y, {}, {}};
                 bool adjacent = true;
                 for (std::size_t i = 0; i < sample.native.size(); ++i) {
-                    const auto source_byte = over_rgb8(source.shadow_color[i], 0, shadow_alpha);
+                    auto source_byte = over_rgb8(source.shadow_color[i], 0, shadow_alpha);
+                    if (source.isolated_solid_fill) {
+                        source_byte = over_rgb8_split(source.fill_color[i], source_byte, fill_alpha);
+                    }
                     const auto source_term = source_byte * double(source.isolated_opacity);
                     const auto scaled_source = source.split_fill
                                                    ? llvmpipe_opacity_code(source_byte, source.isolated_opacity)
@@ -189,7 +196,7 @@ std::vector<ShapeBlendSample> shape_blend_samples(const ShapeBlendSource& source
                     adjacent &= (source.split_fill || !half_code(source_term)) &&
                                 std::abs(int(sample.web[i]) - int(sample.native[i])) <= 1;
                 }
-                if (adjacent && sample.web != sample.native) {
+                if ((source.isolated_solid_fill || adjacent) && sample.web != sample.native) {
                     different.push_back(sample);
                 }
                 continue;
@@ -205,15 +212,15 @@ std::vector<ShapeBlendSample> shape_blend_samples(const ShapeBlendSource& source
             bool adjacent_codes = true;
             for (std::size_t i = 0; i < sample.native.size(); ++i) {
                 const auto shadowed = over_rgb8(source.shadow_color[i], 255, shadow_alpha);
-                const auto filled = source.split_fill ? over_rgb8_split(source.fill_color[i], shadowed, fill_alpha)
-                                                      : over_rgb8(source.fill_color[i], shadowed, fill_alpha);
-                const auto border_over_fill = source.split_border
-                                                  ? over_rgb8_split(source.border_color[i], filled, border_alpha)
-                                                  : over_rgb8(source.border_color[i], filled, border_alpha);
+                const auto blend_fill = source.split_fill ? over_rgb8_split : over_rgb8;
+                const auto blend_border = source.split_border ? over_rgb8_split : over_rgb8;
+                // Native focus paints the outline before the fill. Both
+                // writes retain their selected UNORM8 encoding in that order.
                 const auto output =
-                    focus ? over_rgb8(source.fill_color[i], over_rgb8(source.border_color[i], shadowed, border_alpha),
-                                      fill_alpha)
-                          : border_over_fill;
+                    focus ? blend_fill(source.fill_color[i],
+                                       blend_border(source.border_color[i], shadowed, border_alpha), fill_alpha)
+                          : blend_border(source.border_color[i], blend_fill(source.fill_color[i], shadowed, fill_alpha),
+                                         border_alpha);
                 sample.native[i] = static_cast<std::uint8_t>(output);
                 adjacent_codes &= std::abs(int(sample.web[i]) - int(sample.native[i])) <= 1;
             }

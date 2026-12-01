@@ -247,6 +247,31 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         web[1]['opacity_surface_extent']=None
         self.assertFalse(list(_isolated_opacity_stacks(web,'web',1.5)))
 
+    def test_isolated_solid_reconstruction_requires_the_same_observed_fill(self):
+        web, native = (hard_shadow_stack(side)[:2] for side in ('web', 'native'))
+        for rows, side in ((web, 'web'), (native, 'native')):
+            shadow, fill = rows
+            shadow.update(offset=[0, 2], spread=0, knockout=side == 'web', groups=[(side, .65)])
+            fill.update(bounds=shadow['bounds'], radii=shadow['radii'], groups=shadow['groups'],
+                        color=(64/255, 150/255, 1))
+        web[1]['opacity_surface_extent'] = [260, 34]
+        (shadow_only, x, y), (complete, _, _) = [spec for spec, _ in _isolated_opacity_stacks(web, 'web', 1, True)]
+        self.assertEqual(complete[11], (64, 150, 255))
+        self.assertEqual(complete[18:], (1, False, True))
+        self.assertEqual(complete, list(_isolated_opacity_stacks(native, 'native', 1, True))[-1][0][0])
+        colors = ((181, 214, 255), (180, 213, 255))
+        cache = {spec: _samples([[2, 27, *colors[0], *colors[1]]]) for spec in (shadow_only, complete)}
+        sides = tuple({'active': rows} for rows in (web, native))
+        bound = bind_blends((web, native), 1, Path.cwd(), Path('out/bin/mock'), cache,
+                            split_coverage=True, isolated_opacity=True)
+        self.assertEqual(len(bound[x + 2, y + 27]), 1)
+        self.assertEqual(verified_blend(bound, x + 2, y + 27, 1, sides, colors), colors[0])
+        self.assertIsNone(verified_blend(bound, x + 2, y + 27, 1, sides, (colors[0], (181, 213, 255))))
+        native[1]['color'] = (63/255, 150/255, 1)
+        fallback = bind_blends((web, native), 1, Path.cwd(), Path('out/bin/mock'), {shadow_only: {}},
+                               split_coverage=True, isolated_opacity=True)
+        self.assertFalse(fallback)
+
     def test_focus_blend_requires_the_observed_order_on_each_side(self):
         def focused(side):
             shadow, fill, line = hard_shadow_stack(side)
@@ -265,6 +290,21 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         pixels = bind_blends((web, native), 1.5, Path.cwd(), Path('out/bin/mock'), cache)
         self.assertEqual(verified_blend(pixels, 0, 198, 1.5, ({'active':web},{'active':native}), observed), observed[0])
         self.assertIsNone(verified_blend(pixels, 0, 198, 1.5, ({'active':web},{'active':native[::-1]}), observed))
+
+        (split_spec, dx, dy), _ = list(_stacks(web, 'web', 1, True))[-1]
+        self.assertEqual(list(_stacks(native, 'native', 1, True))[-1][0], (split_spec, dx, dy))
+        self.assertEqual(split_spec[-2:], (True, True))
+        self.assertEqual(list(_stacks(native, 'native', 1.5, True))[-1][0][0][-2:], (False, False))
+        observed = ((158, 209, 255), (157, 208, 255))
+        ((fill_spec, fx, fy), _) = next(_stacks(web, 'web', 1, True))
+        cache = {fill_spec: _samples([[1-fx, 164-fy, *observed[0], *observed[1]]]),
+                 split_spec: _samples([[1-dx, 164-dy, *observed[0], *observed[1]]])}
+        pixels = bind_blends((web, native), 1, Path.cwd(), Path('out/bin/mock'), cache, split_coverage=True)
+        self.assertEqual(verified_blend(pixels, 1, 164, 1, ({'active':web},{'active':native}), observed), observed[0])
+        self.assertEqual(verified_blend(pixels, 1, 164, 1, ({'active':web[:2]},{'active':native[::2]}), observed),
+                         observed[0])
+        self.assertIsNone(verified_blend(pixels, 1, 164, 1, ({'active':web},{'active':native}),
+                                         (observed[0], (158, 208, 255))))
 
     def test_llvmpipe_integer_shadow_stroke_has_separate_encoding(self):
         web, native = (hard_shadow_stack(side) for side in ('web', 'native'))
