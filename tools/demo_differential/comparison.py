@@ -25,7 +25,8 @@ from .regions import (crop_rgba, geometry, physical_box, raster_metrics, rect, r
 from .runner_evidence import artifact, metrics
 from .calibration import CAPS, gaussian_rounded_shadow, rounded_distance
 from .pilots import displayed_slot_text
-from .shape_blend_witness import _rgb8, flat_black_fill_bytes, opaque_outline_controls, opaque_pixel_fill, verified_blend
+from .shape_blend_witness import (_rgb8, flat_black_fill_bytes, opaque_outline_controls, opaque_pixel_fill,
+                                  pixel_inside_fill, verified_blend)
 from .shape_witness import ShapeWitnesses, locked_edge_value
 
 LEGACY_DIAGNOSTIC_CAPS = {'geometry.logical_px': .25, 'pixels.max_channel_residual': 0,
@@ -1340,7 +1341,8 @@ def _shadow_backdrop_sources(sides, x, y):
             first -= 1
         if first==0 or len(active)-first>group[1]:
             return None
-        prefixes.append(dict(active=active[:first]))
+        coverages = side.get('coverages')
+        prefixes.append(dict(active=active[:first],coverages=coverages[:first] if coverages is not None else None))
         groups.append(group)
     if groups[0] is not groups[1]:
         return None
@@ -1396,13 +1398,21 @@ def _locked_black_tint_edge_codes(prefixes,x,y,alpha):
     return (web,)*3,(native,)*3
 
 
-def _encoded_shadow_over_tint_edge(sides, observed, x, y):
-    if (observed[0]==observed[1] or not any('locked_tint_edge_witness' in row for row in sides[0]['active'])
-            or (bound := _shadow_backdrop_sources(sides,x,y)) is None):
+def _encoded_shadow_over_tint(sides, observed, x, y):
+    if observed[0]==observed[1] or (bound := _shadow_backdrop_sources(sides,x,y)) is None:
         return None
     prefixes,encode = bound
     values=_locked_black_tint_edge_codes(prefixes,x,y,.06)
-    return observed[0] if values is not None and encode(values)==observed else None
+    if values is None:
+        # A tint's straight boundary can be conservatively flagged as
+        # variable even when the complete physical pixel is inside it.
+        for side in prefixes:
+            rows,coverages = side['active'],side['coverages']
+            if (not coverages or rows[-1]['kind']!='fill' or not pixel_inside_fill(rows[-1],x,y,1) or
+                    _isolated_shadow_backdrop(rows,coverages)!=(240,)*3):
+                return None
+        values=((240,)*3,)*2
+    return observed[0] if encode(values)==observed else None
 
 
 def _encoded_plain_tint_edge(sides,observed,x,y):
@@ -3221,7 +3231,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                     if owner is not None:
                         glyph_witnesses[owner] = glyph_witnesses.get(owner, 0) + 1
             if encoded is None:
-                encoded=_encoded_shadow_over_tint_edge(sides,(a,b),x,y)
+                encoded=_encoded_shadow_over_tint(sides,(a,b),x,y)
             if encoded is None and sides[0]['active'] and 'locked_tint_edge_witness' in sides[0]['active'][-1]:
                 encoded=_encoded_plain_tint_edge(sides,(a,b),x,y)
         if encoded is not None:

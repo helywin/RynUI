@@ -400,7 +400,7 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         self.assertIsNone(_encoded_shadow_over_blend(pixels,sides,observed,*point))
 
     def test_popup_shadow_over_independently_rasterized_translucent_tint(self):
-        from demo_differential.comparison import _encoded_shadow_over_tint_edge
+        from demo_differential.comparison import _encoded_shadow_over_tint
 
         pixel = (5,7)
         web_mask = bytes([3]),1,1,pixel
@@ -414,14 +414,41 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         tint = dict(clips=[],locked_tint_edge_witness=edge,alpha=.06)
         sides = [dict(active=[base,tint,shadow]),dict(active=[base,dict(tint),natives])]
         observed = ((248,)*3,(246,)*3)
-        self.assertEqual(_encoded_shadow_over_tint_edge(sides,observed,*pixel),observed[0])
-        self.assertIsNone(_encoded_shadow_over_tint_edge(sides,((249,)*3,observed[1]),*pixel))
-        self.assertIsNone(_encoded_shadow_over_tint_edge(sides,(observed[0],(247,)*3),*pixel))
+        self.assertEqual(_encoded_shadow_over_tint(sides,observed,*pixel),observed[0])
+        self.assertIsNone(_encoded_shadow_over_tint(sides,((249,)*3,observed[1]),*pixel))
+        self.assertIsNone(_encoded_shadow_over_tint(sides,(observed[0],(247,)*3),*pixel))
         sides[1]['active'][1]['locked_tint_edge_witness'] = ({(0,0):73/255},pixel)
-        self.assertIsNone(_encoded_shadow_over_tint_edge(sides,observed,*pixel))
+        self.assertIsNone(_encoded_shadow_over_tint(sides,observed,*pixel))
         sides[1]['active'][1]['locked_tint_edge_witness'] = edge
         sides[0]['active'][0] = dict(color=(1,1,.9))
-        self.assertIsNone(_encoded_shadow_over_tint_edge(sides,observed,*pixel))
+        self.assertIsNone(_encoded_shadow_over_tint(sides,observed,*pixel))
+
+    def test_popup_shadow_over_complete_tint_requires_full_pixel_geometry(self):
+        from demo_differential.comparison import _encoded_shadow_over_tint
+
+        pixel = (8,4)
+        pair = object(),3,(bytes([5]),1,1,pixel),(bytes([5]),1,1,pixel)
+        shadow = dict(kind='shadow',bound_shadow_pair=pair)
+        native_shadow = dict(shadow,native_shadow_clip_chain=(),
+                             native_shadow_sources=((bytes([3]),bytes([2]),bytes([0])),1,1,pixel))
+        base = dict(kind='fill',opacity=1,alpha=1,color=(1,)*3,groups=[])
+        tint = dict(base,color=(0,)*3,alpha=.06,radii=(4,)*4,clips=[],
+                    bounds=dict(x=4,y=4,width=24,height=16))
+        sides = [dict(active=[base,tint,shadow],coverages=[1.,1.,.2]),
+                 dict(active=[base,dict(tint),native_shadow],coverages=[1.,1.,.2])]
+        observed=((235,)*3,(235,)*3)
+        self.assertIsNone(_encoded_shadow_over_tint(sides,observed,*pixel))
+        # Chromium composites the shadow group once. Vulkan stores both writes.
+        pair = object(),3,(bytes([4]),1,1,pixel),(bytes([5]),1,1,pixel)
+        shadow['bound_shadow_pair'] = native_shadow['bound_shadow_pair'] = pair
+        observed=((236,)*3,(235,)*3)
+        self.assertEqual(_encoded_shadow_over_tint(sides,observed,*pixel),observed[0])
+        self.assertIsNone(_encoded_shadow_over_tint(sides,((240,)*3,observed[1]),*pixel))
+        self.assertIsNone(_encoded_shadow_over_tint(sides,(observed[0],(240,)*3),*pixel))
+        for partial in (dict(tint,clips=[dict(x=8.25,y=4,width=12,height=16)]),
+                        dict(tint,radii=(6,)*4),dict(tint,alpha=.05)):
+            sides[0]['active'][1] = partial
+            self.assertIsNone(_encoded_shadow_over_tint(sides,observed,*pixel))
 
     def test_observed_focus_prefix_binds_equal_native_samples_at_its_replay_origin(self):
         web,native = [hard_shadow_stack(side) for side in ('web','native')]

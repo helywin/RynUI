@@ -662,10 +662,7 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
     return pixels
 
 
-def opaque_pixel_fill(row, coverage, x, y, dpr):
-    if (coverage != 1 or row['kind'] != 'fill' or
-            row['alpha'] != 1 or row['opacity'] != 1 or any(opacity != 1 for _,opacity in row['groups'])):
-        return False
+def pixel_inside_fill(row, x, y, dpr):
     px,py,right,bottom = x/dpr,y/dpr,(x+1)/dpr,(y+1)/dpr
 
     def contains_pixel(bounds):
@@ -681,6 +678,11 @@ def opaque_pixel_fill(row, coverage, x, y, dpr):
     # A corner center with unit analytic coverage cannot prove opaque backing.
     return (bounds['x']+radius <= px and right <= bounds['x']+bounds['width']-radius or
             bounds['y']+radius <= py and bottom <= bounds['y']+bounds['height']-radius)
+
+
+def opaque_pixel_fill(row, coverage, x, y, dpr):
+    return (coverage == 1 and row['kind'] == 'fill' and row['alpha'] == 1 and row['opacity'] == 1 and
+            all(opacity == 1 for _,opacity in row['groups']) and pixel_inside_fill(row,x,y,dpr))
 
 
 def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
