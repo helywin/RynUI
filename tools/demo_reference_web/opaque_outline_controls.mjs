@@ -5,7 +5,7 @@ const MAX_CONTROLS=16;
 // Run after the official action stream, in an empty browser context. The only
 // inputs are the independently observed solid colors and scalar geometry.
 export async function renderOpaqueOutlineControls(browser,viewport,sources) {
-  if (sources.size===0 || sources.size>MAX_CONTROLS || ![1,1.5].includes(viewport.dpr)) return [];
+  if (sources.size===0 || sources.size>2*MAX_CONTROLS || ![1,1.5].includes(viewport.dpr)) return [];
   const {dpr,width,height}=viewport;
   const left=80;
   const top=40;
@@ -16,18 +16,21 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
     const page=await context.newPage();
     const controls=[];
     for (const geometry of sources.values()) {
-      const {width:w,height:h,radius,stroke,color}=geometry;
-      if (left+w>=width || top+h>=height || ![w*dpr,h*dpr].every(Number.isInteger)) continue;
+      const {width:w,height:h,radius,stroke,color,shadow}=geometry;
+      const apertureHeight=h+(shadow?2:0);
+      if (left+w>=width || top+apertureHeight>=height || ![w*dpr,apertureHeight*dpr].every(Number.isInteger)) continue;
       await page.setContent(`<style>html,body{margin:0;background:white} div{box-sizing:border-box;position:absolute;
         left:${left}px;top:${top}px;width:${w}px;height:${h}px;border:${stroke}px solid rgb(${color.join(',')});
-        border-radius:${radius}px;background:white;transform:translateZ(0)}</style><div></div>`);
+        border-radius:${radius}px;background:white;transform:translateZ(0);
+        ${shadow?'box-shadow:rgba(0,0,0,.02) 0px 2px 0px 0px':''}}</style><div></div>`);
       const rendered=await page.locator('div').boundingBox();
       if (rendered?.x!==left || rendered.y!==top || rendered.width!==w || rendered.height!==h) {
         throw new Error('independent opaque outline source has different geometry');
       }
-      const png=await page.screenshot({clip:{x:left,y:top,width:w,height:h},scale:'device',
+      const png=await page.screenshot({clip:{x:left,y:top,width:w,height:apertureHeight},scale:'device',
         animations:'disabled',caret:'hide',timeout:5000});
-      if (png[24]!==8 || png[25]!==2 || png.readUInt32BE(16)!==w*dpr || png.readUInt32BE(20)!==h*dpr || png.length>65536) {
+      if (png[24]!==8 || png[25]!==2 || png.readUInt32BE(16)!==w*dpr ||
+          png.readUInt32BE(20)!==apertureHeight*dpr || png.length>65536) {
         throw new Error('independent opaque outline RGB8 aperture differs');
       }
       controls.push({geometry,dpr,source:'independent Chromium composited outline',png:png.toString('base64'),

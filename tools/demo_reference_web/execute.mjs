@@ -652,7 +652,8 @@ try {
           'actual DOM paint stack changed across screenshot');
         for (const layer of paintStack.layers) {
           const geometry=layer.opaque_outline_surface?.geometry;
-          if (geometry && outlineSources.size<=16) outlineSources.set(JSON.stringify(geometry),geometry);
+          if (geometry && [...outlineSources.values()].filter(value=>value.shadow===geometry.shadow).length<16)
+            outlineSources.set(JSON.stringify(geometry),geometry);
         }
         expect(screenshot.readUInt32BE(16) === Math.round(fixture.viewport.width * fixture.viewport.dpr), 'capture width/DPR mismatch');
         expect(screenshot[24] === 8 && [2, 6].includes(screenshot[25]), 'unsupported PNG channel encoding');

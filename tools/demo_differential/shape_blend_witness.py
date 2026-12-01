@@ -35,24 +35,30 @@ _ACTIVE_BLACK = struct.pack('<f', .04)
 
 
 def opaque_outline_controls(rows, dpr, image_module):
-    if not isinstance(rows, list) or len(rows) > 16:
+    if not isinstance(rows, list) or len(rows) > 32:
         raise ProtocolError('invalid independent Chromium outline set')
     controls = {}
+    counts = {False: 0, True: 0}
     for row in rows:
         if (not isinstance(row, dict) or type(row.get('dpr')) not in (int,float) or row['dpr'] != dpr or
                 row.get('source') != 'independent Chromium composited outline'):
             raise ProtocolError('invalid independent Chromium outline source')
         g = row.get('geometry', {})
-        if (not isinstance(g, dict) or set(g) != {'width','height','radius','stroke','color'} or
+        if not isinstance(g, dict):
+            raise ProtocolError('invalid independent Chromium outline geometry')
+        shadow = g.get('shadow') is True
+        fields = {'width','height','radius','stroke','color'} | ({'shadow'} if shadow else set())
+        if (set(g) != fields or (shadow and dpr != 1) or
                 any(type(g[k]) is not int for k in ('width','height','radius','stroke')) or
                 not 1 < g['radius'] <= 16 or not 2*g['radius'] <= min(g['width'],g['height']) or
                 max(g['width'],g['height']) > 332 or g['stroke'] != 1 or g['color'] != [217]*3):
             raise ProtocolError('invalid independent Chromium outline geometry')
-        key = (g['width'],g['height'],g['radius'])
+        key = (g['width'],g['height'],g['radius']) + ((True,) if shadow else ())
         encoded = row.get('png')
-        if not isinstance(encoded, str) or len(encoded) > 87384 or key in controls:
+        counts[shadow] += 1
+        if not isinstance(encoded, str) or len(encoded) > 87384 or key in controls or counts[shadow] > 16:
             raise ProtocolError('duplicate or unbounded Chromium outline PNG')
-        size = tuple(value*dpr for value in key[:2])
+        size = (g['width']*dpr,(g['height']+2*shadow)*dpr)
         if dpr not in (1,1.5) or any(value != round(value) for value in size):
             raise ProtocolError('unexpected Chromium outline physical aperture')
         try:
@@ -66,6 +72,17 @@ def opaque_outline_controls(rows, dpr, image_module):
         except (OSError, ValueError) as error:
             raise ProtocolError('malformed independent Chromium outline PNG') from error
     return controls
+
+
+def _observed_outline(fill, geometry):
+    receipt = fill['source'].get('opaque_outline_surface')
+    expected = dict(zip(('width','height','radius'),geometry[:3]),stroke=1,color=[217]*3)
+    if len(geometry) == 4:
+        expected['shadow'] = True
+    return (isinstance(receipt, dict) and receipt.get('source') == 'Chromium LayerTree.snapshotCommandLog' and
+            receipt.get('bounds') == fill['source'].get('actual', {}).get('bounds') and
+            isinstance(receipt.get('layer_id'),str) and receipt['layer_id'].isdigit() and
+            type(receipt.get('command')) is int and receipt['command'] > 0 and receipt.get('geometry') == expected)
 
 
 def _flat_black_stack(side):
@@ -207,6 +224,11 @@ def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False, out
         spec = (x - dx, y - dy, w, h, radius, width, inset, spread, alpha, shadow_color, border_color,
                 (255, 255, 255), ox, oy, 0, split_border, False)
         yield (spec, dx, dy), layers
+        geometry = (w,h,radius,True)
+        if (translated and (ox,oy) == (0,2) and shadow_color == (0,)*3 and border_color == (217,)*3 and
+                struct.pack('<f',alpha) == struct.pack('<f',.02) and geometry in outline_controls and
+                (side == 'native' or _observed_outline(fill,geometry))):
+            yield (spec + (0,1,False,False,True), dx, dy), layers
     for index, (shadow, following) in enumerate(zip(rows, rows[1:])):
         if shadow['kind'] != 'shadow' or id(shadow) in translated_borders:
             continue
@@ -302,14 +324,7 @@ def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False, out
         independent = False
         if not translucent_fill and color == (217,)*3 and dpr in (1,1.5) and width == dpr:
             geometry = (bounds['width'],bounds['height'],radius/dpr)
-            if geometry in outline_controls:
-                receipt = fill['source'].get('opaque_outline_surface')
-                independent = (side == 'native' or isinstance(receipt, dict) and
-                    receipt.get('source') == 'Chromium LayerTree.snapshotCommandLog' and
-                    receipt.get('bounds') == fill['source'].get('actual', {}).get('bounds') and
-                    isinstance(receipt.get('layer_id'),str) and receipt['layer_id'].isdigit() and
-                    type(receipt.get('command')) is int and receipt['command'] > 0 and
-                    receipt.get('geometry') == dict(zip(('width','height','radius'),geometry),stroke=1,color=[217]*3))
+            independent = geometry in outline_controls and (side == 'native' or _observed_outline(fill,geometry))
         expected_width = dpr if independent or (translucent_fill and fractional_stroke) else 1
         if (color is None or width != expected_width or not width < radius <= .5 * min(w, h) or max(w, h) + 9 > 512
                 or any(value != round(value) for value in (x, y, w, h, radius))):
@@ -455,7 +470,8 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
         _batch(root, binary, needed[start:start+32], cache)
     pixels = {}
     for (spec, dx, dy), layers in valid.items():
-        control = outline_controls[(spec[2]/dpr,spec[3]/dpr,spec[4]/dpr)] if len(spec)>21 and spec[21] else None
+        geometry = (spec[2]/dpr,spec[3]/dpr,spec[4]/dpr) + ((True,) if spec[8]>0 else ())
+        control = outline_controls[geometry] if len(spec)>21 and spec[21] else None
         for (x, y), values in cache[spec].items():
             if control:
                 rgb,width,height = control

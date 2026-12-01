@@ -404,6 +404,19 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertFalse(evaluate(definition, observed, 'web'))
         self.assert_select_tint_surface(observed['checkpoints']['initial'], output)
         self.assert_select_opaque_outline_controls(observed['checkpoints']['initial'], rows[-1], output)
+        async_tile_ref = observed['checkpoints']['async-mounted']['resources']['context_tiles'][2]
+        async_tile = json.loads((output / async_tile_ref['path']).read_bytes())
+        for target, width in (('toggle-open', 169), ('dynamic-options', 135), ('authority', 149)):
+            owner, = (layer for layer in async_tile['paint_stack']['layers']
+                      if f'gallery.select.{target}' in layer['owner_targets'] and 'opaque_outline_surface' in layer)
+            outline = owner['opaque_outline_surface']
+            geometry = dict(width=width,height=32,radius=6,stroke=1,color=[217]*3,shadow=True)
+            self.assertEqual(outline['geometry'], geometry)
+            self.assertEqual(outline['bounds'], owner['actual']['bounds'])
+            control, = (row for row in rows[-1]['resources']['opaque_outline_controls'] if row['geometry']==geometry)
+            png = base64.b64decode(control['png'],validate=True)
+            self.assertEqual(hashlib.sha256(png).hexdigest(), control['sha256'])
+            self.assertEqual((int.from_bytes(png[16:20]), int.from_bytes(png[20:24])), (width, 34))
         mounted = observed['checkpoints']['virtual-mounted']
         tile_ref = mounted['resources']['context_tiles'][2]
         tile = json.loads((output / tile_ref['path']).read_bytes())

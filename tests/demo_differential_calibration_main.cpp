@@ -356,6 +356,8 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
             alpha == 0 && (integer_stroke || fractional_stroke) && spread == 0 && max_offset == 0 && caster_inset == 0;
         const bool translated_stroke = integer_stroke && integer_body && split_border && caster_inset == 1 &&
                                        max_offset > 0 && max_offset <= 32 && spread == 0;
+        const bool independent_translated_stroke =
+            translated_stroke && !split_fill && offset.x == 0 && offset.y == 2 && alpha == .02F;
         const bool translucent_caster =
             caster_inset > 0 && caster_inset <= radius && alpha > 0 && alpha < 1 &&
             (bordered && !focus ? translated_stroke || (max_offset == 0 && spread > 0 && spread <= 32)
@@ -380,7 +382,8 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
                                          ((split_border && split_fill) || fractional_stroke))) &&
                     (!native_fill_centerline || translucent_fill) &&
                     (!isolated_solid_fill || (isolated && (split_fill || combined_group) && fill_alpha == 1)) &&
-                    (!independent_outline || (opaque_stroke && !focus && !isolated && fill_alpha == 1)) &&
+                    (!independent_outline ||
+                     ((opaque_stroke || independent_translated_stroke) && !focus && !isolated && fill_alpha == 1)) &&
                     (!hard_backdrop || backdrop_geometry) &&
                     (!split_border || split_focus || (integer_stroke && (translucent_caster || translucent_fill))) &&
                     (!split_fill || split_focus || translucent_fill ||
@@ -410,6 +413,8 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
         outer.shadow_caster_inset = caster_inset;
         outer.shadow_alpha = alpha;
         const auto shadow_color = rgb8(probe.at("shadow_color"));
+        require(!independent_translated_stroke || !independent_outline || shadow_color == std::array<std::uint8_t, 3>{},
+                "independent translated outline requires a black shadow source");
         require(!hard_backdrop || shadow_color == std::array<std::uint8_t, 3>{5, 145, 255},
                 "hard backdrop requires its admitted RGB8 source");
         Json::Array samples;

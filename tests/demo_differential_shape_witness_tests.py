@@ -186,6 +186,34 @@ def hard_shadow_stack(side):
 
 
 class RoundedBlendWitnessTests(unittest.TestCase):
+    def test_translated_outline_needs_observed_source_and_exact_rendered_channels(self):
+        web, native = [hard_shadow_stack(side) for side in ('web','native')]
+        box = web[0]['bounds']
+        geometry = (260,32,6,True)
+        for rows in (web,native):
+            rows[0].update(offset=[0,2],spread=0,color=(0,)*3,alpha=.02,knockout=rows is web)
+            rows[1].update(bounds=box,radii=(6,)*4 if rows is web else 6)
+            rows[2]['color'] = (217/255,)*3
+        proof = dict(source='Chromium LayerTree.snapshotCommandLog',layer_id='7',command=12,bounds=box,
+                     geometry=dict(width=260,height=32,radius=6,stroke=1,color=[217]*3,shadow=True))
+        web[1]['source'].update(actual=dict(bounds=box),opaque_outline_surface=proof)
+        ctrl = {geometry: (bytes((239,))*260*34*3,260,34)}
+        mock = Path('out/bin/mock')
+        cache = {}
+        for side, rows in (('web',web),('native',native)):
+            requests = list(_stacks(rows,side,1,True,outline_controls=ctrl))
+            self.assertEqual(sum(spec[8]>0 for (spec,_,_),_ in requests),2)
+            for (spec,_,_),_ in requests:
+                cache[spec] = {(8,37): ((238,)*3,(241,)*3)}
+        pixels = bind_blends((web,native),1,Path.cwd(),mock,cache,split_coverage=True,outline_controls=ctrl)
+        sides = [dict(active=list(rows)) for rows in (web,native)]
+        self.assertEqual(verified_blend(pixels,2,163,1,sides,((239,)*3,(241,)*3)),(239,)*3)
+        self.assertIsNone(verified_blend(pixels,2,163,1,sides,((238,)*3,(241,)*3)))
+        self.assertIsNone(verified_blend(pixels,2,163,1,sides,((239,)*3,(242,)*3)))
+        proof['geometry']['radius'] = 7
+        unbound = bind_blends((web,native),1,Path.cwd(),mock,cache,split_coverage=True,outline_controls=ctrl)
+        self.assertIsNone(verified_blend(unbound,2,163,1,sides,((239,)*3,(241,)*3)))
+
     def test_soft_shadow_replays_the_independently_matched_hard_edge_below_it(self):
         from demo_differential.comparison import _encoded_shadow_pair
         from demo_differential.shape_blend_witness import bind_hard_shadow_backdrops

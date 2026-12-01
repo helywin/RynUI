@@ -335,11 +335,12 @@ const sides=['top','right','bottom','left'];
 const corners=['top-left','top-right','bottom-right','bottom-left'];
 const skCorners=['upperLeftRadius','upperRightRadius','lowerRightRadius','lowerLeftRadius'];
 
-function opaqueOutlineGeometry(node) {
+function opaqueOutlineGeometry(node, dpr) {
   const style=node.style;
   const bounds=node.actual.bounds;
+  const shadow=style['box-shadow']==='rgba(0, 0, 0, 0.02) 0px 2px 0px 0px' && dpr===1;
   if (node.node_type!==1 || style['background-color']!=='rgb(255, 255, 255)' || style['background-image']!=='none' ||
-      style['box-shadow']!=='none' || style.opacity!=='1' || style.transform!=='none' ||
+      (!shadow && style['box-shadow']!=='none') || style.opacity!=='1' || style.transform!=='none' ||
       style['mix-blend-mode']!=='normal' || style.filter!=='none' || node.actual.clips.length ||
       node.composition_group_path.some(group=>group.opacity!=='1')) return null;
   if (!sides.every(side=>style['border-'+side+'-width']==='1px' && style['border-'+side+'-style']==='solid' &&
@@ -349,7 +350,48 @@ function opaqueOutlineGeometry(node) {
   const radius=Number.parseInt(radiusText,10);
   if (!Number.isInteger(radius) || radius<=1 || radius>16 || ![bounds.x,bounds.y,bounds.width,bounds.height].every(Number.isInteger) ||
       radius*2>Math.min(bounds.width,bounds.height) || Math.max(bounds.width,bounds.height)>332) return null;
-  return {width:bounds.width,height:bounds.height,radius,stroke:1,color:[217,217,217]};
+  return {width:bounds.width,height:bounds.height,radius,stroke:1,color:[217,217,217],...(shadow?{shadow}:{})};
+}
+
+function shadowedOutlineCommand(log, layer, bounds, radius, matchOutline) {
+  const [clear,save,translate]=log;
+  if (clear?.method!=='drawPaint' || clear.params.paint?.color!=='#00000000' ||
+      clear.params.paint.blendMode!=='Src' || save?.method!=='save' || translate?.method!=='translate' ||
+      ![translate.params.dx,translate.params.dy].every(Number.isInteger)) return null;
+  // The first translation can be in document space during a capture tile.
+  const left=bounds.x-layer.transform[12]-translate.params.dx;
+  const top=bounds.y-layer.transform[13]-translate.params.dy;
+  const box={left,top,right:left+bounds.width,bottom:top+bounds.height};
+  const roundRect=(rect,inset)=>rectMatches(rect,box,inset) && rect.type==='Simple' &&
+    skCorners.every(corner=>rect[corner]?.xRadius===radius-inset && rect[corner]?.yRadius===radius-inset);
+  let depth=1;
+  let match=null;
+  for (let index=3;index<log.length;index++) {
+    const {method}=log[index];
+    if (depth===1) {
+      if (method==='restore') break;
+      if (['clipRect','clipRRect','clipPath','translate','setMatrix','scale','concat','concat44','setM44'].includes(method))
+        return null;
+      if (method==='save') {
+        const [clip,saved,shift,draw,restored,end]=log.slice(index+1,index+7);
+        if (clip?.method==='clipRRect' && clip.params['SkRegion::Op']==='kDifference_Op' &&
+            clip.params.softClipEdgeStyle===true && roundRect(clip.params.rrect,1) &&
+            saved?.method==='save' && shift?.method==='translate' && shift.params.dx===0 && shift.params.dy===2 &&
+            draw?.method==='drawRRect' && roundRect(draw.params.rrect,0) &&
+            draw.params.paint?.color==='#FF000000' && draw.params.paint.styleName==='Fill' &&
+            restored?.method==='restore' && end?.method==='restore') {
+          const command=matchOutline(log,index+7,box);
+          if (command!==null) {
+            if (match!==null) return null;
+            match=command;
+          }
+        }
+      }
+    }
+    if (method==='save' || method==='saveLayer') depth++;
+    if (method==='restore') depth--;
+  }
+  return match;
 }
 
 async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometry) {
@@ -366,9 +408,11 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
       equalRoundRect(log[index+1],'#FFD9D9D9','Stroke',1) ? index+1 : null;
   }
   const matches=[];
-  for (const layer of compositingLayersForBounds(compositorLayers,bounds)) {
+  const aperture={...bounds,height:bounds.height+(geometry.shadow?2:0)};
+  for (const layer of compositingLayersForBounds(compositorLayers,aperture)) {
     const log=await compositorCommands(cdp,layer,logByLayer);
-    const command=firstPaintOnClearSurface(log,commandBounds(bounds,layer),matchShape);
+    const command=geometry.shadow?shadowedOutlineCommand(log,layer,bounds,geometry.radius,matchShape):
+      firstPaintOnClearSurface(log,commandBounds(bounds,layer),matchShape);
     if (command) matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,
       command,bounds,geometry});
   }
@@ -508,7 +552,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
     const bounds=layer.actual.bounds;
     const opacity=Number(layer.style.opacity);
     if (bounds && bounds.y<liveViewport.height && bounds.y+bounds.height>0) {
-      const outline=opaqueOutlineGeometry(layer);
+      const outline=opaqueOutlineGeometry(layer,liveViewport.dpr);
       if (outline) {
         const witness=await observeOpaqueOutline(cdp,layer,compositorLayers,layerLogs,outline);
         if (witness) layer.opaque_outline_surface=witness;
