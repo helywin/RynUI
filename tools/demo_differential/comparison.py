@@ -1272,17 +1272,53 @@ def _encoded_white_popup(sides, observed, x, y):
     if group is None or sides[1]['active'][-1].get('white_popup_group') is not group:
         return None
     count,*witnesses = group
-    for side,rgb,witness in zip(sides,observed,witnesses,strict=True):
+    backdrops = []
+    for side in sides:
         rows,coverages,variable = (side[key] for key in ('active','coverages','variable'))
         first = len(rows)-count
         if (first<0 or variable[0]<first or variable[-1]!=len(rows)-1 or
-                any(row.get('white_popup_group') is not group for row in rows[first:]) or
-                _isolated_shadow_backdrop(rows[:first],coverages[:first])!=(255,)*3):
+                any(row.get('white_popup_group') is not group for row in rows[first:])):
             return None
-        contrast = _shadow_alpha_at(witness,x,y)
-        if contrast is None or rgb!=(255-contrast,)*3:
+        backdrops.append(_isolated_shadow_backdrop(rows[:first],coverages[:first]))
+    if backdrops == [(240,)*3]*2:
+        expected = _encoded_popup_over_chip(sides, group, x, y)
+        return observed[0] if expected == observed else None
+    if backdrops != [(255,)*3]*2:
+        return None
+    for rgb,witness in zip(observed,witnesses,strict=True):
+        contrast = _shadow_alpha_at(witness, x, y)
+        if contrast is None or rgb != (255-contrast,)*3:
             return None
     return observed[0]
+
+
+def _encoded_popup_over_chip(sides, group, x, y):
+    web, native = (side['active'] for side in sides)
+    edges = web[-1].get('locked_edge_witness')
+    native_edges = native[-1].get('locked_edge_witness')
+    if edges is None or native_edges is None or native_edges[0] is not edges[0] or native_edges[1] != edges[1]:
+        return None
+    samples, (left, top) = edges
+    coverage = samples.get((x-left, y-top))
+    shadow = native[-2]
+    sources = shadow.get('native_shadow_sources')
+    clips = shadow.get('native_shadow_clip_chain')
+    if (coverage is None or not sources or len(sources[0]) != group[0]-1 or shadow['white_popup_group'] is not group or
+            clips is None or any(not _covers_pixel(clip, x, y) for clip in clips)):
+        return None
+    contrast = _shadow_alpha_at(group[1], x, y)
+    fill = round(255 * coverage)
+    if contrast is None or contrast+fill > 255:
+        return None
+    backdrop = (240,)*3
+    shadowed = _replay_native_black_shadows(backdrop, *sources, x, y)
+    if shadowed is None:
+        return None
+    # On white the stored contrast is (group alpha minus its premultiplied
+    # white fill). Recover that alpha using the independently witnessed edge.
+    web_code = fill + 240*(256-contrast-fill)//256
+    native_code = (255*fill + shadowed[0]*(255-fill) + 127)//255
+    return (web_code,)*3,(native_code,)*3
 
 
 def _covers_pixel(clip, x, y):

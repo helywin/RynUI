@@ -265,6 +265,29 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         sides[1]['active'][2] = dict(shadow)
         self.assertIsNone(_encoded_white_popup(sides,pair,2,1))
 
+    def test_popup_over_chip_needs_matching_fill_coverage_and_complete_shadow_sources(self):
+        from demo_differential.comparison import _encoded_white_popup
+
+        white = dict(kind='fill',alpha=1,opacity=1,color=(1,)*3,groups=[])
+        tint = dict(white,alpha=.06,color=(0,)*3)
+        group = (3,(bytes((1,)),1,1,(2,1)),(bytes((2,)),1,1,(2,1)))
+        mask = {(0,0):194/255}
+        fill = dict(white,white_popup_group=group,locked_edge_witness=(mask,(2,1)))
+        shadow = dict(kind='shadow',white_popup_group=group)
+        native_shadow = dict(shadow,native_shadow_sources=((bytes((5,)),bytes((5,))),1,1,(2,1)),
+                             native_shadow_clip_chain=[])
+        sides = [dict(active=[white,tint,dict(row),row,dict(fill)],coverages=[1,1,.5,.5,.75],
+                      variable=[2,3,4]) for row in (shadow,native_shadow)]
+        pair = ((251,)*3,(249,)*3)
+        self.assertEqual(_encoded_white_popup(sides,pair,2,1),pair[0])
+        self.assertIsNone(_encoded_white_popup(sides,((250,)*3,pair[1]),2,1))
+        self.assertIsNone(_encoded_white_popup(sides,(pair[0],(250,)*3),2,1))
+        sides[1]['active'][-1]['locked_edge_witness'] = (mask.copy(),(2,1))
+        self.assertIsNone(_encoded_white_popup(sides,pair,2,1))
+        sides[1]['active'][-1]['locked_edge_witness'] = (mask,(2,1))
+        native_shadow['native_shadow_clip_chain'] = [dict(x=2.5,y=1,width=2,height=1)]
+        self.assertIsNone(_encoded_white_popup(sides,pair,2,1))
+
     def test_soft_shadow_replays_an_entire_straight_border_pixel(self):
         from demo_differential.comparison import _encoded_shadow_over_straight_border
 
