@@ -1411,7 +1411,7 @@ def _encoded_plain_tint_edge(sides,observed,x,y):
     return observed[0] if _locked_black_tint_edge_codes(sides,x,y,.04)==observed else None
 
 
-def _solid_straight_border(row, x, y, *, web, dpr):
+def _straight_border_aperture(row, x, y, *, web, dpr, partial=False):
     if (row['kind']!=('border' if web else 'outline') or row['alpha']!=1 or row['opacity']!=1 or
             any(opacity!=1 for _,opacity in row['groups'])):
         return None
@@ -1435,8 +1435,14 @@ def _solid_straight_border(row, x, y, *, web, dpr):
     radius *= dpr
     if not all(value==int(value) for value in (l,t,w,h,radius)) or not 1<=radius<=min(w,h)*.5:
         return None
-    vertical = (x+1<=l+dpr or x>=l+w-dpr) and t+radius<=y and y+1<=t+h-radius
-    horizontal = (y+1<=t+dpr or y>=t+h-dpr) and l+radius<=x and x+1<=l+w-radius
+    if partial:
+        on_vertical = x<l+dpr<x+1 or x<l+w-dpr<x+1
+        on_horizontal = y<t+dpr<y+1 or y<t+h-dpr<y+1
+    else:
+        on_vertical = x+1<=l+dpr or x>=l+w-dpr
+        on_horizontal = y+1<=t+dpr or y>=t+h-dpr
+    vertical = on_vertical and t+radius<=y and y+1<=t+h-radius
+    horizontal = on_horizontal and l+radius<=x and x+1<=l+w-radius
     return (l,t,w,h,radius,_rgb8(row['color'])) if vertical or horizontal else None
 
 
@@ -1528,6 +1534,41 @@ def _encoded_d3d12_halo_shadow(sides, observed, x, y):
     return observed[0] if native is not None and native[0] is web[0] and native[1]==observed[1] else None
 
 
+def _encoded_d3d12_shadow_over_outline(pixels, sides, observed, x, y):
+    if observed[0]==observed[1] or (x,y) not in pixels:
+        return None
+    prefixes,groups,borders = [],[],[]
+    for index,side in enumerate(sides):
+        active = side['active']
+        suffix = _d3d12_shadow_suffix(active,side['variable'])
+        if suffix is None or suffix[0]==0:
+            return None
+        first,group = suffix
+        border = _straight_border_aperture(active[first-1],x,y,web=index==0,dpr=1.5,partial=True)
+        if border is None or border[-1]!=(22,119,255):
+            return None
+        prefixes.append(dict(active=active[:first]))
+        groups.append(group)
+        borders.append(border)
+    if groups[0] is not groups[1] or borders[0]!=borders[1]:
+        return None
+    _,web_mask,read_native = groups[0]
+    alpha = _shadow_alpha_at(web_mask,x,y)
+    if alpha is None:
+        return None
+
+    def encode(expected):
+        web,native = expected
+        web = tuple(channel*(256-alpha)//256 for channel in web)
+        if web!=observed[0]:
+            return None
+        return web,_opaque_shadow_pixel(read_native(native),x,y)
+
+    # The split straight stroke yields a fixed RGB8 backing in each rasterizer.
+    # The native soft shadows must actually draw over that opaque color.
+    return verified_blend(pixels,x,y,1.5,prefixes,observed,encode=encode)
+
+
 def _encoded_shadow_over_straight_border(sides, observed, x, y, *, dpr=1):
     if observed[0]==observed[1]:
         return None
@@ -1544,7 +1585,7 @@ def _encoded_shadow_over_straight_border(sides, observed, x, y, *, dpr=1):
             first -= 1
         if first==0 or len(active)-first>group[count_index]:
             return None
-        backdrops.append(_solid_straight_border(active[first-1],x,y,web=index==0,dpr=dpr))
+        backdrops.append(_straight_border_aperture(active[first-1],x,y,web=index==0,dpr=dpr))
         groups.append(group)
     if groups[0] is not groups[1] or not all(backdrops) or backdrops[0]!=backdrops[1]:
         return None
@@ -3165,6 +3206,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             encoded=_encoded_d3d12_white_shadow(sides,(a,b),x,y)
             if encoded is None:
                 encoded=_encoded_d3d12_halo_shadow(sides,(a,b),x,y)
+            if encoded is None:
+                encoded=_encoded_d3d12_shadow_over_outline(blend_pixels,sides,(a,b),x,y)
             if encoded is not None:
                 verified_shadow_encoding_pixels+=1
         if encoded is None and software_vulkan_rgb8 and dpr==1:

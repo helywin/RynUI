@@ -702,6 +702,6 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
                     for row in allowed for clip in row.get('clips', ())))
 
     matches = [layers for layers, expected in pixels.get((x, y), ())
-               if (expected if encode is None else encode(expected)) == observed
-               and all(admissible(rows, side) for rows, side in zip(layers, sides, strict=True))]
+               if all(admissible(rows, side) for rows, side in zip(layers, sides, strict=True))
+               and (expected if encode is None else encode(expected)) == observed]
     return observed[0] if len(matches) == 1 else None

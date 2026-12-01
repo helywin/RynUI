@@ -342,6 +342,37 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         native_border['clips'] = [dict(x=.2,y=80,width=260,height=20)]
         self.assertIsNone(compare(*point))
 
+    def test_d3d12_shadow_over_partial_focus_stroke_needs_a_verified_prefix(self):
+        from demo_differential.comparison import _encoded_d3d12_shadow_over_outline
+
+        point = (1,134)
+        expected_prefix = ((138,186,255),(138,187,255))
+        observed = ((137,185,254),(138,187,255))
+        backdrop = (22,119,255)
+        common = dict(alpha=1,opacity=1,color=tuple(value/255 for value in backdrop),groups=[])
+        web_border = dict(common,kind='border',radii=(6,)*4,widths=[1]*4,
+                          bounds=dict(x=0,y=68,width=260,height=32))
+        native_border = dict(common,kind='outline',radii=5,width=1,offset_width=0,
+                             bounds=dict(x=1,y=69,width=258,height=30))
+        requested = []
+        def capture(color):
+            requested.append(color)
+            return bytes((*color,255)),1,1,point
+        group = (3,(bytes([1]),1,1,point),capture)
+        shadow = dict(kind='shadow',d3d12_shadow_backdrop=group)
+        sides = [dict(active=[border,shadow.copy()],variable=[0,1]) for border in (web_border,native_border)]
+        proof = (([web_border],[native_border]),expected_prefix)
+        samples = {point:[proof]}
+        compare = _encoded_d3d12_shadow_over_outline
+        self.assertEqual(compare(samples,sides,observed,*point),observed[0])
+        self.assertEqual(requested,[expected_prefix[1]])
+        self.assertIsNone(compare(samples,sides,((254,)*3,observed[1]),*point))
+        self.assertEqual(requested,[expected_prefix[1]])
+        self.assertIsNone(compare(samples,sides,(observed[0],(254,)*3),*point))
+        self.assertIsNone(compare({},sides,observed,*point))
+        native_border['clips'] = [dict(x=1,y=70,width=258,height=28)]
+        self.assertIsNone(compare(samples,sides,observed,*point))
+
     def test_popup_shadow_replays_a_verified_colored_prefix_at_both_encodings(self):
         from demo_differential.comparison import _encoded_shadow_over_blend
 
