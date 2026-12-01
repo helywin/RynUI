@@ -2594,6 +2594,22 @@ def _status_input_caret(case,targets,inventories,origins,dpr):
     return web,native
 
 
+def _observed_opaque_border_core(sides,observed):
+    if any(side['variable'] or not side['active'] or side['coverages'][-1]!=1 or
+           side['active'][-1]['kind']!='border-side' for side in sides):
+        return None
+    web,native=(side['active'][-1] for side in sides)
+    if (web['bounds']!=native['bounds'] or web['polygon']!=native['polygon'] or
+            any(row['alpha']*row['opacity']!=1 or any(opacity!=1 for _,opacity in row['groups'])
+                for row in (web,native))):
+        return None
+    expected=tuple(round(c*255) for c in web['color'])
+    if (tuple(observed)!=(expected,expected) or any(struct.pack('<3f',*row['color'])!=
+            struct.pack('<3f',*(code/255 for code in expected)) for row in (web,native))):
+        return None
+    return web['identity']
+
+
 def _layered_context(case,declaration,native,web,images,thresholds,origins,*,glyph_priors=None,physical_region=None,
                      shape_witnesses=None):
     from .color_metrics import rgb8_delta_e00,solve_visible_contributions,unmix_coverage,contribution_domain,in_contribution_domain,visible_segment
@@ -2698,6 +2714,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             details={key:list(value) if isinstance(value,tuple) else value for key,value in data.items()}
             failures.append(dict(category=category,step=declaration['step'],target=sample,message=message,**details))
     basis_cache={};domain_cache={};presence={};paired_planes={};joint_planes={};max_joint=0.;max_color=0.;glyph_witnesses={}
+    border_cores={}
     unmix_sample=lru_cache(maxsize=8192)(unmix_coverage)
 
     @lru_cache(maxsize=8192)
@@ -2855,6 +2872,10 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                               basis=basis,basis_key=basis_key))
         classification=sides[0]['kind'];counts[classification]+=1
         a,b=[tuple(data[index*4:index*4+3]) for data in crops]
+        web_paints=sides[0]['active']
+        if web_paints and web_paints[-1]['kind']=='border-side':
+            if (core:=_observed_opaque_border_core(sides,(a,b))) is not None:
+                border_cores.setdefault(core,[]).append(index)
         tinted=_tinted_raster_ink_codes(sides,glyph_priors,point,dpr,tinted_text_rasterizer)
         if tinted is not None:
             for side,(expected,observed) in enumerate(zip(tinted,(a,b),strict=True)):
@@ -3029,6 +3050,12 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                                  native_source=caret[1]['identity'],web_source=caret[0]['identity']))
     for identity,(row,reference,native_plane,uncertainty) in paired_planes.items():
         if not reference:continue
+        # A one-pixel border can expose only its two half-coverage endpoints
+        # to the inverse. Include the actual solid center already verified in
+        # both captures so the contour is computed on that same physical line.
+        for index in border_cores.get(identity,()):
+            reference.setdefault(index,1.)
+            native_plane.setdefault(index,1.)
         coordinates=[(i%size[0],i//size[0]) for i in reference]
         left=min(x for x,y in coordinates);right=max(x for x,y in coordinates)+1
         top=min(y for x,y in coordinates);bottom=max(y for x,y in coordinates)+1

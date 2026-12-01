@@ -19,7 +19,7 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
                                           _glyph_fully_occluded,
                                           _witnessed_black_glyph_over_tint,_opaque_fill_encoding,_flat_opacity_fill,
                                           _opacity_fill_under_svg_guard,_white_ink_opacity_rgb8,_glyph_witness_endpoints,
-                                          _possibly_solid_glyph_ink,_opaque_backdrop_glyph_codes)
+                                          _possibly_solid_glyph_ink,_opaque_backdrop_glyph_codes,_observed_opaque_border_core)
 from demo_differential.calibration import CAPS
 from demo_differential.adapters import RunError
 from demo_differential.color_metrics import in_contribution_domain
@@ -682,6 +682,20 @@ class LayeredTests(unittest.TestCase):
         partial=GlyphWitness(0,0,1,1,bytes([254]))
         self.assertIsNone(sample(side(fill,dict(ink,web_glyph_mask=(partial,0,0)))))
         self.assertIsNone(sample(side(dict(fill,color=(186/255,223/255,1.)),ink)))
+
+    def test_border_contour_can_use_independently_observed_opaque_interior(self):
+        geometry=box(3,9,20,1)
+        polygon=((4,9),(22,9),(23,10),(3,10))
+        border=dict(kind='border-side',alpha=1,opacity=1,groups=[],color=(217/255,)*3,
+                    bounds=geometry,polygon=polygon,identity='underline')
+        side=lambda row:dict(active=[row],coverages=[1],variable=[])
+        observed=((217,)*3,)*2
+        original=side(border)
+        self.assertEqual(_observed_opaque_border_core((original,original),observed),'underline')
+        self.assertIsNone(_observed_opaque_border_core((original,original),(observed[0],(255,)*3)))
+        self.assertIsNone(_observed_opaque_border_core((original,dict(original,variable=[0])),observed))
+        self.assertIsNone(_observed_opaque_border_core((original,side(dict(border,groups=[('owner',.5)]))),observed))
+        self.assertIsNone(_observed_opaque_border_core((original,side(dict(border,polygon=polygon[1:]))),observed))
 
     def test_glyph_rounding_requires_identical_witnesses_and_exposed_ink(self):
         source=dict(font=dict(sha256='font',face_index=0,logical_pixel_size=14),display_scale=1,
