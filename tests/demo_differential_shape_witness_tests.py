@@ -833,6 +833,26 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         self.assertIsNone(verified_blend(pixels, 1, 164, 1, ({'active':web},{'active':native}),
                                          (observed[0], (158, 208, 255))))
 
+    def test_integer_blend_requires_complete_opaque_white_backing(self):
+        web, native = (hard_shadow_stack(side) for side in ('web','native'))
+        web_groups = [('popup',1)]
+        for row in web:
+            row['groups'] = web_groups
+        observed = ((226,)*3,(228,)*3)
+        pixel = (4,43)
+        pixels = {pixel: [((web,native),observed)]}
+        backing = dict(kind='fill',color=(1,)*3,alpha=1,opacity=1,groups=web_groups,clips=[],
+                       bounds=dict(x=0,y=0,width=340,height=76),radii=(8,)*4)
+        sides = [dict(active=[backing,*web],coverages=[1]*4),dict(active=native)]
+        self.assertEqual(verified_blend(pixels,*pixel,1,sides,observed),observed[0])
+        for other in (dict(backing,color=(.99,)*3),dict(backing,alpha=.99),
+                      dict(backing,clips=[dict(x=4.25,y=0,width=9,height=76)]),
+                      dict(backing,groups=[]),dict(backing,bounds=dict(x=0,y=42,width=340,height=32))):
+            mismatch = dict(sides[0],active=[other,*web])
+            self.assertIsNone(verified_blend(pixels,*pixel,1,(mismatch,sides[1]),observed))
+        self.assertIsNone(verified_blend(pixels,*pixel,1,sides,((255,)*3,observed[1])))
+        self.assertIsNone(verified_blend(pixels,*pixel,1,sides,(observed[0],(255,)*3)))
+
     def test_llvmpipe_integer_shadow_stroke_has_separate_encoding(self):
         web, native = (hard_shadow_stack(side) for side in ('web', 'native'))
         expected, _ = next(_stacks(web, 'web', 1, True))

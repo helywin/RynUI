@@ -25,7 +25,7 @@ from .regions import (crop_rgba, geometry, physical_box, raster_metrics, rect, r
 from .runner_evidence import artifact, metrics
 from .calibration import CAPS, gaussian_rounded_shadow, rounded_distance
 from .pilots import displayed_slot_text
-from .shape_blend_witness import _rgb8, flat_black_fill_bytes, opaque_outline_controls, verified_blend
+from .shape_blend_witness import _rgb8, flat_black_fill_bytes, opaque_outline_controls, opaque_pixel_fill, verified_blend
 from .shape_witness import ShapeWitnesses, locked_edge_value
 
 LEGACY_DIAGNOSTIC_CAPS = {'geometry.logical_px': .25, 'pixels.max_channel_residual': 0,
@@ -2946,7 +2946,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     for index,x,y,key_bin in _layered_pixels(crops,size,box,bins,counts):
         point=((x+.5)/dpr,(y+.5)/dpr)
         sides=[]
-        domain_failures=[]
+        domain_failures=[];color_domain_failures=[];collinear_domain_failures=[]
         for side,indexed in enumerate(bins):
             active=[];coverages=[];variable=[]
             for row,support in indexed.get(key_bin,()):
@@ -2961,9 +2961,11 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             variable=[position for position in variable if not (active[position]['color']==(1.,1.,1.) and
                 all(lower['color']==(1.,1.,1.) or coverages[i]==0 and i not in variable
                     for i,lower in enumerate(active[:position])))]
+            # A fully opaque popup fill can hide a lower source across a
+            # Chromium group boundary. Require its whole pixel aperture.
             variable=[position for position in variable if not any(i not in variable and coverages[i]==1 and
-                active[i]['alpha']*active[i]['opacity']==1 and active[i]['groups']==active[position]['groups']
-                for i in range(position+1,len(active)))]
+                active[i]['alpha']*active[i]['opacity']==1 and (active[i]['groups']==active[position]['groups'] or
+                    opaque_pixel_fill(active[i],coverages[i],x,y,dpr)) for i in range(position+1,len(active)))]
             if not variable and shape_witnesses is not None:
                 # Correct known material predictions only. Variable interfaces
                 # continue through the same independently calibrated inverse.
@@ -2994,8 +2996,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 sides.append(dict(active=active,coverages=coverages,variable=[],kind='flat',values=()))
                 continue
             valid,values=paint_coordinates(observed,basis_key)
-            if not valid:fail('typography' if any(r['kind']=='glyph' for r in active) else 'visual',
-                                          'known source pixel violates visible color domain',side=side,pixel=point)
+            if not valid:
+                color_domain_failures.append((side,'typography' if any(r['kind']=='glyph' for r in active) else 'visual'))
             # Joint same-color opacity/order bounds use actual finite stack
             # extrema. Enumerating endpoint coverages creates no pixel-fitted
             # alpha, palette, registration, or tolerance.
@@ -3026,7 +3028,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                     domain_cache[domain_key]=(min(endpoints),max(endpoints))
                 low,high=domain_cache[domain_key]
                 eps=solve_visible_contributions(tuple(v/255 for v in observed),basis)['quantization_bound']
-                if not low-eps<=values[0]<=high+eps:fail('visual','joint color violates actual source opacity/order extrema',side=side,pixel=point)
+                if not low-eps<=values[0]<=high+eps:
+                    collinear_domain_failures.append(side)
             kinds={active[i]['kind'] for i in variable}
             kind='joint' if len(variable)>1 else ('glyph' if kinds & {'glyph','caret'} else 'shadow' if kinds & {'shadow','inset-shadow'} else 'edge')
             if kinds <= {'shadow','inset-shadow'} and any(active[i].get('blur',0)>0 for i in variable):
@@ -3180,11 +3183,16 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 encoded=_encoded_plain_tint_edge(sides,(a,b),x,y)
         if encoded is not None:
             a=b=encoded
-        elif not solid_backdrop_ink:
+        else:
+            for side,category in color_domain_failures:
+                fail(category,'known source pixel violates visible color domain',side=side,pixel=point)
+            for side in collinear_domain_failures:
+                fail('visual','joint color violates actual source opacity/order extrema',side=side,pixel=point)
             # The continuous inverse can reject a boundary RGB8 value. A
             # verified pair already proves the exact encoded source order.
-            for side in domain_failures:
-                fail('visual','visible contributions violate actual source-over order/opacity domain',side=side,pixel=point)
+            if not solid_backdrop_ink:
+                for side in domain_failures:
+                    fail('visual','visible contributions violate actual source-over order/opacity domain',side=side,pixel=point)
         same_shadow = _encoded_shadow_pair(sides,(a,b),x,y)
         if same_shadow is None and (dpr==1 or flat_black_rgb8 and dpr==1.5):
             same_shadow = _encoded_shadow_over_straight_border(sides,(a,b),x,y,dpr=dpr)
@@ -3256,7 +3264,9 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 # One reference basis for both pixels; material differences are
                 # output differences, never a choice of a favorable native basis.
                 basis=sides[0]['basis'];solutions=[paint_coordinates(rgb,sides[0]['basis_key']) for rgb in (a,b)]
-                if not all(valid for valid,_ in solutions):fail('visual','known paired pixel is outside fixed reference visible basis',pixel=point)
+                if not all(valid for valid,_ in solutions):
+                    if encoded is None:
+                        fail('visual','known paired pixel is outside fixed reference visible basis',pixel=point)
                 else:
                     coordinates=[values for _,values in solutions]
                     error=max((abs(x-y) for x,y in zip(*coordinates)),default=0);max_joint=max(max_joint,error)

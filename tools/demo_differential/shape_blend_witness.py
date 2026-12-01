@@ -662,11 +662,39 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
     return pixels
 
 
+def opaque_pixel_fill(row, coverage, x, y, dpr):
+    if (coverage != 1 or row['kind'] != 'fill' or
+            row['alpha'] != 1 or row['opacity'] != 1 or any(opacity != 1 for _,opacity in row['groups'])):
+        return False
+    px,py,right,bottom = x/dpr,y/dpr,(x+1)/dpr,(y+1)/dpr
+
+    def contains_pixel(bounds):
+        return (bounds['x'] <= px and right <= bounds['x']+bounds['width'] and
+                bounds['y'] <= py and bottom <= bounds['y']+bounds['height'])
+
+    bounds = row['bounds']
+    radii = row['radii']
+    radius = max(radii) if isinstance(radii,(tuple,list)) else radii
+    if not contains_pixel(bounds) or not all(contains_pixel(clip) for clip in row['clips']):
+        return False
+    # Require the whole physical pixel inside a central strip of the fill.
+    # A corner center with unit analytic coverage cannot prove opaque backing.
+    return (bounds['x']+radius <= px and right <= bounds['x']+bounds['width']-radius or
+            bounds['y']+radius <= py and bottom <= bounds['y']+bounds['height']-radius)
+
+
 def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
     if observed[0] == observed[1]:
         return None
     px, py = (x + .5) / dpr, (y + .5) / dpr
-    def admissible(allowed, active):
+    def admissible(allowed, side):
+        active = side['active']
+        if (dpr == 1 and len(active) > 1 and not any(active[0] is row for row in allowed) and
+                (coverage := side.get('coverages')) is not None and
+                opaque_pixel_fill(active[0],coverage[0],x,y,dpr) and active[0]['color'] == (1,)*3 and
+                all(row['groups'] == active[0]['groups'] for row in allowed)):
+            # The independent control uses this same opaque white backing.
+            active = active[1:]
         observed_order = [item for item in allowed if any(item is row for row in active)]
         return (active and len(observed_order) == len(active) and
                 all(a is b for a, b in zip(observed_order, active, strict=True)) and
@@ -675,5 +703,5 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
 
     matches = [layers for layers, expected in pixels.get((x, y), ())
                if (expected if encode is None else encode(expected)) == observed
-               and all(admissible(rows, side['active']) for rows, side in zip(layers, sides, strict=True))]
+               and all(admissible(rows, side) for rows, side in zip(layers, sides, strict=True))]
     return observed[0] if len(matches) == 1 else None
