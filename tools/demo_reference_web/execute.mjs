@@ -11,11 +11,13 @@ const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 // Keep copied fault-control workers bound to this frozen font helper closure.
 const { fontStyle, platformFontRuns } = await import(config.font_worker);
 const { observePaintStack } = await import(new URL('paint_observer.mjs',config.font_worker));
-const { renderOpaqueOutlineControls } = await import(new URL('opaque_outline_controls.mjs',config.font_worker));
+const { renderOpaqueOutlineControls, collectInlineSearchSources, renderInlineSearchControls } =
+  await import(new URL('opaque_outline_controls.mjs',config.font_worker));
 const { prepared, request, output, build, provenance } = config;
 const { definition, nonce, font_files: fonts } = request;
 const fixture = definition.fixture;
 const outlineSources = new Map();
+const searchSources=new Map();
 const require = createRequire(path.join(prepared.install, 'package.json'));
 const { chromium } = require('playwright');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -646,6 +648,7 @@ try {
         const observePaint = () => observePaintStack(cdp,paintIdentities,{nonce,step:action.step,
           revision,viewport:realRAF,compositorLayers});
         const paintStack=await observePaint();
+        if (fixture.viewport.dpr===1.5 && searchSources.size<2) collectInlineSearchSources(paintStack.layers,searchSources);
         const screenshot = await page.screenshot({ path: path.join(output, pngPath), animations: 'allow', caret: 'initial',
           scale: 'device', timeout: 5000 });
         expect(paintStack.snapshot_digest === (await observePaint()).snapshot_digest,
@@ -744,9 +747,11 @@ try {
   expect(completedCheckpoints.length === definition.checkpoints.length, 'incomplete checkpoint execution');
   const finalCallbacks=await page.evaluate(() => [...window.__reference.callbacks]);
   const outlineControls=await renderOpaqueOutlineControls(browser,fixture.viewport,outlineSources);
+  const searchControls=await renderInlineSearchControls(browser,fixture.viewport,searchSources);
   record('complete', '', { effective_inputs: effective, callbacks: finalCallbacks,
     resources: { network, isolated_context: true, desktop_fallback: false, source_identity_verified: true,
       ...(outlineControls.length ? {opaque_outline_controls:outlineControls} : {}),
+      ...(searchControls.length ? {inline_search_controls:searchControls} : {}),
       actual_inputs: settledInputs, actual_initial_inputs: effective.actual_initial_inputs } });
 } catch (error) {
   fs.writeFileSync(path.join(output, 'error.json'), JSON.stringify({ error: String(error.stack ?? error), network, errors }, null, 2));

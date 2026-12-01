@@ -5,7 +5,9 @@ Missing calibration or actual font/ROI evidence is an error, never a weaker pass
 """
 from __future__ import annotations
 
+import base64
 import hashlib
+import io
 import json
 import math
 import re
@@ -2433,16 +2435,22 @@ def _paired_svg_coverage(web, native, x, y):
     return coverage
 
 
-def _white_backing_svg_codes(sides, x, y):
+def _opaque_white_svg_backing(sides):
     for side in sides:
         rows = side['active']
         if len(rows) < 2 or side['variable'] != [len(rows)-1]:
-            return None
+            return False
         # An opaque last fill hides any earlier shadow or underlay.
         backing = rows[-2]
         if (side['coverages'][-2] != 1 or backing['kind'] != 'fill' or backing['color'] != (1, 1, 1) or
                 backing['alpha'] * backing['opacity'] != 1 or backing['groups']):
-            return None
+            return False
+    return True
+
+
+def _white_backing_svg_codes(sides, x, y):
+    if not _opaque_white_svg_backing(sides):
+        return None
     web, native = (side['active'][-1] for side in sides)
     coverage = _paired_svg_coverage(web, native, x, y)
     if coverage is None:
@@ -2450,6 +2458,62 @@ def _white_backing_svg_codes(sides, x, y):
     web_alpha, native_alpha = (row['alpha'] * row['opacity'] for row in (web, native))
     browser_source = math.floor(web_alpha * 255 + .5) * (coverage + 1) // 256
     return (255-browser_source,)*3, (255-_vulkan_svg_alpha_code(coverage,native_alpha),)*3
+
+
+def _read_inline_search_control(row, image_module):
+    from .formal_icon_source import stationary_svg_glyph
+
+    if (not isinstance(row, dict) or row.get('source') != 'independent Chromium inline SVG' or
+            not isinstance(path := row.get('path'), str) or not 0 < len(path) <= 4096 or
+            not isinstance(encoded := row.get('png'), str) or not 0 < len(encoded) <= 10924 or
+            (phase := row.get('phase')) not in ([0,2],[2,0])):
+        raise ProtocolError('invalid independent inline SVG source')
+    signature = (re.sub(r'\s+', '', path), 'nonzero', '64 64 896 896')
+    glyph = stationary_svg_glyph('search', signature)
+    if glyph is None:
+        raise ProtocolError('independent inline SVG differs from the official SearchOutlined path')
+    width, height = (21 + 3*(axis == 2) for axis in phase)
+    try:
+        png = base64.b64decode(encoded, validate=True)
+        if len(png)>8192 or hashlib.sha256(png).hexdigest()!=row.get('sha256'):
+            raise ValueError('inline SVG digest differs')
+        with image_module.open(io.BytesIO(png)) as picture:
+            if picture.format!='PNG' or picture.mode!='RGB' or picture.size!=(width,height):
+                raise ValueError('inline SVG aperture differs')
+            colors = picture.tobytes()
+    except (OSError, ValueError) as error:
+        raise ProtocolError('malformed inline SVG control PNG') from error
+    if all(c==255 for c in colors) or colors[::3]!=colors[1::3] or colors[::3]!=colors[2::3]:
+        raise ProtocolError('independent inline SVG lacks black ink')
+    return tuple(phase), (glyph, colors[::3])
+
+
+def _inline_search_codes(sides, control, x, y):
+    if control is None or not _opaque_white_svg_backing(sides):
+        return None
+    web, native = (side['active'][-1] for side in sides)
+    shape = native.get('native_glyph_mask')
+    if (not shape or not web.get('formal_svg') or web.get('web_svg_support') is not shape or
+            any(row['kind']!='glyph' or row['groups'] or row['color']!=(0,)*3 or
+                struct.pack('<f',row['alpha']*row['opacity'])!=struct.pack('<f',.88) for row in (web,native))):
+        return None
+    _, ink = native['glyph_source']
+    source = ink['atlas_source']
+    palette, native_codes = control
+    phase = source['phase'], source['phase_y']
+    entry = palette.get(phase)
+    if entry is None or source['glyph_id'] != entry[0] or source.get('svg_layout_snap') is not False:
+        return None
+    mask, left, top = shape
+    dx, dy = x-left, y-top
+    shift_x, shift_y = (axis == 2 for axis in phase)
+    if ((mask.width,mask.height)!=(21+shift_x,21+shift_y) or
+            not 0<=dx<mask.width or not 0<=dy<mask.height):
+        return None
+    stride = 21 + 3*shift_x
+    web_value = entry[1][(dy+shift_y)*stride+dx+shift_x]
+    native_value = native_codes[mask.at(dx,dy)]
+    return (web_value,)*3,(native_value,)*3
 
 
 def _chip_backing_svg_codes(sides, x, y):
@@ -2811,6 +2875,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     opacity_surfaces=False
     opacity_palette=None
     flat_black_rgb8=getattr(shape_witnesses,'flat_black_rgb8',False)
+    inline_search = (glyph_priors or {}).get('inline_search_control') if flat_black_rgb8 and dpr==1.5 else None
     software_vulkan_rgb8=(getattr(shape_witnesses,'paired_shadow_rgb8',False) and
                           native.get('provenance',{}).get('shape_rasterizer')=='skia-rounded-coverage')
     tinted_text_rasterizer=('directwrite-3x1' if flat_black_rgb8 else
@@ -3089,6 +3154,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         # The same source stack can have two exact RGB8 encodings. Both actual
         # pixels must independently match their encoding before pairing them.
         encoded=verified_blend(blend_pixels,x,y,dpr,sides,(a,b)) if blend_pixels else None
+        if encoded is None and inline_search is not None and a!=b and _inline_search_codes(sides,inline_search,x,y)==(a,b):
+            encoded=a
         if encoded is None:
             encoded=_encoded_white_popup(sides,(a,b),x,y)
         if encoded is None and flat_black_rgb8 and dpr==1.5:
@@ -3573,6 +3640,18 @@ def compare(case, native, web, directories, profile, image_module, *, profile_pr
     shape_witnesses=(ShapeWitnesses(manifest,ROOT,outline_controls=outline_controls)
                      if manifest['environment']['native_capture'].get('shape_rasterizer') == 'skia-rounded-coverage'
                      else None)
+    if (glyph_priors is not None and shape_witnesses and shape_witnesses.flat_black_rgb8 and
+            fixture['viewport']['dpr']==1.5 and
+            (controls := web['records'][-1]['resources'].get('inline_search_controls', []))):
+        from .native_shadow_witness import capture_inline_search_codes
+
+        if not isinstance(controls, list) or len(controls)>2:
+            raise ProtocolError('invalid independent inline SVG control set')
+        web_ink = dict(_read_inline_search_control(control, image_module) for control in controls)
+        if len(web_ink) != len(controls):
+            raise ProtocolError('duplicate independent inline SVG control phase')
+        palette = capture_inline_search_codes(manifest, ROOT, shape_witnesses.binary)
+        glyph_priors['inline_search_control'] = (web_ink, palette)
     allowed={(f['size'],f['weight']) for f in scope['font_sizes_weights']}
     weights={(f['sha256'],f['face_index']):f['weight'] for f in fixture['fonts']}
     for checkpoint in native['checkpoints'].values():

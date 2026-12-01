@@ -268,7 +268,7 @@ def quarter_icon_masks(manifest, root, texts):
 
 
 def layout_icon_key(ink):
-    from .formal_icon_source import official, single_path_for_glyph
+    from .formal_icon_source import official, resource, single_path_for_glyph
 
     _, source_manifest, _ = official()
     source = ink['atlas_source']
@@ -283,11 +283,13 @@ def layout_icon_key(ink):
     key = source['glyph_id'], em, source['phase'], source['phase_y']
     if source.get('svg_layout_snap') is True:
         return key
-    if (source.get('svg_layout_snap') is False and em == int(em) and key[2:] == (0, 0) and
-            single_path_for_glyph(source['glyph_id'])):
-        # The submitted unsnapped viewBox has an exact integral viewport.
-        # Keep its grayscale raster request distinct from the layout raster.
-        return (*key, False)
+    if source.get('svg_layout_snap') is False and em == int(em) and single_path_for_glyph(source['glyph_id']):
+        if key[2:] == (0, 0):
+            return (*key, False)
+        if em == 21 and key[2:] in ((0,2),(2,0)):
+            search, _, _, cmap = resource('SearchOutlined')
+            if key[0] == cmap[search['layers'][0]['codepoint']]:
+                return (*key, False)
     return None
 
 
