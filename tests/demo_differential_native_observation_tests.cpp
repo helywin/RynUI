@@ -379,6 +379,10 @@ void semantic_and_retirement_controls() {
                     }
                     require(snapshot.role == ReferenceSurfaceRole::comparison_example && snapshot.visible,
                             "paired sample did not retain the transparent document shell");
+                    const auto& components = fixture.buttons.components();
+                    const auto& card_content = components.children(surface.component);
+                    require(card_content.size() == 1 && components.children(card_content.front()).size() == 2,
+                            "paired sample must contain its title and factory without a Gallery source footer");
                     const auto& instances = fixture.services.surfaces().instances();
                     for (std::uint32_t i = 0; i < snapshot.visual_range.count; ++i) {
                         require(instances.at(snapshot.visual_range.first + i).opacity == 0,

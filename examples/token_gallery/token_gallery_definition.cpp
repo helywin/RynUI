@@ -13171,10 +13171,10 @@ GallerySamplePage make_gallery_sample_page(const GalleryPageRoute& route, const 
                         .role(paired ? ReferenceSurfaceRole::comparison_example : ReferenceSurfaceRole::example)
                         .content_padding(card_padding)
                         .layout(ryn::LayoutStyle{}.width(card_width)),
-                    [state, factory, footer] {
+                    [state, factory, footer, paired] {
                         ryn::Flex(
                             ryn::FlexProps{}.vertical(true).align(ryn::FlexAlign::Start).gap(ryn::dp(12)),
-                            [state, factory, footer] {
+                            [state, factory, footer, paired] {
                                 ryn::Text(
                                     ryn::TextProps{}.content(gallery_field(factory.descriptor.identity, "title")));
                                 if (state->page_family == GalleryInputFamily::password ||
@@ -13195,7 +13195,9 @@ GallerySamplePage make_gallery_sample_page(const GalleryPageRoute& route, const 
                                 } else {
                                     factory.mount(state);
                                 }
-                                if (footer) {
+                                // Source-panel chrome belongs to the Gallery page, outside
+                                // the authored case and the reference's overflow guard.
+                                if (footer && !paired) {
                                     footer(factory.descriptor, state->document_width);
                                 }
                             });
