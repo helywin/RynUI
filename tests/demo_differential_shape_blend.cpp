@@ -264,8 +264,10 @@ std::vector<std::uint8_t> shadow_group_alpha(const ShadowGroupSource& source) {
     return alpha;
 }
 
-std::vector<std::uint8_t> shadow_group_opaque_alpha(const ShadowGroupSource& source) {
-    std::vector<std::uint8_t> alpha(static_cast<std::size_t>(source.width) * source.height);
+NativeShadowCoverage shadow_group_native_alpha(const ShadowGroupSource& source) {
+    NativeShadowCoverage coverage;
+    coverage.opaque_alpha.resize(static_cast<std::size_t>(source.width) * source.height);
+    coverage.layers.reserve(source.shadows.size());
     for (const auto& shadow : source.shadows) {
         LockedShapeGeometry layer{source.caster, source.radius};
         layer.kind = ryn::detail::LockedShapeKind::exterior_shadow;
@@ -278,17 +280,20 @@ std::vector<std::uint8_t> shadow_group_opaque_alpha(const ShadowGroupSource& sou
         if (!mask) {
             return {};
         }
+        auto& source_alpha = coverage.layers.emplace_back(coverage.opaque_alpha.size());
         for (std::uint32_t y = 0; y < mask->height; ++y) {
             for (std::uint32_t x = 0; x < mask->width; ++x) {
                 const auto raster_index = static_cast<std::size_t>(y) * mask->width + x;
                 const auto group_index = static_cast<std::size_t>(y + mask->top) * source.width + x + mask->left;
-                const unsigned prior = 255 - alpha[group_index];
+                const unsigned prior = 255 - coverage.opaque_alpha[group_index];
                 const unsigned sample = mask->pixels[raster_index];
-                alpha[group_index] = static_cast<std::uint8_t>(255 - (prior * (255 - sample) + 127) / 255);
+                source_alpha[group_index] = static_cast<std::uint8_t>(sample);
+                coverage.opaque_alpha[group_index] =
+                    static_cast<std::uint8_t>(255 - (prior * (255 - sample) + 127) / 255);
             }
         }
     }
-    return alpha;
+    return coverage;
 }
 
 } // namespace rynui::example

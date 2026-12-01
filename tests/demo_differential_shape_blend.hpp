@@ -49,6 +49,11 @@ struct ShadowGroupSource {
     std::uint32_t height{};
 };
 
+struct NativeShadowCoverage {
+    std::vector<std::uint8_t> opaque_alpha;
+    std::vector<std::vector<std::uint8_t>> layers;
+};
+
 // Reconstruct RGB8 source-over on white independently for the two raster paths.
 [[nodiscard]] std::vector<ShapeBlendSample> shape_blend_samples(const ShapeBlendSource& source);
 
@@ -57,6 +62,6 @@ struct ShadowGroupSource {
 
 // Replay the same independently sourced geometry as individual locked R8
 // writes into an opaque UNORM8 target. Empty means no bounded raster.
-[[nodiscard]] std::vector<std::uint8_t> shadow_group_opaque_alpha(const ShadowGroupSource& source);
+[[nodiscard]] NativeShadowCoverage shadow_group_native_alpha(const ShadowGroupSource& source);
 
 } // namespace rynui::example

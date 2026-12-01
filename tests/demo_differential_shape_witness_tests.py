@@ -186,6 +186,29 @@ def hard_shadow_stack(side):
 
 
 class RoundedBlendWitnessTests(unittest.TestCase):
+    def test_isolated_soft_shadow_replays_native_sources_in_order_over_known_backdrop(self):
+        from demo_differential.comparison import _encoded_shadow_pair
+
+        bottom = dict(kind='shadow', color=(5/255,145/255,1), alpha=.1, opacity=1, groups=[], blur=0)
+        browser = (bytes([22]), 1, 1, (3, 4))
+        opaque = (bytes([23]), 1, 1, (3, 4))
+        binding = object(), 3, browser, opaque
+        layers = tuple(bytes([value]) for value in (1,7,16))
+        web = dict(kind='shadow', bound_shadow_pair=binding, isolated_shadow_witness=browser)
+        native = dict(kind='shadow', bound_shadow_pair=binding, native_shadow_witness=opaque,
+                      native_shadow_sources=(layers, 1, 1, (3, 4)))
+        sides = [dict(active=[dict(bottom), *[row.copy() for _ in range(3)]], coverages=[1]*4, variable=[1,2,3])
+                 for row in (web,native)]
+        observed = ((210,223,233),(209,221,232))
+        self.assertEqual(_encoded_shadow_pair(sides, observed, 3, 4), observed[0])
+        self.assertIsNone(_encoded_shadow_pair(sides, (observed[0],(209,222,232)), 3, 4))
+        self.assertIsNone(_encoded_shadow_pair(sides, observed, 4, 4))
+        sides[1]['active'][1]['native_shadow_sources'] = (layers[::-1], 1, 1, (3, 4))
+        self.assertIsNone(_encoded_shadow_pair(sides, observed, 3, 4))
+        sides[1]['active'][1]['native_shadow_sources'] = (layers, 1, 1, (3, 4))
+        sides[0]['coverages'][0] = .9
+        self.assertIsNone(_encoded_shadow_pair(sides, observed, 3, 4))
+
     def test_translucent_rounded_fill_requires_matching_physical_branches(self):
         web, native = [hard_shadow_stack(side)[1:] for side in ('web', 'native')]
         for fill, _ in (web, native):

@@ -1078,6 +1078,24 @@ def _bound_shadow_is_transparent(row,x,y):
     return bool(pair and _shadow_alpha_at(pair[2],x,y)==_shadow_alpha_at(pair[3],x,y)==0)
 
 
+def _isolated_shadow_backdrop(layers, coverages):
+    composite = _composite_point(layers, coverages)
+    if composite == (1, 1, 1):
+        return (255,)*3
+    if not layers or any(c != 1 or row['opacity'] != 1 or any(opacity != 1 for _, opacity in row['groups'])
+                         for row, c in zip(layers, coverages, strict=True)):
+        return None
+    if any(row['kind'] != 'fill' or row['color'] != (1, 1, 1) or row['alpha'] != 1 for row in layers[:-1]):
+        return None
+    backing = layers[-1]
+    alpha = struct.pack('<f', backing['alpha'])
+    tint = backing['kind'] == 'fill' and backing['color'] == (0, 0, 0) and alpha == struct.pack('<f', .06)
+    hard_shadow = backing['kind'] == 'shadow' and backing.get('blur') == 0 and alpha == struct.pack('<f', .1)
+    if tint or hard_shadow:
+        return tuple(round(channel*255) for channel in composite)
+    return None
+
+
 def _matches_isolated_shadow_rgb(layers,coverages,variable,observed,x,y,*,key='isolated_shadow_witness'):
     first=variable[0]
     if variable!=list(range(first,len(layers))):
@@ -1085,13 +1103,27 @@ def _matches_isolated_shadow_rgb(layers,coverages,variable,observed,x,y,*,key='i
     witness=layers[first].get(key)
     if not witness or any(row.get(key) is not witness for row in layers[first:]):
         return False
-    if _composite_point(layers[:first],coverages[:first])!=(1,1,1):
-        return False
+    backdrop = _isolated_shadow_backdrop(layers[:first], coverages[:first])
     alpha=_shadow_alpha_at(witness,x,y)
-    if alpha is None:
+    if backdrop is None or alpha is None:
         return False
-    output=255-alpha
-    return tuple(observed)==(output,output,output)
+    if backdrop == (255,)*3:
+        return tuple(observed)==(255-alpha,)*3
+    if not layers[first].get('bound_shadow_pair'):
+        return False
+    if key == 'isolated_shadow_witness':
+        return tuple(observed)==tuple(channel*(256-alpha)//256 for channel in backdrop)
+    if not (source := layers[first].get('native_shadow_sources')):
+        return False
+    planes, width, height, shift = source
+    if len(planes) != len(variable):
+        return False
+    for plane in planes:
+        sample = _shadow_alpha_at((plane, width, height, shift), x, y)
+        if sample is None:
+            return False
+        backdrop = tuple((channel*(255-sample)+127)//255 for channel in backdrop)
+    return tuple(observed)==backdrop
 
 
 def _encoded_shadow_pair(sides, observed, x, y):
@@ -1100,6 +1132,10 @@ def _encoded_shadow_pair(sides, observed, x, y):
     web, native = sides
     group = web['active'][web['variable'][0]].get('bound_shadow_pair')
     if group is None or native['active'][native['variable'][0]].get('bound_shadow_pair') is not group:
+        return None
+    backdrops = [_isolated_shadow_backdrop(side['active'][:side['variable'][0]],
+                                          side['coverages'][:side['variable'][0]]) for side in sides]
+    if backdrops[0] != backdrops[1]:
         return None
     for side, rgb, key in zip(sides, observed, ('isolated_shadow_witness', 'native_shadow_witness'), strict=True):
         if len(side['variable']) != group[1]:

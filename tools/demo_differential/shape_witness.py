@@ -153,6 +153,7 @@ class ShapeWitnesses:
         self.blend_samples = {}
         self.shadow_groups = {}
         self.shadow_opaque = {}
+        self.shadow_sources = {}
         environment = manifest.get('environment', {})
         native = environment.get('native', {})
         capture = environment.get('native_capture', {})
@@ -195,6 +196,8 @@ class ShapeWitnesses:
                     row['bound_shadow_pair'] = binding
                 for row in staged:
                     row['native_shadow_witness'] = native_witness
+                    if spec in self.shadow_sources:
+                        row['native_shadow_sources'] = self.shadow_sources[spec], spec[6], spec[7], shift
 
     def _shadow_batch(self, specs):
         work = self.root / 'out/demo-differential/shadow-group-witnesses' / uuid.uuid4().hex
@@ -221,8 +224,15 @@ class ShapeWitnesses:
                 if 'opaque' not in result:
                     raise ProtocolError('CPU shadow witness omitted the opaque R8 playback receipt')
                 if result['opaque'] is not None:
+                    opaque = result['opaque']
                     self.shadow_opaque[spec] = _shadow_plane(
-                        output, result['opaque'], f'shadow-opaque-alpha-{index}.r8', width * height)
+                        output, opaque, f'shadow-opaque-alpha-{index}.r8', width * height)
+                    sources = opaque.get('layers')
+                    if not isinstance(sources, list) or len(sources) != len(spec[8]):
+                        raise ProtocolError('CPU shadow witness omitted an ordered source coverage plane')
+                    self.shadow_sources[spec] = tuple(
+                        _shadow_plane(output, entry, f'shadow-native-alpha-{index}-{layer}.r8', width * height)
+                        for layer, entry in enumerate(sources))
             self.shadow_groups[spec] = alpha
 
     def bind(self, layers, dpr):

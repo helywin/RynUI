@@ -462,12 +462,21 @@ void write_shadow_group_witnesses(const Json& request, const std::filesystem::pa
                             {"width", integer(width)},
                             {"height", integer(height)}};
         if (paired_native) {
-            const auto native = shadow_group_opaque_alpha(source);
-            if (!native.empty()) {
+            const auto native = shadow_group_native_alpha(source);
+            if (!native.opaque_alpha.empty()) {
                 const auto native_name = "shadow-opaque-alpha-" + index + ".r8";
-                write(output / native_name, std::as_bytes(std::span{native}));
+                write(output / native_name, std::as_bytes(std::span{native.opaque_alpha}));
+                Json::Array layers;
+                for (const auto& plane : native.layers) {
+                    const auto layer_name =
+                        "shadow-native-alpha-" + index + "-" + std::to_string(layers.size()) + ".r8";
+                    write(output / layer_name, std::as_bytes(std::span{plane}));
+                    layers.emplace_back(
+                        Json::Object{{"path", layer_name}, {"sha256", gallery_demo_file_sha256(output / layer_name)}});
+                }
                 result.emplace("opaque", Json::Object{{"path", native_name},
-                                                      {"sha256", gallery_demo_file_sha256(output / native_name)}});
+                                                      {"sha256", gallery_demo_file_sha256(output / native_name)},
+                                                      {"layers", std::move(layers)}});
             } else {
                 result.emplace("opaque", Json{});
             }
