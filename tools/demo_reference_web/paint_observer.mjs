@@ -193,6 +193,127 @@ function isolatedShadowCommands(log, layer, bounds) {
   return matches.length===1 ? matches[0] : null;
 }
 
+async function compositorCommands(cdp, layer, logByLayer) {
+  let log=logByLayer.get(layer.layerId);
+  if (log===undefined) {
+    const {snapshotId}=await cdp.send('LayerTree.makeSnapshot',{layerId:layer.layerId});
+    try {
+      ({commandLog:log}=await cdp.send('LayerTree.snapshotCommandLog',{snapshotId}));
+      logByLayer.set(layer.layerId,log);
+    } finally {
+      await cdp.send('LayerTree.releaseSnapshot',{snapshotId});
+    }
+  }
+  return log;
+}
+
+function firstTintOnClearSurface(log, tint) {
+  const [clear,save,translate]=log;
+  if (clear?.method!=='drawPaint' || clear.params.paint?.color!=='#00000000' ||
+      clear.params.paint?.blendMode!=='Src' || save?.method!=='save' || translate?.method!=='translate' ||
+      translate.params.dx!==tint.dx || translate.params.dy!==tint.dy) return false;
+  const aperture=rect=>rect?.left===tint.left && rect.top===tint.top &&
+    rect.right===tint.right && rect.bottom===tint.bottom;
+  const outside=(rect,state,margin)=>rect && [rect.left,rect.top,rect.right,rect.bottom,margin].every(Number.isFinite) &&
+    (rect.right+state.x+margin<=tint.left || rect.left+state.x-margin>=tint.right ||
+     rect.bottom+state.y+margin<=tint.top || rect.top+state.y-margin>=tint.bottom);
+  let state={x:0,y:0,disjoint:false,clipped:false};
+  const saved=[];
+  for (let index=3;index<log.length;++index) {
+    const {method,params}=log[index];
+    const clip=method==='clipRect' || method==='clipRRect';
+    if (!['save','restore','translate','concat44','clipRect','clipRRect','drawRect','drawRRect',
+      'drawTextBlob','drawPath'].includes(method) || (clip && params['SkRegion::Op']!=='kIntersect_Op')) return false;
+    if (method==='save') {
+      saved.push(state);
+      state={...state};
+    } else if (method==='restore') {
+      if (saved.length===0) return false;
+      state=saved.pop();
+    } else if (!state.disjoint) {
+      if (method==='translate') {
+        state.x+=params.dx;
+        state.y+=params.dy;
+      } else if (clip) {
+        const rect=params.rect??params.rrect;
+        const draw=log[index+1];
+        if (method==='clipRRect' && !state.clipped && state.x===0 && state.y===0 && params.softClipEdgeStyle===true &&
+            aperture(rect) && draw?.method==='drawRect' && aperture(draw.params.rect) &&
+            draw.params.paint?.color==='#0A000000' && draw.params.paint.styleName==='Fill' &&
+            normalSourceOver(draw.params.paint)) return index+1;
+        state.disjoint=outside(rect,state,1);
+        state.clipped=true;
+      } else {
+        const rect=params?.rect??params?.rrect;
+        const stroke=params?.paint?.styleName==='Stroke' ? params.paint.strokeWidth : 0;
+        if (!['drawRect','drawRRect'].includes(method) || !outside(rect,state,stroke+1)) return false;
+      }
+    }
+  }
+  return false;
+}
+
+function normalSourceOver(paint) {
+  return (paint.blendMode===undefined || paint.blendMode==='SrcOver') && !paint.imageFilter && !paint.maskFilter &&
+    !paint.colorFilter && !paint.shader;
+}
+
+function tintCommandMembers(log, tintOrdinal, nodes) {
+  const tail=log.slice(tintOrdinal+1,tintOrdinal+13);
+  const methods=['restore','save','translate','clipRect','save','concat44','drawPath','restore','restore',
+    'save','clipRect','drawTextBlob'];
+  if (tail.length!==methods.length || !tail.every((row,i)=>row.method===methods[i])) return [];
+  const {dx,dy}=tail[2].params;
+  const pathClip=tail[3].params;
+  const pathPaint=tail[6].params.paint;
+  const textClip=tail[10].params;
+  const text=tail[11].params;
+  const sameRect=(bounds,rect,x=0,y=0)=>bounds && rect && bounds.x===rect.left+x && bounds.y===rect.top+y &&
+    bounds.width===rect.right-rect.left && bounds.height===rect.bottom-rect.top;
+  if ([pathClip,textClip].some(clip=>clip['SkRegion::Op']!=='kIntersect_Op') ||
+      pathPaint?.color!=='#40000000' || pathPaint.styleName!=='Fill' || !normalSourceOver(pathPaint) ||
+      text.paint?.color!=='#E0000000' || text.paint.styleName!=='Fill' || !normalSourceOver(text.paint)) return [];
+  const paths=nodes.filter(node=>node.node_name.toLowerCase()==='path' &&
+    node.style.fill==='rgba(0, 0, 0, 0.25)' && node.style['fill-opacity']==='1' &&
+    node.actual.clips.some(clip=>sameRect(clip.bounds,pathClip.rect,dx,dy)));
+  const texts=nodes.filter(node=>node.node_type===3 && node.style.color==='rgba(0, 0, 0, 0.88)' &&
+    sameRect(node.actual.bounds,textClip.rect) && node.actual.text?.boxes[0]?.x===text.x &&
+    node.actual.text.semantic_groups[0]?.inline_ink?.baseline===text.y);
+  return paths.length===1 && texts.length===1 ? [paths[0].backend_node_id,texts[0].backend_node_id] : [];
+}
+
+async function observeIsolatedTint(cdp, node, layers, compositorLayers, logByLayer) {
+  const bounds=node.actual.bounds;
+  const owners=compositorLayers.filter(layer=>{
+    if (!layer.drawsContent || layer.transform?.length!==16) return false;
+    const x=layer.transform[12], y=layer.transform[13];
+    const identity=[1,0,0,0,0,1,0,0,0,0,1,0,x,y,0,1];
+    return layer.transform.every((value,index)=>value===identity[index]) && x<=bounds.x && y<=bounds.y &&
+      x+layer.width>=bounds.x+bounds.width && y+layer.height>=bounds.y+bounds.height;
+  });
+  const matches=[];
+  for (const layer of owners) {
+    const log=await compositorCommands(cdp,layer,logByLayer);
+    const command=firstTintOnClearSurface(log,{left:bounds.x,top:bounds.y,right:bounds.x+bounds.width,
+      bottom:bounds.y+bounds.height,dx:-layer.transform[12],dy:-layer.transform[13]});
+    if (!command) continue;
+    const foreign=new Set(compositorLayers.filter(other=>other.drawsContent && other.layerId!==layer.layerId)
+      .map(other=>other.backendNodeId));
+    const liveInk=layers.filter(ink=>{
+      const index=ink.ancestry.indexOf(node.backend_node_id);
+      return index>0 && ink.ancestry.slice(0,index+1).every(id=>!foreign.has(id)) && ink.style.opacity==='1' &&
+        ink.style.display!=='none' && ink.style.visibility==='visible' &&
+        ink.composition_group_path.every(group=>group.opacity==='1');
+    });
+    // LayerTree associates a squashed layer with its first paint owner. Match
+    // the actual neighboring clipped ink commands to this node's live ink.
+    const members=tintCommandMembers(log,command,liveInk);
+    if (members.length) matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,
+      command,bounds,members});
+  }
+  return matches.length===1 ? matches[0] : null;
+}
+
 async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLayer) {
   const bounds=node.actual.bounds;
   const matrix=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
@@ -202,16 +323,7 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLaye
     layer.transform[12]+layer.width>=bounds.x+bounds.width && layer.transform[13]+layer.height>=bounds.y+bounds.height);
   const matches=[];
   for (const layer of layers) {
-    let log=logByLayer.get(layer.layerId);
-    if (log===undefined) {
-      const {snapshotId}=await cdp.send('LayerTree.makeSnapshot',{layerId:layer.layerId});
-      try {
-        ({commandLog:log}=await cdp.send('LayerTree.snapshotCommandLog',{snapshotId}));
-        logByLayer.set(layer.layerId,log);
-      } finally {
-        await cdp.send('LayerTree.releaseSnapshot',{snapshotId});
-      }
-    }
+    const log=await compositorCommands(cdp,layer,logByLayer);
     // Hit-test rectangles can change when the popup shares a layer with its
     // trigger. Match the exact rounded knockout and its shadow draws.
     const witness=isolatedShadowCommands(log,layer,bounds);
@@ -305,10 +417,17 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
   for(const layer of layers)layer.composition_group_path=layer.ancestry.slice().reverse()
     .filter(id=>groupByNode.has(id)).map(id=>({backend_node_id:id,paint_order:groupByNode.get(id).paint_order,
       opacity:groupByNode.get(id).style.opacity}));
-  const shadowLogs=new Map();
+  const layerLogs=new Map();
   for (const layer of layers) {
     const bounds=layer.actual.bounds;
     const opacity=Number(layer.style.opacity);
+    if (layer.node_type===1 && bounds && opacity===1 &&
+        bounds.y<liveViewport.height && bounds.y+bounds.height>0 &&
+        layer.style['background-color']==='rgba(0, 0, 0, 0.04)' && layer.style.transform==='none' &&
+        layer.style['mix-blend-mode']==='normal' && layer.composition_group_path.every(group=>group.opacity==='1')) {
+      const witness=await observeIsolatedTint(cdp,layer,layers,compositorLayers,layerLogs);
+      if (witness) layer.isolated_tint=witness;
+    }
     if (layer.node_type===1 && bounds && layer.stacking_context && opacity>0 && opacity<1 &&
         bounds.y<liveViewport.height && bounds.y+bounds.height>0 &&
         layer.style.transform==='none' && layer.style['mix-blend-mode']==='normal' &&
@@ -321,7 +440,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
         !layer.style['box-shadow'] || layer.style['box-shadow']==='none' ||
         bounds.y>=liveViewport.height || bounds.y+bounds.height<=0 ||
         layer.style.transform!=='none' || layer.composition_group_path.some(group=>group.opacity!=='1')) continue;
-    const witness=await observeIsolatedShadowGroup(cdp,layer,compositorLayers,shadowLogs);
+    const witness=await observeIsolatedShadowGroup(cdp,layer,compositorLayers,layerLogs);
     if (witness) layer.isolated_shadow_group=witness;
   }
   const focused=layers.find(layer=>layer.actual.editor?.focused);

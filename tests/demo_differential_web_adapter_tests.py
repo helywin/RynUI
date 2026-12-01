@@ -84,6 +84,21 @@ class WebBrowserTests(unittest.TestCase):
         records = web.validate_observations(output, req)
         return result, records, output
 
+    def assert_select_tint_surface(self, initial, output):
+        first_tile = initial['resources']['context_tiles'][0]
+        tile = json.loads((output / first_tile['path']).read_bytes())
+        layers = tile['paint_stack']['layers']
+        owner, = (row for row in layers if 'gallery.select.filled' in row['owner_targets'] and
+                  row['style']['background-color'] == 'rgba(0, 0, 0, 0.04)')
+        witness = owner['isolated_tint']
+        self.assertEqual(witness['bounds'], owner['actual']['bounds'])
+        self.assertGreater(witness['command'], 0)
+        members = [row for row in layers if row['backend_node_id'] in witness['members']]
+        self.assertCountEqual([row['node_name'] for row in members], ['#text', 'path'])
+        self.assertTrue(all(owner['backend_node_id'] in row['ancestry'] for row in members))
+        self.assertFalse(any('isolated_tint' in row for row in layers
+                             if 'gallery.select.disabled' in row['owner_targets']))
+
     def test_fractional_calibration_border_and_text_sample_actual_paint_phase(self):
         from demo_differential.adapters import process
         from demo_differential.calibration import KIND, request_bytes
@@ -369,6 +384,7 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
             'checkpoints': {r['step']: r for r in rows if r['type'] == 'checkpoint'}}
         validate_timeline(definition, observed, 'web')
         self.assertFalse(evaluate(definition, observed, 'web'))
+        self.assert_select_tint_surface(observed['checkpoints']['initial'], output)
         self.assertEqual(rows[0]['provenance']['clock_canary']['caret_control'],
                          {'mode': 'manual', 'screenshot': 'initial', 'hidden': False})
         opened = observed['checkpoints']['opened']['resources']['paint_stack']['layers']
@@ -452,8 +468,10 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         definition['fixture']['viewport']['dpr'] = 1.5
         req = {'schema_version': 1, 'nonce': uuid.uuid4().hex, 'definition': definition,
                'font_files': json.loads(FONT_FILE.read_text(encoding='utf-8'))}
-        _, rows, _ = self.execute(req)
+        _, rows, output = self.execute(req)
         validate_timeline(definition, {'records': rows}, 'web')
+        initial = next(row for row in rows if row['type'] == 'checkpoint' and row['step'] == 'initial')
+        self.assert_select_tint_surface(initial, output)
         drafted = next(row for row in rows if row['type'] == 'checkpoint' and row['step'] == 'virtual-drafted')
         contexts = drafted['resources']['actual_inputs']['contexts']
         popup_context = contexts['gallery.select.popup-note']

@@ -454,6 +454,26 @@ class LayeredTests(unittest.TestCase):
         self.assertEqual(encoded_coverage(131,(0.,0.,0.),'fontations-skia-a8'),128/255)
         self.assertEqual(encoded_coverage(74,(1.,0.,0.),'fontations-skia-a8'),76/255)
 
+    def test_light_tint_composites_as_one_surface_only_with_actual_ink_membership(self):
+        from demo_differential.comparison import _black_glyph_over_tint_codes
+
+        bounds = box(12, 20, 160, 32)
+        receipt = dict(source='Chromium LayerTree.snapshotCommandLog', layer_id='101', command=5, bounds=bounds,
+                       members=[72])
+        tint = dict(kind='fill', color=(0,0,0), alpha=.04, opacity=1, groups=[],
+                    source=dict(backend_node_id=8, actual=dict(bounds=bounds), isolated_tint=receipt))
+        glyph = dict(tint, kind='glyph', alpha=.88, source=dict(backend_node_id=72, ancestry=[72,10,8]))
+        sides = [dict(active=[tint,glyph], variable=[1], coverages=[1,1]) for _ in range(2)]
+        self.assertEqual(_black_glyph_over_tint_codes(sides, 17), ((231,)*3, (231,)*3))
+        receipt['members'] = [73]
+        self.assertEqual(_black_glyph_over_tint_codes(sides, 17), ((230,)*3, (231,)*3))
+        receipt['members'] = [72]
+        receipt['bounds'] = box(12, 20, 161, 32)
+        self.assertEqual(_black_glyph_over_tint_codes(sides, 17), ((230,)*3, (231,)*3))
+        receipt['bounds'] = bounds
+        receipt.pop('command')
+        self.assertEqual(_black_glyph_over_tint_codes(sides, 17), ((230,)*3, (231,)*3))
+
     def test_packed_solid_fill_uses_same_byte_grid_as_exact_css_color(self):
         white=dict(kind='fill',color=(1.,)*3,alpha=1,opacity=1,groups=[])
         def gray_fill(code):

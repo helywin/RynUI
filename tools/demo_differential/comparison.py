@@ -1560,6 +1560,22 @@ def _vulkan_svg_alpha_code(mask, opacity):
     return round(f32(f32(sampled * f32(opacity)) * 255))
 
 
+def _same_isolated_tint_surface(tint, glyph):
+    owner = tint.get('source', {})
+    ink = glyph.get('source', {})
+    receipt = owner.get('isolated_tint')
+    if not isinstance(receipt, dict) or receipt.get('source') != 'Chromium LayerTree.snapshotCommandLog':
+        return False
+    layer_id, members = receipt.get('layer_id'), receipt.get('members')
+    command = receipt.get('command')
+    node = owner.get('backend_node_id')
+    return (type(node) is int and isinstance(layer_id, str) and layer_id.isdigit() and
+            type(command) is int and command > 0 and
+            isinstance(members, list) and type(ink.get('backend_node_id')) is int and
+            ink['backend_node_id'] in members and node in ink.get('ancestry', ()) and
+            isinstance(receipt.get('bounds'), dict) and receipt['bounds'] == owner.get('actual', {}).get('bounds'))
+
+
 def _black_glyph_over_tint_codes(sides, mask_byte=None, *, vulkan_svg=False):
     alphas=[]
     for side in sides:
@@ -1580,7 +1596,8 @@ def _black_glyph_over_tint_codes(sides, mask_byte=None, *, vulkan_svg=False):
     # The native target encodes each normal source-over write as UNORM8.
     browser=target=255
     tint,ink=alphas[0]
-    browser=(browser*(256-math.floor(255*tint+.5)))>>8
+    tint_byte=math.floor(255*tint+.5)
+    browser=(browser*(256-tint_byte))>>8
     target=round(target*(1-tint))
     source_alpha=math.floor(255*ink+.5)
     native_alpha=None
@@ -1592,7 +1609,12 @@ def _black_glyph_over_tint_codes(sides, mask_byte=None, *, vulkan_svg=False):
         native_alpha=source_alpha
         if vulkan_svg:
             native_alpha=_vulkan_svg_alpha_code(mask_byte,ink)
-    browser=(browser*(256-source_alpha))>>8
+    if _same_isolated_tint_surface(*sides[0]['active'][-2:]):
+        # The browser writes these two black paints on a transparent N32
+        # surface, then composites its premultiplied alpha over white.
+        browser=255-source_alpha-(tint_byte*(256-source_alpha)//256)
+    else:
+        browser=(browser*(256-source_alpha))>>8
     target=(target*(255-native_alpha)+127)//255 if native_alpha is not None else round(target*(1-ink))
     return (browser,)*3,(target,)*3
 
@@ -1636,7 +1658,8 @@ def _tinted_raster_ink_codes(sides,priors,point,dpr,rasterizer):
     materials = struct.pack('<2f', tint['alpha'] * tint['opacity'], ink['alpha'] * ink['opacity'])
     # These material pairs have independently checked text masks and platform
     # color encodings. Other pairs stay in the calibrated color/coverage path.
-    if materials not in (struct.pack('<2f', .04, .25), struct.pack('<2f', .06, .88)):
+    isolated = materials == struct.pack('<2f', .04, .88) and _same_isolated_tint_surface(tint, ink)
+    if not isolated and materials not in (struct.pack('<2f', .04, .25), struct.pack('<2f', .06, .88)):
         return None
     samples=[_glyph_samples_at_pixel(side,priors,point,dpr) for side in sides]
     if any(sample is None for sample in samples):
