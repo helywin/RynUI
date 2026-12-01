@@ -1195,6 +1195,26 @@ def _encoded_shadow_pair(sides, observed, x, y):
     return observed[0]
 
 
+def _encoded_white_popup(sides, observed, x, y):
+    if observed[0] == observed[1] or any(not side['variable'] or side['active'][-1]['kind']!='fill' for side in sides):
+        return None
+    group = sides[0]['active'][-1].get('white_popup_group')
+    if group is None or sides[1]['active'][-1].get('white_popup_group') is not group:
+        return None
+    count,*witnesses = group
+    for side,rgb,witness in zip(sides,observed,witnesses,strict=True):
+        rows,coverages,variable = (side[key] for key in ('active','coverages','variable'))
+        first = len(rows)-count
+        if (first<0 or variable[0]<first or variable[-1]!=len(rows)-1 or
+                any(row.get('white_popup_group') is not group for row in rows[first:]) or
+                _isolated_shadow_backdrop(rows[:first],coverages[:first])!=(255,)*3):
+            return None
+        contrast = _shadow_alpha_at(witness,x,y)
+        if contrast is None or rgb!=(255-contrast,)*3:
+            return None
+    return observed[0]
+
+
 def _opaque_white_border_box(layers):
     kinds=tuple(row['kind'] for row in layers)
     if kinds not in (('fill','border'),('shadow','fill','border')):
@@ -2462,6 +2482,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         # The same source stack can have two exact RGB8 encodings. Both actual
         # pixels must independently match their encoding before pairing them.
         encoded=verified_blend(blend_pixels,x,y,dpr,sides,(a,b)) if blend_pixels else None
+        if encoded is None:
+            encoded=_encoded_white_popup(sides,(a,b),x,y)
         if encoded is not None:
             a=b=encoded
         else:

@@ -132,6 +132,27 @@ def _native_shadow_group(web_rows, native_layers):
     return matches[0] if len(matches) == 1 else ()
 
 
+def _white_popup_fill(shadows, layers, *, web):
+    source = shadows[0]['source']
+    owner = {name for name in source['owner_targets'] if name.endswith('.popup')}
+    last = next(i for i, row in enumerate(layers) if row is shadows[-1])
+    start = last + 1 - len(shadows)
+    if not owner or last+1>=len(layers) or any(layers[start+i] is not row for i,row in enumerate(shadows)):
+        return None
+    fill = layers[last+1]
+    if (fill['kind'] != 'fill' or fill['alpha'] != 1 or fill['opacity'] != 1 or fill['color'] != (1,)*3 or
+            fill['bounds'] != shadows[0]['bounds'] or fill['clips'] or fill['groups'] != shadows[0]['groups'] or
+            not owner.intersection(fill['source']['owner_targets'])):
+        return None
+    radii = fill['radii'] if web else (fill['radii'],)*4
+    if not isinstance(radii, (tuple,list)) or tuple(radii) != (shadows[0]['radii'],)*4:
+        return None
+    if web and (fill['source'] is not source or type(source['isolated_shadow_group'].get('white_fill_command')) is not int or
+                source['isolated_shadow_group']['white_fill_command'] <= 0):
+        return None
+    return fill
+
+
 def _shadow_plane(output, entry, name, size):
     if not isinstance(entry, dict) or entry.get('path') != name:
         raise ProtocolError('CPU shadow witness names differ from the bounded request')
@@ -191,6 +212,7 @@ class ShapeWitnesses:
         needed = list(dict.fromkeys(spec for _, (spec, _) in inputs if spec not in self.shadow_groups))
         for start in range(0, len(needed), 8):
             self._shadow_batch(needed[start:start+8])
+        white_groups = []
         for rows, (spec, shift) in inputs:
             witness = self.shadow_groups[spec], spec[6], spec[7], shift
             for row in rows:
@@ -206,15 +228,32 @@ class ShapeWitnesses:
                     row['native_shadow_witness'] = native_witness
                     if spec in self.shadow_sources:
                         row['native_shadow_sources'] = self.shadow_sources[spec], spec[6], spec[7], shift
+                if (dpr == 1 and all(value == int(value) for value in spec[:5]) and
+                        (web_fill := _white_popup_fill(rows,layers,web=True)) is not None and (
+                        native_fill := _white_popup_fill(staged,native_layers,web=False)) is not None):
+                    white_groups.append(((*spec,True),shift,(*rows,web_fill),(*staged,native_fill)))
+        needed = list(dict.fromkeys(spec for spec,_,_,_ in white_groups if spec not in self.shadow_groups))
+        for start in range(0, len(needed), 8):
+            self._shadow_batch(needed[start:start+8])
+        for spec,shift,web_rows,native_rows in white_groups:
+            if (opaque := self.shadow_opaque.get(spec)) is None:
+                continue
+            group = (len(web_rows), (self.shadow_groups[spec],spec[6],spec[7],shift),
+                     (opaque,spec[6],spec[7],shift))
+            for row in (*web_rows,*native_rows):
+                row['white_popup_group'] = group
 
     def _shadow_batch(self, specs):
         work = self.root / 'out/demo-differential/shadow-group-witnesses' / uuid.uuid4().hex
         work.mkdir(parents=True)
         request, output = work / 'request.json', work / 'output'
-        groups = [dict(caster=dict(x=x, y=y, width=w, height=h), radius=r, caster_inset=i, width=width, height=height,
-                       shadows=[dict(offset_x=ox, offset_y=oy, blur=b, spread=s, alpha=a)
-                                for ox, oy, b, s, a in shadows])
-                  for x, y, w, h, r, i, width, height, shadows in specs]
+        groups = []
+        for x,y,w,h,r,i,width,height,shadows,*white_fill in specs:
+            group = dict(caster=dict(x=x,y=y,width=w,height=h),radius=r,caster_inset=i,width=width,height=height,
+                         shadows=[dict(offset_x=ox,offset_y=oy,blur=b,spread=s,alpha=a) for ox,oy,b,s,a in shadows])
+            if white_fill:
+                group['include_white_fill'] = True
+            groups.append(group)
         write_json(request, dict(groups=groups, paired_native=self.paired_shadow_rgb8))
         process([self.binary, '--shadow-group-witnesses', request, '--output', output], work / 'process', 60,
                 failure_code=3)

@@ -426,6 +426,14 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertEqual(backdrop['source'], 'Chromium LayerTree.snapshotCommandLog')
         self.assertEqual(backdrop['bounds'], caster['actual']['bounds'])
         self.assertEqual((backdrop['radius'],backdrop['command']), (6,5))
+        delivered_ref = observed['checkpoints']['async-delivered']['resources']['context_tiles'][2]
+        delivered_tile = json.loads((output / delivered_ref['path']).read_bytes())
+        popup, = (row for row in delivered_tile['paint_stack']['layers'] if 'isolated_shadow_group' in row and
+                  'gallery.select.async.popup' in row['owner_targets'])
+        popup_paint = popup['isolated_shadow_group']
+        self.assertEqual(popup_paint['bounds'], popup['actual']['bounds'])
+        self.assertEqual(len(popup_paint['shadows']), 3)
+        self.assertGreater(popup_paint['white_fill_command'], 0)
         self.assertEqual(rows[0]['provenance']['clock_canary']['caret_control'],
                          {'mode': 'manual', 'screenshot': 'initial', 'hidden': False})
         opened = observed['checkpoints']['opened']['resources']['paint_stack']['layers']

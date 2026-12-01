@@ -272,6 +272,7 @@ std::vector<std::uint8_t> shadow_group_alpha(const ShadowGroupSource& source) {
     const LockedShapeGeometry caster{source.caster, source.radius};
     SkCanvas canvas(bitmap);
     canvas.clear(SK_ColorTRANSPARENT);
+    canvas.save();
     canvas.clipRRect(rounded(caster, source.caster_inset), SkClipOp::kDifference, true);
     for (const auto& shadow : source.shadows) {
         SkPaint paint;
@@ -284,10 +285,19 @@ std::vector<std::uint8_t> shadow_group_alpha(const ShadowGroupSource& source) {
         canvas.drawRRect(rounded(caster, -shadow.spread), paint);
         canvas.restore();
     }
+    canvas.restore();
+    if (source.include_white_fill) {
+        SkPaint paint;
+        paint.setAntiAlias(true);
+        paint.setColor(SK_ColorWHITE);
+        canvas.drawRRect(rounded(caster), paint);
+    }
     std::vector<std::uint8_t> alpha(static_cast<std::size_t>(source.width) * source.height);
     for (std::uint32_t y = 0; y < source.height; ++y) {
         for (std::uint32_t x = 0; x < source.width; ++x) {
-            alpha[static_cast<std::size_t>(y) * source.width + x] = SkColorGetA(*bitmap.getAddr32(x, y));
+            const auto pixel = *bitmap.getAddr32(x, y);
+            alpha[static_cast<std::size_t>(y) * source.width + x] =
+                static_cast<std::uint8_t>(SkColorGetA(pixel) - (source.include_white_fill ? SkColorGetR(pixel) : 0));
         }
     }
     return alpha;
@@ -319,6 +329,21 @@ NativeShadowCoverage shadow_group_native_alpha(const ShadowGroupSource& source) 
                 source_alpha[group_index] = static_cast<std::uint8_t>(sample);
                 coverage.opaque_alpha[group_index] =
                     static_cast<std::uint8_t>(255 - (prior * (255 - sample) + 127) / 255);
+            }
+        }
+    }
+    if (source.include_white_fill) {
+        const LockedShapeGeometry shape{source.caster, source.radius};
+        const auto fill = rasterize_locked_shape(shape, source.width, source.height);
+        if (!fill) {
+            return {};
+        }
+        for (std::uint32_t y = 0; y < fill->height; ++y) {
+            for (std::uint32_t x = 0; x < fill->width; ++x) {
+                const auto raster_index = static_cast<std::size_t>(y) * fill->width + x;
+                const auto at = static_cast<std::size_t>(y + fill->top) * source.width + x + fill->left;
+                coverage.opaque_alpha[at] = static_cast<std::uint8_t>(
+                    (coverage.opaque_alpha[at] * (255 - fill->pixels[raster_index]) + 127) / 255);
             }
         }
     }

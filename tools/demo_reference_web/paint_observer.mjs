@@ -187,8 +187,13 @@ function isolatedShadowCommands(log, layer, bounds) {
           !coordinate(shape,spread) || !radius(shape,casterRadius+spread)) break;
       shadows.push({spread,offset:[translate.params.dx,translate.params.dy]});
     }
-    if (log[next]?.method==='restore' && shadows.length>=2 && shadows.length<=4)
-      matches.push({radius:casterRadius,shadows});
+    if (log[next]?.method==='restore' && shadows.length>=2 && shadows.length<=4) {
+      const fill=log[next+1];
+      const white=fill?.method==='drawRRect' && coordinate(fill.params.rrect,0) &&
+        radius(fill.params.rrect,casterRadius) && fill.params.paint?.color==='#FFFFFFFF' &&
+        fill.params.paint.styleName==='Fill' && normalSourceOver(fill.params.paint);
+      matches.push({radius:casterRadius,shadows,...(white?{white_fill_command:next+1}:{})});
+    }
   }
   return matches.length===1 ? matches[0] : null;
 }

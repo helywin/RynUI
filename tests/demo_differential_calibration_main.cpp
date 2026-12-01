@@ -457,6 +457,7 @@ void write_shadow_group_witnesses(const Json& request, const std::filesystem::pa
         source.caster_inset = static_cast<float>(group.at("caster_inset").number());
         source.width = static_cast<std::uint32_t>(width);
         source.height = static_cast<std::uint32_t>(height);
+        source.include_white_fill = group.contains("include_white_fill") && group.at("include_white_fill").boolean();
         float guard = 2;
         for (const auto& item : shadows) {
             ShadowGroupSource::Shadow shadow{
@@ -477,6 +478,11 @@ void write_shadow_group_witnesses(const Json& request, const std::filesystem::pa
                     bounds.y >= guard && bounds.x + bounds.width + guard <= static_cast<float>(width) &&
                     bounds.y + bounds.height + guard <= static_cast<float>(height),
                 "isolated shadow source exceeds its fixed raster aperture");
+        require(!source.include_white_fill ||
+                    (paired_native && source.caster_inset == 1 && source.radius == std::floor(source.radius) &&
+                     bounds.x == std::floor(bounds.x) && bounds.y == std::floor(bounds.y) &&
+                     bounds.width == std::floor(bounds.width) && bounds.height == std::floor(bounds.height)),
+                "white popup replay requires an integral paired raster aperture");
         const auto bytes = shadow_group_alpha(source);
         const auto index = std::to_string(results.size());
         const auto name = "shadow-alpha-" + index + ".r8";

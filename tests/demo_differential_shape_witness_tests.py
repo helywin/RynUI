@@ -186,6 +186,36 @@ def hard_shadow_stack(side):
 
 
 class RoundedBlendWitnessTests(unittest.TestCase):
+    def test_popup_fill_replay_requires_opaque_white_and_the_complete_observed_stack(self):
+        from demo_differential.comparison import _encoded_white_popup
+        from demo_differential.shape_witness import _white_popup_fill
+
+        bounds = dict(x=0,y=0,width=60,height=38)
+        owner = {'owner_targets':['select.popup'],'isolated_shadow_group':{'white_fill_command':22}}
+        shadow = dict(kind='shadow',source=owner,radii=8,bounds=bounds,groups=[])
+        fill = dict(kind='fill',source=owner,radii=(8,)*4,bounds=bounds,groups=[],clips=[],
+                    alpha=1,opacity=1,color=(1,)*3)
+        web = [shadow.copy(),shadow.copy(),fill]
+        native = [shadow.copy(),shadow.copy(),dict(fill,radii=8)]
+        self.assertIs(_white_popup_fill(web[:2],web,web=True),fill)
+        self.assertIs(_white_popup_fill(native[:2],native,web=False),native[-1])
+        owner['isolated_shadow_group'].clear()
+        self.assertIsNone(_white_popup_fill(web[:2],web,web=True))
+        group = (3,(bytes([5]),1,1,(2,1)),(bytes([7]),1,1,(2,1)))
+        for row in (*web,*native):
+            row['white_popup_group'] = group
+        backdrop = dict(fill,white_popup_group=None)
+        sides = [dict(active=[backdrop,*rows],coverages=[1,1,1,0],variable=[1,2,3]) for rows in (web,native)]
+        pair = ((250,)*3,(248,)*3)
+        self.assertEqual(_encoded_white_popup(sides,pair,2,1),(250,)*3)
+        self.assertIsNone(_encoded_white_popup(sides,((249,)*3,pair[1]),2,1))
+        self.assertIsNone(_encoded_white_popup(sides,(pair[0],(249,)*3),2,1))
+        backdrop['color'] = (.5,)*3
+        self.assertIsNone(_encoded_white_popup(sides,pair,2,1))
+        backdrop['color'] = (1,)*3
+        sides[1]['active'][2] = dict(shadow)
+        self.assertIsNone(_encoded_white_popup(sides,pair,2,1))
+
     def test_translated_outline_needs_observed_source_and_exact_rendered_channels(self):
         web, native = [hard_shadow_stack(side) for side in ('web','native')]
         box = web[0]['bounds']

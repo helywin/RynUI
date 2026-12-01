@@ -49,6 +49,8 @@ struct ShadowGroupSource {
     std::vector<Shadow> shadows;
     std::uint32_t width{};
     std::uint32_t height{};
+    // With a white fill, the two outputs store visible contrast on white.
+    bool include_white_fill{};
 };
 
 struct NativeShadowCoverage {
