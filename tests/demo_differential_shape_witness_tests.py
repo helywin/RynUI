@@ -460,6 +460,34 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         hard[1].pop('hard_shadow_backdrop')
         self.assertIsNone(_encoded_shadow_pair(sides,observed,*point))
 
+    def test_root_layer_halo_keeps_the_independent_native_pixel_and_checks_its_clip(self):
+        from demo_differential.shape_blend_witness import bind_hard_shadow_backdrops
+
+        spec = (6,6,260,32,6,0,1,2,.1,(5,145,255),(0,0,0),(255,255,255),0,0,0,
+                False,False,0,1,False,False,False,True)
+        web,native = (hard_shadow_stack(side)[0] for side in ('web','native'))
+        color = 5/255,145/255,1
+        owners = {'owner_targets':['select']}
+        web.update(color=color,clips=[],source=dict(owners,actual={'bounds':web['bounds']}))
+        native.update(color=color,clips=[],source=owners)
+        raw = bytearray(b'\xff'*(264*36*3))
+        point = 3,164
+        at = 3*(34*264+5)
+        raw[at:at+3] = bytes([230,244,255])
+        web['source']['focus_halo'] = dict(source='Chromium LayerTree.replaySnapshot',layer_id='10',command=25,
+            bounds=web['bounds'],radius=6,width=264,height=36,rgb=base64.b64encode(raw).decode('ascii'))
+        independent = (231,245,255)
+        cache = {spec:{(9,38):((235,247,255),independent)}}
+        bind_hard_shadow_backdrops([web],[native],Path.cwd(),Path('out/bin/mock'),cache)
+        colors,(x,y),_,_ = web['hard_shadow_backdrop']
+        self.assertIs(web['hard_shadow_backdrop'],native['hard_shadow_backdrop'])
+        self.assertEqual(colors[(point[0]-x,point[1]-y)],((230,244,255),independent))
+        self.assertEqual(cache[spec][(9,38)][0],(235,247,255))
+        del web['hard_shadow_backdrop'],native['hard_shadow_backdrop']
+        native['clips'] = [dict(x=0,y=132,width=260,height=32)]
+        bind_hard_shadow_backdrops([web],[native],Path.cwd(),Path('out/bin/mock'),cache)
+        self.assertNotIn('hard_shadow_backdrop',web)
+
     def test_isolated_soft_shadow_replays_native_sources_in_order_over_known_backdrop(self):
         from demo_differential.comparison import _encoded_shadow_pair
 

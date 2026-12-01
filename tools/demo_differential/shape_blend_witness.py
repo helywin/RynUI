@@ -409,6 +409,46 @@ def _hard_backdrop_source(row):
             struct.pack('<f',row['alpha'])==struct.pack('<f',.1))
 
 
+def observed_focus_halo(row,dpr):
+    source = row['source']
+    receipt = source.get('focus_halo')
+    if receipt is None or row['clips'] or not _hard_backdrop_source(row):
+        return None
+    left,top,width,height = ((row['bounds'][key]+delta)*dpr for key,delta in
+                             (('x',-2),('y',-2),('width',4),('height',4)))
+    if (not isinstance(receipt,dict) or receipt.get('source')!='Chromium LayerTree.replaySnapshot' or
+            not isinstance(receipt.get('layer_id'),str) or not receipt['layer_id'].isdigit() or
+            type(receipt.get('command')) is not int or receipt['command']<5 or
+            receipt.get('bounds')!=source.get('actual',{}).get('bounds') or receipt.get('radius')!=row['radii'] or
+            not all(value==int(value) for value in (left,top,width,height)) or
+            (receipt.get('width'),receipt.get('height'))!=(width,height) or not 0<width<=544 or not 0<height<=80 or
+            not isinstance(encoded:=receipt.get('rgb'),str) or len(encoded)!=4*((3*int(width)*int(height)+2)//3)):
+        raise ProtocolError('Chromium focus halo differs from its isolated draw or aperture')
+    try:
+        raw = base64.b64decode(encoded,validate=True)
+    except ValueError as error:
+        raise ProtocolError('invalid isolated Chromium halo color bytes') from error
+    if (len(raw)!=3*width*height or all(value==255 for value in raw) or
+            any(229>r or r>g or g<243 or b!=255 for r,g,b in zip(raw[::3],raw[1::3],raw[2::3],strict=True))):
+        raise ProtocolError('Chromium halo replay differs from its blue source')
+    return raw,int(width),int(height),(int(left),int(top))
+
+
+def _merge_observed_halo(colors,offset,halo):
+    raw,width,height,(left,top) = halo
+    dx,dy = offset
+    white = (255,)*3
+    merged = {position:(white,native) for position,(_,native) in colors.items()}
+    for y in range(height):
+        for x in range(width):
+            at = 3*(y*width+x)
+            web = tuple(raw[at:at+3])
+            if web!=white:
+                position = left+x-dx,top+y-dy
+                merged[position] = web,merged.get(position,(white,white))[1]
+    return merged
+
+
 def bind_hard_shadow_backdrops(web,native,root,binary,cache):
     requests=[]
     for row in web:
@@ -416,10 +456,12 @@ def bind_hard_shadow_backdrops(web,native,root,binary,cache):
             continue
         node=row['source']
         receipt=node.get('hard_shadow_backdrop')
-        if (not isinstance(receipt,dict) or receipt.get('source')!='Chromium LayerTree.snapshotCommandLog' or
-                receipt.get('bounds')!=node.get('actual',{}).get('bounds') or receipt.get('radius')!=row['radii'] or
-                not isinstance(receipt.get('layer_id'),str) or not receipt['layer_id'].isdigit() or
-                type(receipt.get('command')) is not int or receipt['command']!=5):
+        direct=(isinstance(receipt,dict) and receipt.get('source')=='Chromium LayerTree.snapshotCommandLog' and
+                receipt.get('bounds')==node.get('actual',{}).get('bounds') and receipt.get('radius')==row['radii'] and
+                isinstance(receipt.get('layer_id'),str) and receipt['layer_id'].isdigit() and
+                type(receipt.get('command')) is int and receipt['command']==5)
+        halo = None if direct else observed_focus_halo(row,1)
+        if not direct and halo is None:
             continue
         x,y,w,h=(row['bounds'][key] for key in ('x','y','width','height'))
         radius=row['radii']
@@ -431,14 +473,21 @@ def bind_hard_shadow_backdrops(web,native,root,binary,cache):
                     targets.intersection(native_row['source']['owner_targets'])]
         if len(candidates)!=1:
             continue
+        if halo is not None:
+            _,width,height,(left,top)=halo
+            if any(clip['x']>left or clip['x']+clip['width']<left+width or
+                   clip['y']>top or clip['y']+clip['height']<top+height for clip in candidates[0]['clips']):
+                continue
         spec=(6,6,w,h,radius,0,1,2,.1,(5,145,255),(0,0,0),(255,255,255),0,0,0,
               False,False,0,1,False,False,False,True)
-        requests.append((spec,(round(x)-6,round(y)-6),row,candidates[0]))
-    needed=list(dict.fromkeys(spec for spec,_,_,_ in requests if spec not in cache))
+        requests.append((spec,(round(x)-6,round(y)-6),row,candidates[0],halo))
+    needed=list(dict.fromkeys(spec for spec,_,_,_,_ in requests if spec not in cache))
     for start in range(0,len(needed),32):
         _batch(root,binary,needed[start:start+32],cache)
-    for spec,offset,web_row,native_row in requests:
+    for spec,offset,web_row,native_row,halo in requests:
         colors=cache[spec]
+        if halo is not None:
+            colors = _merge_observed_halo(colors,offset,halo)
         if colors:
             width,height=(int(spec[0]+spec[2]+2+spec[7]),int(spec[1]+spec[3]+2+spec[7]))
             if any(not 0<=x<width or not 0<=y<height for x,y in colors):

@@ -1,7 +1,6 @@
 """Source-only physical samples for locked rounded fills and borders."""
 from __future__ import annotations
 
-import base64
 import hashlib
 import math
 import struct
@@ -10,7 +9,7 @@ import uuid
 from .adapters import process
 from .protocol import ProtocolError, read, relative_path
 from .reporting import write_json
-from .shape_blend_witness import _hard_backdrop_source, bind_blends, bind_hard_shadow_backdrops
+from .shape_blend_witness import _hard_backdrop_source, bind_blends, bind_hard_shadow_backdrops, observed_focus_halo
 
 
 def shape_request(row, dpr):
@@ -152,31 +151,6 @@ def _white_popup_fill(shadows, layers, *, web):
                 source['isolated_shadow_group']['white_fill_command'] <= 0):
         return None
     return fill
-
-
-def _focus_halo(row):
-    source = row['source']
-    receipt = source.get('focus_halo')
-    if receipt is None or row['clips'] or not _hard_backdrop_source(row):
-        return None
-    left,top,width,height = ((row['bounds'][key]+delta)*1.5 for key,delta in
-                             (('x',-2),('y',-2),('width',4),('height',4)))
-    if (not isinstance(receipt,dict) or receipt.get('source')!='Chromium LayerTree.replaySnapshot' or
-            not isinstance(receipt.get('layer_id'),str) or not receipt['layer_id'].isdigit() or
-            type(receipt.get('command')) is not int or receipt['command']<5 or
-            receipt.get('bounds')!=source.get('actual',{}).get('bounds') or receipt.get('radius')!=row['radii'] or
-            not all(value==int(value) for value in (left,top,width,height)) or
-            (receipt.get('width'),receipt.get('height'))!=(width,height) or not 0<width<=544 or not 0<height<=80 or
-            not isinstance(encoded:=receipt.get('rgb'),str) or len(encoded)!=4*((3*int(width)*int(height)+2)//3)):
-        raise ProtocolError('Chromium focus halo differs from its isolated draw or aperture')
-    try:
-        raw = base64.b64decode(encoded,validate=True)
-    except ValueError as error:
-        raise ProtocolError('invalid isolated Chromium halo color bytes') from error
-    if (len(raw)!=3*width*height or all(value==255 for value in raw) or
-            any(229>r or r>g or g<243 or b!=255 for r,g,b in zip(raw[::3],raw[1::3],raw[2::3],strict=True))):
-        raise ProtocolError('Chromium halo replay differs from its blue source')
-    return raw,int(width),int(height),(int(left),int(top))
 
 
 def _shadow_plane(output, entry, name, size):
@@ -332,7 +306,7 @@ class ShapeWitnesses:
             if not (lower.get('source',{}).get('focus_halo') and lower_bounds['x']==bounds['x'] and
                     lower_bounds['width']==bounds['width'] and 0<=lower_bounds['y']-bounds['y']-bounds['height']<=20):
                 continue
-            rgb = _focus_halo(lower)
+            rgb = observed_focus_halo(lower,dpr)
             if rgb is None:
                 continue
             owners = set(lower['source']['owner_targets'])

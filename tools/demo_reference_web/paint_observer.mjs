@@ -449,17 +449,30 @@ async function opaqueSnapshotRgb({png,width,height,crop}) {
 function focusHaloCommand(log,layer,bounds) {
   const [clear,save,translate]=log;
   if (clear?.method!=='drawPaint' || clear.params.paint?.color!=='#00000000' ||
-      clear.params.paint.blendMode!=='Src' || save?.method!=='save' || translate?.method!=='translate') return null;
-  const left=bounds.x-layer.transform[12]-translate.params.dx;
-  const top=bounds.y-layer.transform[13]-translate.params.dy;
+      clear.params.paint.blendMode!=='Src') return null;
+  let start=3,baseDepth=1,dx,dy;
+  if (layer.rootSurface) {
+    const white=save;
+    if (white?.method!=='drawRect' || white.params.paint?.color!=='#FFFFFFFF' ||
+        white.params.paint.blendMode!=='Src' ||
+        !rectMatches(white.params.rect,{left:0,top:0,right:layer.width,bottom:layer.height})) return null;
+    start=2;
+    baseDepth=0;
+    dx=dy=0;
+  } else {
+    if (save?.method!=='save' || translate?.method!=='translate') return null;
+    ({dx,dy}=translate.params);
+  }
+  const left=bounds.x-layer.transform[12]-dx;
+  const top=bounds.y-layer.transform[13]-dy;
   const box={left,top,right:left+bounds.width,bottom:top+bounds.height};
   const roundRect=(rect,inset,radius)=>rect?.type==='Simple' && rectMatches(rect,box,inset) &&
     skCorners.every(corner=>rect[corner]?.xRadius===radius-inset && rect[corner]?.yRadius===radius-inset);
-  let depth=1;
+  let depth=baseDepth;
   let match=null;
-  for (let index=3;index<log.length;index++) {
+  for (let index=start;index<log.length;index++) {
     const {method}=log[index];
-    if (depth===1) {
+    if (depth===baseDepth) {
       if (method==='restore') break;
       if (['clipRect','clipRRect','clipPath','translate','setMatrix','scale','concat','concat44','setM44'].includes(method))
         return null;
@@ -485,18 +498,20 @@ function focusHaloCommand(log,layer,bounds) {
   return match;
 }
 
-async function observeFocusHalo(cdp,node,compositorLayers,logByLayer) {
+async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale) {
   const bounds=node.actual.bounds;
   const aperture={x:bounds.x-2,y:bounds.y-2,width:bounds.width+4,height:bounds.height+4};
-  const scale=1.5;
   if (!Object.values(aperture).every(value=>Number.isInteger(value*scale)) ||
       aperture.width*scale>544 || aperture.height*scale>80) return null;
+  const layers=scale===1?compositorLayers.map(layer=>(!layer.transform && layer.offsetX===0 && layer.offsetY===0 &&
+    layer.width===1280 && layer.height<=2048)?{...layer,rootSurface:true,transform:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}:layer)
+    :compositorLayers;
   const matches=[];
-  for (const layer of compositingLayersForBounds(compositorLayers,aperture)) {
+  for (const layer of compositingLayersForBounds(layers,aperture)) {
     const width=layer.width*scale,height=layer.height*scale;
     const crop={x:(aperture.x-layer.transform[12])*scale,y:(aperture.y-layer.transform[13])*scale,
       width:aperture.width*scale,height:aperture.height*scale};
-    if (width>768 || height>384 || ![width,height,...Object.values(crop)].every(Number.isInteger) ||
+    if ((!layer.rootSurface && (width>768 || height>384)) || ![width,height,...Object.values(crop)].every(Number.isInteger) ||
         crop.x<0 || crop.y<0 || crop.x+crop.width>width || crop.y+crop.height>height) continue;
     const log=await compositorCommands(cdp,layer,logByLayer);
     const match=focusHaloCommand(log,layer,bounds);
@@ -779,11 +794,15 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
           layer.style.opacity==='1' && layer.style.transform==='none' && layer.style['mix-blend-mode']==='normal' &&
           layer.composition_group_path.every(group=>group.opacity==='1')) {
         if (liveViewport.dpr===1.5) {
-          const witness=await observeFocusHalo(cdp,layer,compositorLayers,layerLogs);
+          const witness=await observeFocusHalo(cdp,layer,compositorLayers,layerLogs,1.5);
           if (witness) layer.focus_halo=witness;
         } else {
           const witness=await observeHardShadowBackdrop(cdp,layer,compositorLayers,layerLogs,liveViewport.dpr);
           if (witness) layer.hard_shadow_backdrop=witness;
+          else if (liveViewport.dpr===1) {
+            const halo=await observeFocusHalo(cdp,layer,compositorLayers,layerLogs,1);
+            if (halo) layer.focus_halo=halo;
+          }
         }
       }
     }

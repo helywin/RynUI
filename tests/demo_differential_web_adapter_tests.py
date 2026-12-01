@@ -500,6 +500,18 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertEqual(rows[0]['provenance']['clock_canary']['caret_control'],
                          {'mode': 'manual', 'screenshot': 'initial', 'hidden': False})
         opened = observed['checkpoints']['opened']['resources']['paint_stack']['layers']
+        if sys.platform.startswith('linux'):
+            opened_ref = observed['checkpoints']['opened']['resources']['context_tiles'][0]
+            opened_tile = json.loads((output/opened_ref['path']).read_bytes())
+            shared, = (row for row in opened_tile['paint_stack']['layers'] if 'focus_halo' in row and
+                       'gallery.select.controlled-search' in row['owner_targets'])
+            halo = shared['focus_halo']
+            self.assertEqual((halo['width'],halo['height'],halo['radius']),(264,36,6))
+            self.assertEqual(halo['bounds'],shared['actual']['bounds'])
+            body = base64.b64decode(halo['rgb'],validate=True)
+            self.assertEqual(len(body),264*36*3)
+            offset = 3*(35*264+132)
+            self.assertEqual(tuple(body[offset:offset+3]),(230,244,255))
         dimmed_text = [row for row in opened if row['node_type'] == 3 and
                        'gallery.select.controlled-search' in row['owner_targets'] and
                        any(group['opacity'] == '0.25' for group in row['composition_group_path'])]
