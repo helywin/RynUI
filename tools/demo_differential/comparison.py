@@ -2374,17 +2374,7 @@ def _tinted_svg_ink_codes(sides,masks,point,dpr,placements,*,vulkan_svg=False):
     return _black_glyph_over_tint_codes(sides,coverage,vulkan_svg=vulkan_svg) if coverage else None
 
 
-def _white_backing_svg_codes(sides, x, y):
-    for side in sides:
-        rows = side['active']
-        if len(rows) < 2 or side['variable'] != [len(rows)-1]:
-            return None
-        # An opaque last fill hides any earlier shadow or underlay.
-        backing = rows[-2]
-        if (side['coverages'][-2] != 1 or backing['kind'] != 'fill' or backing['color'] != (1, 1, 1) or
-                backing['alpha'] * backing['opacity'] != 1 or backing['groups']):
-            return None
-    web, native = (side['active'][-1] for side in sides)
+def _paired_svg_coverage(web, native, x, y):
     browser_shape = web.get('web_svg_outline')
     native_shape = native.get('native_glyph_mask')
     if (not browser_shape or not native_shape or web.get('web_svg_support') is not native_shape or
@@ -2397,8 +2387,41 @@ def _white_backing_svg_codes(sides, x, y):
     coverage = browser_shape[0].at(x-browser_shape[1], y-browser_shape[2])
     if not coverage or native_shape[0].at(x-native_shape[1], y-native_shape[2]) != coverage:
         return None
+    return coverage
+
+
+def _white_backing_svg_codes(sides, x, y):
+    for side in sides:
+        rows = side['active']
+        if len(rows) < 2 or side['variable'] != [len(rows)-1]:
+            return None
+        # An opaque last fill hides any earlier shadow or underlay.
+        backing = rows[-2]
+        if (side['coverages'][-2] != 1 or backing['kind'] != 'fill' or backing['color'] != (1, 1, 1) or
+                backing['alpha'] * backing['opacity'] != 1 or backing['groups']):
+            return None
+    web, native = (side['active'][-1] for side in sides)
+    coverage = _paired_svg_coverage(web, native, x, y)
+    if coverage is None:
+        return None
+    web_alpha, native_alpha = (row['alpha'] * row['opacity'] for row in (web, native))
     browser_source = math.floor(web_alpha * 255 + .5) * (coverage + 1) // 256
     return (255-browser_source,)*3, (255-_vulkan_svg_alpha_code(coverage,native_alpha),)*3
+
+
+def _chip_backing_svg_codes(sides, x, y):
+    if any(len(side['active']) != 3 or side['variable'] != [2] for side in sides):
+        return None
+    _, tint, web = sides[0]['active']
+    if (not web.get('web_svg_outline') or
+            struct.pack('<2f', tint['alpha'] * tint['opacity'], web['alpha'] * web['opacity']) !=
+                struct.pack('<2f', .06, .45) or
+            _same_isolated_tint_surface(tint, web)):
+        return None
+    coverage = _paired_svg_coverage(web, sides[1]['active'][-1], x, y)
+    if coverage is None:
+        return None
+    return _black_glyph_over_tint_codes(sides, coverage, vulkan_svg=True)
 
 
 def _observed_svg_viewport(row, nodes):
@@ -2891,6 +2914,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             if (core:=_observed_opaque_border_core(sides,(a,b))) is not None:
                 border_cores.setdefault(core,[]).append(index)
         tinted=_tinted_raster_ink_codes(sides,glyph_priors,point,dpr,tinted_text_rasterizer)
+        if tinted is None and software_vulkan_rgb8 and dpr == 1:
+            tinted = _chip_backing_svg_codes(sides, x, y)
         if tinted is not None:
             for side,(expected,observed) in enumerate(zip(tinted,(a,b),strict=True)):
                 if observed!=expected:

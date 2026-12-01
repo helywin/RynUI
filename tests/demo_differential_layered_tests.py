@@ -895,6 +895,29 @@ class LayeredTests(unittest.TestCase):
         native['native_glyph_mask'] = GlyphWitness(0, 0, 2, 1, bytes((251, 0))), 12, 7
         self.assertIsNone(_white_backing_svg_codes(sides, 12, 7))
 
+    def test_chip_backing_svg_requires_same_placed_mask_and_full_tint(self):
+        from demo_differential.comparison import _chip_backing_svg_codes
+
+        web_mask = GlyphWitness(0, 0, 2, 1, bytes((20, 255))), 12, 7
+        native_mask = GlyphWitness(0, 0, 2, 1, bytes((20, 254))), 12, 7
+        white = dict(kind='fill', color=(1, 1, 1), alpha=1, opacity=1, groups=[])
+        tint = dict(white, color=(0, 0, 0), alpha=.06)
+        ink = dict(kind='glyph', color=(0, 0, 0), opacity=1, groups=[])
+        web = dict(ink, alpha=.45, web_svg_outline=web_mask, web_svg_support=native_mask)
+        native = dict(ink, alpha=.44999998807907104, native_glyph_mask=native_mask)
+        sides = [dict(active=[white, dict(tint), row], variable=[2], coverages=[1, 1, .04])
+                 for row in (web, native)]
+        self.assertEqual(_chip_backing_svg_codes(sides, 12, 7), ((231,)*3, (232,)*3))
+        self.assertIsNone(_chip_backing_svg_codes(sides, 13, 7))
+        sides[1]['coverages'][1] = .5
+        self.assertIsNone(_chip_backing_svg_codes(sides, 12, 7))
+        sides[1]['coverages'][1] = 1
+        sides[1]['active'][1]['alpha'] = .04
+        self.assertIsNone(_chip_backing_svg_codes(sides, 12, 7))
+        sides[1]['active'][1]['alpha'] = .06
+        native['groups'] = [('parent', .5)]
+        self.assertIsNone(_chip_backing_svg_codes(sides, 12, 7))
+
     def test_svg_tie_requires_matching_official_path_white_backdrop_and_exact_codes(self):
         from demo_differential.comparison import _tinted_svg_ink_codes,_witnessed_svg_rounding
         from demo_differential.formal_icon_source import resource
