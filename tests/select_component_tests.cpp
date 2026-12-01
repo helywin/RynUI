@@ -661,6 +661,7 @@ void open_selected_value_dims_only_the_editor_content() {
     const auto base_alpha = alpha(layers.base);
     check(ref.focus(), "searchable Select did not focus");
     f.synchronize();
+    const auto settled = f.inputs.layout_snapshot(selector);
     const auto base_caret_alpha = caret_alpha();
     open.set(true);
     f.synchronize();
@@ -674,6 +675,7 @@ void open_selected_value_dims_only_the_editor_content() {
     check(empty.caret.width == 1 && empty.caret.height == font_height &&
               empty.caret.y == empty.viewport.y + std::round((empty.viewport.height - font_height) * .5F),
           "empty Select caret did not use the centered primary font box");
+    check(settled.caret == empty.caret, "opening Select changed the geometry of its focused empty editor caret");
     query.set(String{u8"Tw"});
     f.synchronize();
     const auto typed = f.inputs.layout_snapshot(selector);

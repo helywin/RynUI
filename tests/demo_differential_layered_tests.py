@@ -319,9 +319,14 @@ class LayeredTests(unittest.TestCase):
         with self.assertRaises(ProtocolError):
             _empty_select_compositor_caret(node,viewport)
         node['compositor_caret']['argb']='#E0000000'
+        node['composition_group_path']=[]
+        self.assertEqual(_empty_select_compositor_caret(node,viewport),(source,(0.,0.,0.,224/255)))
         editor['focused']=False
         with self.assertRaises(ProtocolError):
             _empty_select_compositor_caret(node,viewport)
+        editor['focused']=True
+        del node['compositor_caret']
+        self.assertIsNone(_empty_select_compositor_caret(node,viewport))
 
     def test_gapped_focus_ring_compares_fixed_output_under_near_parallel_colors(self):
         common=dict(bounds=box(),alpha=1.,opacity=1.,groups=[])

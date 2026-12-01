@@ -193,6 +193,7 @@ struct SelectState final {
     Signal<bool> spinning{false};
     Signal<InputTokenOverride> selector_theme{InputTokenOverride{}};
     Signal<std::optional<float>> embedded_value_opacity{std::optional<float>{}};
+    Signal<bool> embedded_font_box_caret{false};
     std::array<theme_runtime::Subscription, 5> subscriptions;
     bool show_search{};
     bool allow_clear{};
@@ -589,6 +590,12 @@ void SelectComponentHost::refresh(runtime::ComponentId id, bool geometry) {
             : std::nullopt;
     const auto presentation = s->embedded_value_opacity;
     presentation.set(embedded_opacity);
+    s = select_state(*services_, id);
+    if (!s) {
+        return;
+    }
+    const auto font_box_caret = s->embedded_font_box_caret;
+    font_box_caret.set(s->mode == SelectMode::Single && s->show_search && s->model.value() && s->model.query().empty());
     s = select_state(*services_, id);
     if (!s) {
         return;
@@ -2092,6 +2099,7 @@ void SelectComponentHost::mount(const SelectProps& props, const std::optional<Se
                       input_props.reserve_borderless_frame_ = true;
                       input_props.selection_layout_ = s.selection_layout;
                       input_props.embedded_value_opacity_ = s.embedded_value_opacity;
+                      input_props.embedded_font_box_caret_ = s.embedded_font_box_caret;
                       Input(input_props.value(s.display)
                                 .placeholder(s.placeholder)
                                 .readOnly(s.read_only)

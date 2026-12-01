@@ -737,13 +737,14 @@ def _empty_select_compositor_caret(node,viewport):
     fact=node.get('compositor_caret')
     if (actual.get('attributes',{}).get('role')!='combobox' or not editor.get('focused') or
             editor.get('value')!='' or any(editor.get('selection_'+end)!=0 for end in ('start','end')) or
-            editor.get('caret_animation')!='manual' or
-            not any(0<float(group['opacity'])<1 for group in node['composition_group_path'])):
+            editor.get('caret_animation')!='manual'):
         if fact is not None:raise ProtocolError('empty Select caret is not bound to its focused DOM owner')
         return None
     box=actual['bounds'];rtl=node['style'].get('direction')=='rtl';edge=box['x']+(box['width'] if rtl else 0)
     if not 0<=edge<viewport['width'] or box['y']>=viewport['height'] or box['y']+box['height']<=0:
         if fact is not None:raise ProtocolError('invisible empty Select caret has unexpected compositor evidence')
+        return None
+    if fact is None and not any(0<float(group['opacity'])<1 for group in node['composition_group_path']):
         return None
     if not isinstance(fact,dict) or fact.get('source')!='Chromium LayerTree.snapshotCommandLog':
         raise RunError(3,'calibration','actual empty Select compositor caret unavailable')

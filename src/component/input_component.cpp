@@ -246,6 +246,7 @@ struct InputState {
     InputVariant variant{InputVariant::Outlined};
     String placeholder;
     std::optional<float> embedded_value_opacity;
+    bool embedded_font_box_caret{};
     std::function<void(String)> on_change;
     std::function<void(String)> on_submit;
     std::function<void()> on_form_submit;
@@ -877,6 +878,7 @@ struct InputPropsAccess {
         state.reserve_borderless_frame = props.reserve_borderless_frame_;
         state.selection_layout = detail::read_prop(props.selection_layout_);
         state.embedded_value_opacity = detail::read_prop(props.embedded_value_opacity_);
+        state.embedded_font_box_caret = detail::read_prop(props.embedded_font_box_caret_);
         build.mount_slot(
             component, Content{[&] {
                 auto& slots = runtime::require_component_build_context();
@@ -955,6 +957,12 @@ struct InputPropsAccess {
         connect(props.embedded_value_opacity_, [](auto& owner, auto& current, std::optional<float> opacity) {
             if (current.embedded_value_opacity != opacity) {
                 current.embedded_value_opacity = opacity;
+                owner.invalidate(current.mounted.component, runtime::DirtyFlags::Material);
+            }
+        });
+        connect(props.embedded_font_box_caret_, [](auto& owner, auto& current, bool enabled) {
+            if (current.embedded_font_box_caret != enabled) {
+                current.embedded_font_box_caret = enabled;
                 owner.invalidate(current.mounted.component, runtime::DirtyFlags::Material);
             }
         });
@@ -2936,17 +2944,19 @@ void InputComponentHost::synchronize_input_geometry(runtime::Size window, runtim
                                    : caret_clip.y;
         const auto caret_height = state->textarea ? state->typography.line_height : caret_clip.height;
         state->geometry.caret = {caret_left, caret_top, std::min(thickness, caret_clip.width), caret_height};
-        if (state->embedded_value_opacity && display.placeholder) {
-            // An empty Select editor paints the caret over the selected label.
-            // Use the font box and logical stroke before applying device coverage.
+        if (state->embedded_font_box_caret && !display.composing) {
+            // The empty Select query uses the font box, including when the
+            // selected label changes from a dim preview to the settled value.
             const auto& metrics = text_scene.text_state(state->text_scene).shaped().default_metrics;
             const float font_height =
                 std::min(viewport.height, std::round(metrics.ascent) - std::round(metrics.descent));
             if (font_height > 0 && viewport.width > 0) {
                 const auto width = std::min(1.0F, viewport.width);
+                const auto inline_start = right_aligned ? viewport.x + viewport.width : viewport.x;
                 const auto stroke_x =
-                    std::clamp(std::round(caret_origin), viewport.x, viewport.x + viewport.width - width);
+                    std::clamp(std::round(inline_start), viewport.x, viewport.x + viewport.width - width);
                 const auto stroke_y = viewport.y + std::round((viewport.height - font_height) * .5F);
+                state->geometry.caret_x = inline_start;
                 state->geometry.caret = {stroke_x, stroke_y, width, font_height};
             }
         }

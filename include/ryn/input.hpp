@@ -305,6 +305,7 @@ private:
     bool reserve_borderless_frame_{};
     Prop<detail::InputSelectionLayout> selection_layout_{detail::InputSelectionLayout::Default};
     Prop<std::optional<float>> embedded_value_opacity_{std::optional<float>{}};
+    Prop<bool> embedded_font_box_caret_{false};
 };
 
 struct InputPrefixSlot final {};

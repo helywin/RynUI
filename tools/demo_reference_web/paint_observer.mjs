@@ -117,8 +117,8 @@ async function readActualNodes(cdp, nodes) {
 async function observeEmptySelectCaret(cdp, layer, compositorLayers, viewport) {
   const {editor,attributes,bounds}=layer.actual;
   if (attributes?.role!=='combobox' || !editor?.focused || editor.value!=='' || editor.selection_end!==0 ||
-      editor.selection_start!==0 || editor.caret_animation!=='manual' ||
-      !layer.composition_group_path.some(group=>Number(group.opacity)>0 && Number(group.opacity)<1)) return;
+      editor.selection_start!==0 || editor.caret_animation!=='manual') return;
+  const required=layer.composition_group_path.some(group=>Number(group.opacity)>0 && Number(group.opacity)<1);
   const rtl=layer.style.direction==='rtl';
   const edge=rtl?bounds.x+bounds.width:bounds.x;
   if (edge<0 || edge>=viewport.width || bounds.y+bounds.height<=0 || bounds.y>=viewport.height) return;
@@ -133,14 +133,19 @@ async function observeEmptySelectCaret(cdp, layer, compositorLayers, viewport) {
     return Math.abs(transform[12]+(rtl?candidate.width:0)-edge)<=1 &&
       transform[13]>=bounds.y && transform[13]+candidate.height<=bounds.y+bounds.height;
   });
-  if (matches.length!==1) throw new Error('visible empty Select caret has no unique compositor layer');
+  if (matches.length!==1) {
+    if (required) throw new Error('visible empty Select caret has no unique compositor layer');
+    return;
+  }
   const candidate=matches[0];
   const {snapshotId}=await cdp.send('LayerTree.makeSnapshot',{layerId:candidate.layerId});
   try {
     const {commandLog}=await cdp.send('LayerTree.snapshotCommandLog',{snapshotId});
     const color=commandLog[0]?.params?.paint?.color;
-    if (commandLog.length!==1 || commandLog[0].method!=='drawPaint' || !/^#[0-9A-Fa-f]{8}$/.test(color))
-      throw new Error('empty Select caret does not have a single compositor paint');
+    if (commandLog.length!==1 || commandLog[0].method!=='drawPaint' || !/^#[0-9A-Fa-f]{8}$/.test(color)) {
+      if (required) throw new Error('empty Select caret does not have a single compositor paint');
+      return;
+    }
     return {source:'Chromium LayerTree.snapshotCommandLog',compositor_layer_id:candidate.layerId,
       bounds:{x:candidate.transform[12],y:candidate.transform[13],width:candidate.width,height:candidate.height},
       argb:color};

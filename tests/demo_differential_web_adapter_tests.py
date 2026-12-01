@@ -387,6 +387,14 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertEqual(caret['source'], 'Chromium LayerTree.snapshotCommandLog')
         self.assertEqual((caret['bounds']['width'], caret['argb']), (1, '#E0000000'))
         self.assertLess(caret['bounds']['height'], editor['bounds']['height'])
+        accepted = observed['checkpoints']['accepted']['resources']['paint_stack']['layers']
+        accepted_carets = [row for row in accepted if 'compositor_caret' in row and
+                          row['actual'].get('semantic') == 'gallery.select.controlled-search']
+        self.assertEqual(len(accepted_carets), 1, 'settled focused Select caret paint was not observed')
+        self.assertFalse(any(.0 < float(group['opacity']) < 1 for group in accepted_carets[0]['composition_group_path']))
+        accepted_caret = accepted_carets[0]['compositor_caret']
+        self.assertEqual((accepted_caret['bounds']['width'], accepted_caret['bounds']['height'], accepted_caret['argb']),
+                         (1, caret['bounds']['height'], caret['argb']))
         mounted = {row['identity']: row for row in observed['checkpoints']['virtual-mounted']['targets']}
         hint, = mounted['gallery.select.popup-note']['text']
         self.assertEqual(hint['editor_text_role'], 'placeholder')
