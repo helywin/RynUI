@@ -435,6 +435,27 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('missing checkpoint target', (negative / 'error.json').read_text(encoding='utf-8'))
 
+    def test_delivered_select_popup_retains_shadow_draw_evidence(self):
+        from demo_differential import pilots
+        from demo_differential.adapters import web_definition
+
+        definition = web_definition(pilots.select_case())
+        definition['fixture']['viewport']['dpr'] = 1.5
+        req = {'schema_version': 1, 'nonce': uuid.uuid4().hex, 'definition': definition,
+               'font_files': json.loads(FONT_FILE.read_text(encoding='utf-8'))}
+        _, rows, _ = self.execute(req)
+        delivered = next(row for row in rows if row['type'] == 'checkpoint' and row['step'] == 'async-delivered')
+        stack = delivered['resources']['paint_stack']
+        popup_id = next(root['backend_node_id'] for root in stack['roots'] if root['identity'] == 'gallery.select.async.popup')
+        popup, = (layer for layer in stack['layers'] if layer['backend_node_id'] == popup_id and layer['node_type'] == 1)
+        witness = popup['isolated_shadow_group']
+        self.assertEqual(witness['source'], 'Chromium LayerTree.snapshotCommandLog')
+        self.assertEqual(witness['bounds'], popup['actual']['bounds'])
+        self.assertEqual(witness['radius'], 8)
+        self.assertEqual(witness['shadows'], [{'spread': 8, 'offset': [0, 9]},
+                                               {'spread': -4, 'offset': [0, 3]},
+                                               {'spread': 0, 'offset': [0, 6]}])
+
     def test_missing_target_fails_real_browser(self):
         req = request()
         req['definition']['checkpoints'][0]['targets'] = ['absent']

@@ -188,7 +188,7 @@ function isolatedShadowCommands(log, layer, bounds) {
   return matches.length===1 ? matches[0] : null;
 }
 
-async function observeIsolatedShadowGroup(cdp, node, compositorLayers) {
+async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLayer) {
   const bounds=node.actual.bounds;
   const matrix=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
   const layers=compositorLayers.filter(layer=>layer.drawsContent && layer.transform?.length===matrix.length &&
@@ -197,21 +197,20 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers) {
     layer.transform[12]+layer.width>=bounds.x+bounds.width && layer.transform[13]+layer.height>=bounds.y+bounds.height);
   const matches=[];
   for (const layer of layers) {
-    // A popup's compositor layer can have another backend owner. Match the
-    // submitted content rect and the unique rounded knockout draw in that layer.
-    const handler=layer.scrollRects?.some(({rect,type})=>type==='TouchEventHandler' &&
-      rect.x+layer.transform[12]===bounds.x && rect.y+layer.transform[13]===bounds.y &&
-      rect.width===bounds.width && rect.height===bounds.height);
-    if (!handler) continue;
-    const {snapshotId}=await cdp.send('LayerTree.makeSnapshot',{layerId:layer.layerId});
-    try {
-      const {commandLog}=await cdp.send('LayerTree.snapshotCommandLog',{snapshotId});
-      const witness=isolatedShadowCommands(commandLog,layer,bounds);
-      if (witness) matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,
-        bounds,...witness});
-    } finally {
-      await cdp.send('LayerTree.releaseSnapshot',{snapshotId});
+    let log=logByLayer.get(layer.layerId);
+    if (log===undefined) {
+      const {snapshotId}=await cdp.send('LayerTree.makeSnapshot',{layerId:layer.layerId});
+      try {
+        ({commandLog:log}=await cdp.send('LayerTree.snapshotCommandLog',{snapshotId}));
+        logByLayer.set(layer.layerId,log);
+      } finally {
+        await cdp.send('LayerTree.releaseSnapshot',{snapshotId});
+      }
     }
+    // Hit-test rectangles can change when the popup shares a layer with its
+    // trigger. Match the exact rounded knockout and its shadow draws.
+    const witness=isolatedShadowCommands(log,layer,bounds);
+    if (witness) matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,bounds,...witness});
   }
   return matches.length===1 ? matches[0] : null;
 }
@@ -301,6 +300,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
   for(const layer of layers)layer.composition_group_path=layer.ancestry.slice().reverse()
     .filter(id=>groupByNode.has(id)).map(id=>({backend_node_id:id,paint_order:groupByNode.get(id).paint_order,
       opacity:groupByNode.get(id).style.opacity}));
+  const shadowLogs=new Map();
   for (const layer of layers) {
     const bounds=layer.actual.bounds;
     const opacity=Number(layer.style.opacity);
@@ -316,7 +316,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
         !layer.style['box-shadow'] || layer.style['box-shadow']==='none' ||
         bounds.y>=liveViewport.height || bounds.y+bounds.height<=0 ||
         layer.style.transform!=='none' || layer.composition_group_path.some(group=>group.opacity!=='1')) continue;
-    const witness=await observeIsolatedShadowGroup(cdp,layer,compositorLayers);
+    const witness=await observeIsolatedShadowGroup(cdp,layer,compositorLayers,shadowLogs);
     if (witness) layer.isolated_shadow_group=witness;
   }
   const focused=layers.find(layer=>layer.actual.editor?.focused);
