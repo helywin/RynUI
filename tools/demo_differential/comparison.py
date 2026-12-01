@@ -1335,7 +1335,7 @@ def _glyph_priors_for_run(native,manifest,*,independent_masks=False,web=None):
                 texts.append(text)
                 destination=icons if text.get('kind')=='icon-font' else ordinary
                 destination.update(char for char in text['content'] if not char.isspace())
-    web_rows=[]
+    web_rows=[];web_svg_keys=set()
     if web is not None:
         dpr=manifest['scope']['actual_dpr']
         for step,checkpoint in web['checkpoints'].items():
@@ -1344,11 +1344,14 @@ def _glyph_priors_for_run(native,manifest,*,independent_masks=False,web=None):
                          for tile in web.get('context_tiles',{}).get(step,[]))
             for view in views:
                 anchor=next(row for row in view['targets'] if 'sample_anchor' in row['tokens'])
-                rows,_=_web_paint_inventory(view,sample_anchor(anchor),dpr)
+                rows,stack=_web_paint_inventory(view,sample_anchor(anchor),dpr)
+                nodes={node['backend_node_id']:node for node in stack['layers']}
                 for row in rows:
                     if row['kind']=='glyph' and not row.get('formal_svg'):
                         web_rows.append(row)
                         ordinary.update(row['content'])
+                    elif independent_masks and (placement:=_stationary_web_svg(row,nodes,dpr)) is not None:
+                        web_svg_keys.add(placement[0])
     library=ROOT/relative_path(manifest['fonttools_library'])
     result=scenario_font_priors(manifest['fonts'],sorted(ordinary),library)
     aliases={};web_fonts={}
@@ -1359,7 +1362,7 @@ def _glyph_priors_for_run(native,manifest,*,independent_masks=False,web=None):
     if independent_masks:
         result['scenario_masks']=scenario_masks(manifest,ROOT,texts,result)
         result['quarter_icon_masks']=quarter_icon_masks(manifest,ROOT,texts)
-        result['layout_icon_masks']=layout_icon_masks(manifest,ROOT,texts)
+        result['layout_icon_masks']=layout_icon_masks(manifest,ROOT,texts,reference_keys=sorted(web_svg_keys))
         result['svg_tinted_framebuffer']=manifest['environment'].get('native',{}).get('backend') in ('direct3d12','d3d12')
         if web_rows:
             result['web_masks']=browser_scenario_masks(manifest,ROOT,(_web_glyph_source(row,result) for row in web_rows))
@@ -1782,6 +1785,53 @@ def _web_glyph_support(row,priors,dpr,coverage,uncertainty,size,origin):
     return True
 
 
+def _stationary_web_svg(row,nodes,dpr):
+    from .formal_icon_source import stationary_svg_glyph
+
+    viewport=row.get('svg_viewport')
+    if not row.get('formal_svg') or not viewport:
+        return None
+    source=row['source']
+    ancestry=[nodes[index] for index in source.get('ancestry',()) if index in nodes]
+    if len(ancestry)<2 or ancestry[0] is not source or ancestry[1]['node_name'].lower()!='svg':
+        return None
+    label=None
+    for node in ancestry:
+        attrs=node['actual'].get('attributes',{})
+        style=node['style']
+        if (attrs.get('transform') not in (None,'') or attrs.get('clip-path') not in (None,'') or
+                style.get('transform','none') not in ('none','matrix(1, 0, 0, 1, 0, 0)') or
+                any(style.get(field,'none')!='none' for field in ('clip-path','filter','mask-image'))):
+            return None
+        if label is None and attrs.get('role')=='img':
+            label=attrs.get('aria-label')
+    if not isinstance(label,str):
+        return None
+    x,y,w,h=(viewport[key]*dpr for key in ('x','y','width','height'))
+    if not 0<w==h<=128 or any(value*4!=round(value*4) for value in (x,y,w,h)):
+        return None
+    signature=(re.sub(r'\s+','',source['actual']['attributes'].get('d') or ''),
+               source['style'].get('fill-rule','nonzero'),row['svg_view_box'])
+    glyph=stationary_svg_glyph(label,signature)
+    if glyph is None:
+        return None
+    left,phase_x=divmod(round(x*4),4)
+    top,phase_y=divmod(round(y*4),4)
+    return (glyph,w,phase_x,phase_y),left,top
+
+
+def _web_svg_aa_is_bounded(outline,coverage,uncertainty,size,origin):
+    mask,left,top=outline
+    for index,(alpha,error) in enumerate(zip(coverage,uncertainty,strict=True)):
+        if alpha<=error:
+            continue
+        x=origin[0]+index%size[0]-left
+        y=origin[1]+index//size[0]-top
+        if not any(mask.at(x+dx,y+dy) for dx,dy in ((0,0),(-1,0),(1,0),(0,-1),(0,1))):
+            return False
+    return True
+
+
 def _status_input_caret(case,targets,inventories,origins,dpr):
     """Bind the declared desktop status caret and Chromium UA caret separately."""
     if 'native-status-caret' not in case.get('features',()):
@@ -1859,6 +1909,11 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         if icons:
             nodes = {node['backend_node_id']:node for node in web_stack['layers']}
             _bind_stationary_svg_support(web_layers, native_layers, nodes, dpr)
+            for row in web_layers:
+                if (placement:=_stationary_web_svg(row,nodes,dpr)) is not None:
+                    key,left,top=placement
+                    if (mask:=icons.get(key)) is not None:
+                        row['web_svg_outline']=(mask,left,top)
     inventories=(web_layers,native_layers)
     blend_pixels={}
     opacity_surfaces=False
@@ -2210,6 +2265,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 # Only physical pixels with an independently reconstructed
                 # nonzero raster sample could enter this coverage plane.
                 bounded=True
+            elif (outline:=row.get('web_svg_outline')) is not None:
+                bounded=_web_svg_aa_is_bounded(outline,local[0],local_uncertainty,local_size,(box[0]+left,box[1]+top))
             elif row['kind']=='glyph' and not thin_ink and glyph_priors and 'web_fonts' in glyph_priors:
                 bounded=_web_glyph_support(row,glyph_priors,dpr,local[0],local_uncertainty,local_size,
                                            (box[0]+left,box[1]+top))

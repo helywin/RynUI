@@ -511,6 +511,32 @@ class LayeredTests(unittest.TestCase):
         with self.assertRaises(RunError):
             _web_glyph_support(row,priors,1,[0,.3,0,0],*common)
 
+    def test_web_svg_transition_uses_pinned_path_and_observed_phase(self):
+        from demo_differential.comparison import _stationary_web_svg, _web_svg_aa_is_bounded
+        from demo_differential.formal_icon_source import resource, single_path_for_glyph
+
+        entry,_,_,cmap=resource('DownOutlined')
+        glyph=cmap[entry['layers'][0]['codepoint']]
+        path,rule,view_box=single_path_for_glyph(glyph,include_view_box=True)
+        source=dict(node_name='path',ancestry=[1,2,3],style={'fill-rule':rule},actual={'attributes':{'d':path}})
+        svg=dict(node_name='svg',style={},actual={'attributes':{'viewBox':view_box}})
+        owner=dict(node_name='SPAN',style={},actual={'attributes':{'role':'img','aria-label':'down'}})
+        nodes={1:source,2:svg,3:owner}
+        web=dict(formal_svg=True,svg_viewport=box(5,7,12,12),svg_view_box=view_box,source=source)
+        self.assertEqual(_stationary_web_svg(web,nodes,1.5),((glyph,18,2,2),7,10))
+        self.assertIsNone(_stationary_web_svg(dict(web,svg_viewport=box(5.1,7,12,12)),nodes,1.5))
+        source['actual']['attributes']['d']='M0 0H10V10Z'
+        self.assertIsNone(_stationary_web_svg(web,nodes,1.5))
+        source['actual']['attributes']['d']=path
+        svg['style']['clip-path']='inset(1px)'
+        self.assertIsNone(_stationary_web_svg(web,nodes,1.5))
+
+        # Independent thin ink remains valid with no 50 percent contour in the crop.
+        outline=(GlyphWitness(0,0,4,1,bytes((3,1,0,0))),20,30)
+        extent=([.01]*4,(4,1),(20,30))
+        self.assertTrue(_web_svg_aa_is_bounded(outline,[.2,.1,.2,0],*extent))
+        self.assertFalse(_web_svg_aa_is_bounded(outline,[.2,.1,.2,.2],*extent))
+
     def test_stationary_official_svg_uses_independent_ink_instead_of_atlas_padding(self):
         from demo_differential.comparison import _bind_stationary_svg_support
         from demo_differential.formal_icon_source import resource, single_path_for_glyph

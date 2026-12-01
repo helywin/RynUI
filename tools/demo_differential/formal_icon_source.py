@@ -131,6 +131,20 @@ def _aria_candidates(label):
                  if re.sub(r'(Outlined|Filled|TwoTone)$','',icon['name']).lower()==label)
 
 
+@lru_cache(maxsize=256)
+def stationary_svg_glyph(label, signature):
+    _,manifest,cmap=official()
+    names=_aria_candidates(label.replace('-','').lower())
+    matches=[]
+    for entry in manifest['icons']:
+        if entry['name'] not in names or len(entry['layers'])!=1:
+            continue
+        glyph=cmap.get(entry['layers'][0]['codepoint'])
+        if glyph is not None and single_path_for_glyph(glyph,include_view_box=True)==signature:
+            matches.append(glyph)
+    return matches[0] if len(matches)==1 else None
+
+
 def observed_web_icon_name(observed):
     """Resolve the measured SVG against the pinned formal variants of its aria label."""
     label=observed.get('identity','').replace('-','').lower()

@@ -283,17 +283,19 @@ def layout_icon_key(ink):
     return source['glyph_id'], em, source['phase'], source['phase_y']
 
 
-def layout_icon_masks(manifest, root, texts):
+def layout_icon_masks(manifest, root, texts, *, reference_keys=()):
     if manifest['environment']['native_capture'].get('icon_rasterizer') != 'skia-svg-a8':
         return {}
-    specs = {}
+    keys = dict.fromkeys(reference_keys)
     for text in texts:
         if text.get('kind') != 'icon-font':
             continue
         for ink in text.get('ink_instances', ()):
             if (key := layout_icon_key(ink)) is not None:
-                glyph, em, x, y = key
-                specs[key] = dict(glyph_id=glyph, physical_em=em, phase=x, phase_y=y, layout_snap=True)
+                keys[key] = None
+    specs = {}
+    for glyph, em, x, y in keys:
+        specs[glyph, em, x, y] = dict(glyph_id=glyph, physical_em=em, phase=x, phase_y=y, layout_snap=True)
     return read_masks(manifest, root, 'skia-svg-a8', specs) if specs else {}
 
 
