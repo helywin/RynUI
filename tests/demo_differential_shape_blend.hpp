@@ -23,6 +23,7 @@ struct ShapeBlendSource {
     float isolated_opacity{};
     float fill_alpha{1};
     bool isolated_solid_fill{};
+    bool independent_outline{};
 };
 
 struct ShapeBlendSample {

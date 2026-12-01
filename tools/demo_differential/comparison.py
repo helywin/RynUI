@@ -23,7 +23,7 @@ from .regions import (crop_rgba, geometry, physical_box, raster_metrics, rect, r
 from .runner_evidence import artifact, metrics
 from .calibration import CAPS, gaussian_rounded_shadow, rounded_distance
 from .pilots import displayed_slot_text
-from .shape_blend_witness import flat_black_fill_bytes, verified_blend
+from .shape_blend_witness import flat_black_fill_bytes, opaque_outline_controls, verified_blend
 from .shape_witness import ShapeWitnesses, locked_edge_value
 
 LEGACY_DIAGNOSTIC_CAPS = {'geometry.logical_px': .25, 'pixels.max_channel_residual': 0,
@@ -2852,15 +2852,17 @@ def compare(case, native, web, directories, profile, image_module, *, profile_pr
     from .calibration import evidence_manifest
     manifest=profile_proof.manifest() if profile_proof is not None else evidence_manifest(profile)[0]
     glyph_priors=_glyph_priors_for_run(native,manifest,independent_masks=True,web=web)
-    shape_witnesses=(ShapeWitnesses(manifest,ROOT)
-                     if manifest['environment']['native_capture'].get('shape_rasterizer') == 'skia-rounded-coverage'
-                     else None)
     scope=profile['scope']
     fixture=case['fixture']
     if (case['identity'] not in scope['cases'] or fixture['locale']!=scope['locale'] or fixture['direction']!=scope['direction'] or
             fixture['motion']!=scope['motion'] or fixture['font_policy']!=scope['font_policy'] or
             fixture['theme'].get('algorithm')!=scope['theme'] or fixture['viewport']['dpr']!=scope['actual_dpr']):
         raise RunError(3,'calibration','selected case is outside the finite independent pilot scope')
+    outline_controls=opaque_outline_controls(web['records'][-1]['resources'].get('opaque_outline_controls', []),
+                                            fixture['viewport']['dpr'],image_module)
+    shape_witnesses=(ShapeWitnesses(manifest,ROOT,outline_controls=outline_controls)
+                     if manifest['environment']['native_capture'].get('shape_rasterizer') == 'skia-rounded-coverage'
+                     else None)
     allowed={(f['size'],f['weight']) for f in scope['font_sizes_weights']}
     weights={(f['sha256'],f['face_index']):f['weight'] for f in fixture['fonts']}
     for checkpoint in native['checkpoints'].values():

@@ -4,6 +4,8 @@ Run prepare and fonts from docs/development/demo-reference-web.md first. Missing
 not skip. Generated requests, screenshots, reports and negative artifacts stay under out/.
 """
 from copy import deepcopy
+import base64
+import hashlib
 import json
 import os
 import re
@@ -98,6 +100,22 @@ class WebBrowserTests(unittest.TestCase):
         self.assertTrue(all(owner['backend_node_id'] in row['ancestry'] for row in members))
         self.assertFalse(any('isolated_tint' in row for row in layers
                              if 'gallery.select.disabled' in row['owner_targets']))
+
+    def assert_select_opaque_outline_controls(self, initial, complete, output):
+        tile_path = initial['resources']['context_tiles'][0]['path']
+        layers = json.loads((output / tile_path).read_bytes())['paint_stack']['layers']
+        geometry = dict(width=260,height=32,radius=6,stroke=1,color=[217]*3)
+        for target in ('gallery.select.empty','gallery.select.outlined'):
+            source, = (row for row in layers if target in row['owner_targets'] and 'opaque_outline_surface' in row)
+            observed = source['opaque_outline_surface']
+            self.assertEqual(observed['geometry'], geometry)
+            self.assertEqual(observed['bounds'], source['actual']['bounds'])
+        controls = complete['resources']['opaque_outline_controls']
+        control, = (row for row in controls if row['geometry'] == geometry)
+        png = base64.b64decode(control['png'],validate=True)
+        self.assertEqual(hashlib.sha256(png).hexdigest(), control['sha256'])
+        self.assertEqual((int.from_bytes(png[16:20]), int.from_bytes(png[20:24])),
+                         (geometry['width']*control['dpr'], geometry['height']*control['dpr']))
 
     def test_fractional_calibration_border_and_text_sample_actual_paint_phase(self):
         from demo_differential.adapters import process
@@ -385,6 +403,7 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         validate_timeline(definition, observed, 'web')
         self.assertFalse(evaluate(definition, observed, 'web'))
         self.assert_select_tint_surface(observed['checkpoints']['initial'], output)
+        self.assert_select_opaque_outline_controls(observed['checkpoints']['initial'], rows[-1], output)
         self.assertEqual(rows[0]['provenance']['clock_canary']['caret_control'],
                          {'mode': 'manual', 'screenshot': 'initial', 'hidden': False})
         opened = observed['checkpoints']['opened']['resources']['paint_stack']['layers']
@@ -472,6 +491,7 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         validate_timeline(definition, {'records': rows}, 'web')
         initial = next(row for row in rows if row['type'] == 'checkpoint' and row['step'] == 'initial')
         self.assert_select_tint_surface(initial, output)
+        self.assert_select_opaque_outline_controls(initial, rows[-1], output)
         drafted = next(row for row in rows if row['type'] == 'checkpoint' and row['step'] == 'virtual-drafted')
         contexts = drafted['resources']['actual_inputs']['contexts']
         popup_context = contexts['gallery.select.popup-note']

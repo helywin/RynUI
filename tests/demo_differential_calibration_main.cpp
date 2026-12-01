@@ -334,6 +334,8 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
             probe.object().contains("native_fill_centerline") && probe.at("native_fill_centerline").boolean();
         const bool isolated_solid_fill =
             probe.object().contains("isolated_solid_fill") && probe.at("isolated_solid_fill").boolean();
+        const bool independent_outline =
+            probe.object().contains("independent_outline") && probe.at("independent_outline").boolean();
         const bool isolated = isolated_opacity > 0;
         const bool bordered = width > 0;
         const bool focus = outline_gap > 0;
@@ -348,7 +350,7 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
         const bool split_focus = focus && integer_body && caster_inset == 1 && split_border && split_fill &&
                                  std::floor(width) == width && std::floor(outline_gap) == outline_gap;
         const bool fractional_stroke =
-            translucent_fill && integer_body && width == 1.5F && !split_border && !split_fill;
+            (translucent_fill || independent_outline) && integer_body && width == 1.5F && !split_border && !split_fill;
         const bool opaque_stroke =
             alpha == 0 && (integer_stroke || fractional_stroke) && spread == 0 && max_offset == 0 && caster_inset == 0;
         const bool translated_stroke = integer_stroke && integer_body && split_border && caster_inset == 1 &&
@@ -372,6 +374,7 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
                                          ((split_border && split_fill) || fractional_stroke))) &&
                     (!native_fill_centerline || translucent_fill) &&
                     (!isolated_solid_fill || (isolated && split_fill && fill_alpha == 1)) &&
+                    (!independent_outline || (opaque_stroke && !focus && !isolated && fill_alpha == 1)) &&
                     (!split_border || split_focus || (integer_stroke && (translucent_caster || translucent_fill))) &&
                     (!split_fill || split_focus || translucent_fill ||
                      (!bordered && !focus && translucent_caster && integer_body)),
@@ -389,6 +392,9 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
                 "translucent rounded blend source must use the admitted black fill");
         fill.dark_ink = fill_color[0] * 0.2126F + fill_color[1] * 0.7152F + fill_color[2] * 0.0722F < 127.5F;
         const auto border_color = rgb8(probe.at("border_color"));
+        require(!independent_outline || (fill_color == std::array<std::uint8_t, 3>{255, 255, 255} &&
+                                         border_color == std::array<std::uint8_t, 3>{217, 217, 217}),
+                "independent opaque outline requires its admitted RGB8 source");
         border.dark_ink = border_color[0] * 0.2126F + border_color[1] * 0.7152F + border_color[2] * 0.0722F < 127.5F;
         outer.kind =
             bordered && !focus && !translated_stroke ? LockedShapeKind::exterior_shadow : LockedShapeKind::hard_shadow;
@@ -400,7 +406,7 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
         for (const auto& sample : shape_blend_samples(
                  {outer, fill, bordered ? std::optional{border} : std::nullopt, rgb8(probe.at("shadow_color")),
                   fill_color, border_color, static_cast<std::uint32_t>(extent_x), static_cast<std::uint32_t>(extent_y),
-                  split_border, split_fill, isolated_opacity, fill_alpha, isolated_solid_fill})) {
+                  split_border, split_fill, isolated_opacity, fill_alpha, isolated_solid_fill, independent_outline})) {
             samples.emplace_back(Json::Array{integer(sample.x), integer(sample.y), integer(sample.web[0]),
                                              integer(sample.web[1]), integer(sample.web[2]), integer(sample.native[0]),
                                              integer(sample.native[1]), integer(sample.native[2])});

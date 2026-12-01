@@ -145,7 +145,7 @@ def _shadow_plane(output, entry, name, size):
 
 
 class ShapeWitnesses:
-    def __init__(self, manifest, root):
+    def __init__(self, manifest, root, *, outline_controls=None):
         self.root = root
         self.binary = root / relative_path(manifest['tools']['control_binary'])
         self.samples = {}
@@ -170,11 +170,14 @@ class ShapeWitnesses:
         self.paired_shadow_rgb8 = chromium and self.split_coverage and rasterization == 'disabled_software'
         self.fractional_translucent_outline = (self.flat_black_rgb8 and
             capture.get('shape_rasterizer') == 'skia-rounded-coverage')
+        self.outline_controls = (outline_controls if chromium and rasterization == 'disabled_software' and
+            (self.split_coverage or self.fractional_translucent_outline) else None)
 
     def blend_pixels(self, inventories, dpr):
         return bind_blends(inventories, dpr, self.root, self.binary, self.blend_samples,
                            split_coverage=self.split_coverage, isolated_opacity=self.opacity_surface_rgb8,
-                           fractional_outline=self.fractional_translucent_outline)
+                           fractional_outline=self.fractional_translucent_outline,
+                           outline_controls=self.outline_controls)
 
     def bind_shadow_groups(self, layers, dpr, *, native_layers=(), native_rasterizer=None):
         owned = {}

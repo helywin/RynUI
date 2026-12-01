@@ -1,6 +1,9 @@
 """Exact RGB8 encoding checks for finite rounded and hard-shadow stacks."""
 from __future__ import annotations
 
+import base64
+import hashlib
+import io
 import math
 import struct
 import uuid
@@ -29,6 +32,40 @@ def _rgb8(color):
 
 _HALF_BLACK = struct.pack('<f', .5)
 _ACTIVE_BLACK = struct.pack('<f', .04)
+
+
+def opaque_outline_controls(rows, dpr, image_module):
+    if not isinstance(rows, list) or len(rows) > 16:
+        raise ProtocolError('invalid independent Chromium outline set')
+    controls = {}
+    for row in rows:
+        if (not isinstance(row, dict) or type(row.get('dpr')) not in (int,float) or row['dpr'] != dpr or
+                row.get('source') != 'independent Chromium composited outline'):
+            raise ProtocolError('invalid independent Chromium outline source')
+        g = row.get('geometry', {})
+        if (not isinstance(g, dict) or set(g) != {'width','height','radius','stroke','color'} or
+                any(type(g[k]) is not int for k in ('width','height','radius','stroke')) or
+                not 1 < g['radius'] <= 16 or not 2*g['radius'] <= min(g['width'],g['height']) or
+                max(g['width'],g['height']) > 332 or g['stroke'] != 1 or g['color'] != [217]*3):
+            raise ProtocolError('invalid independent Chromium outline geometry')
+        key = (g['width'],g['height'],g['radius'])
+        encoded = row.get('png')
+        if not isinstance(encoded, str) or len(encoded) > 87384 or key in controls:
+            raise ProtocolError('duplicate or unbounded Chromium outline PNG')
+        size = tuple(value*dpr for value in key[:2])
+        if dpr not in (1,1.5) or any(value != round(value) for value in size):
+            raise ProtocolError('unexpected Chromium outline physical aperture')
+        try:
+            png = base64.b64decode(encoded,validate=True)
+            if len(png) > 65536 or hashlib.sha256(png).hexdigest() != row.get('sha256'):
+                raise ValueError('outline PNG digest differs')
+            with image_module.open(io.BytesIO(png)) as picture:
+                if picture.format != 'PNG' or picture.mode != 'RGB' or picture.size != size:
+                    raise ValueError('outline PNG dimensions, channels or profile differ')
+                controls[key] = picture.tobytes(), picture.width, picture.height
+        except (OSError, ValueError) as error:
+            raise ProtocolError('malformed independent Chromium outline PNG') from error
+    return controls
 
 
 def _flat_black_stack(side):
@@ -114,7 +151,7 @@ def _isolated_opacity_stacks(rows, side, dpr, split_coverage=False):
             yield (solid,round(x),round(y)),(shadow,fill)
 
 
-def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False):
+def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False, outline_controls=()):
     translated_borders = set()
     for shadow, fill, border in zip(rows, rows[1:], rows[2:]):
         layers = (shadow, fill, border)
@@ -261,7 +298,18 @@ def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False):
         color = _rgb8(border['color'])
         x, y, w, h, radius, width = (value * dpr for value in (
             bounds['x'], bounds['y'], bounds['width'], bounds['height'], radius, width))
-        expected_width = 1.5 if translucent_fill and fractional_stroke else 1
+        independent = False
+        if not translucent_fill and color == (217,)*3 and dpr in (1,1.5) and width == dpr:
+            geometry = (bounds['width'],bounds['height'],radius/dpr)
+            if geometry in outline_controls:
+                receipt = fill['source'].get('opaque_outline_surface')
+                independent = (side == 'native' or isinstance(receipt, dict) and
+                    receipt.get('source') == 'Chromium LayerTree.snapshotCommandLog' and
+                    receipt.get('bounds') == fill['source'].get('actual', {}).get('bounds') and
+                    isinstance(receipt.get('layer_id'),str) and receipt['layer_id'].isdigit() and
+                    type(receipt.get('command')) is int and receipt['command'] > 0 and
+                    receipt.get('geometry') == dict(zip(('width','height','radius'),geometry),stroke=1,color=[217]*3))
+        expected_width = dpr if independent or (translucent_fill and fractional_stroke) else 1
         if (color is None or width != expected_width or not width < radius <= .5 * min(w, h) or max(w, h) + 9 > 512
                 or any(value != round(value) for value in (x, y, w, h, radius))):
             continue
@@ -272,20 +320,24 @@ def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False):
                 split, split)
         if translucent_fill:
             spec += (0, struct.unpack('<f', _ACTIVE_BLACK)[0])
+        if independent:
+            yield (spec + (0,1,False,False,True), dx, dy), layers
+            if width != 1:
+                continue
         if not centerline_fill:
             yield (spec, dx, dy), layers
         if translucent_fill and (side == 'web' or centerline_fill):
             yield (spec + (True,), dx, dy), layers
 
 
-def _samples(samples):
+def _samples(samples, *, allow_equal=False):
     if not isinstance(samples, list) or len(samples) > 512 * 512:
         raise ProtocolError('invalid rounded blend witness extent')
     result = {}
     for row in samples:
         if (not isinstance(row, list) or len(row) != 8 or any(type(v) is not int for v in row)
                 or any(not 0 <= coordinate < 512 for coordinate in row[:2])
-                or any(not 0 <= channel <= 255 for channel in row[2:]) or row[2:5] == row[5:]
+                or any(not 0 <= channel <= 255 for channel in row[2:]) or (not allow_equal and row[2:5] == row[5:])
                 or tuple(row[:2]) in result):
             raise ProtocolError('malformed rounded blend witness sample')
         result[tuple(row[:2])] = tuple(row[2:5]), tuple(row[5:])
@@ -310,6 +362,8 @@ def _batch(root, binary, needed, cache):
             stack['native_fill_centerline']=spec[19]
         if len(spec)>20:
             stack['isolated_solid_fill']=spec[20]
+        if len(spec)>21:
+            stack['independent_outline']=spec[21]
         stacks.append(stack)
     write_json(request, dict(stacks=stacks))
     process([binary, '--shape-blend-witnesses', request, '--output', output], work / 'process', 60, failure_code=3)
@@ -318,14 +372,16 @@ def _batch(root, binary, needed, cache):
             or receipt['rasterizer'] != 'skia-and-sdl-rgb8-source-over'
             or not isinstance(receipt['stacks'], list) or len(receipt['stacks']) != len(needed)):
         raise ProtocolError('rounded blend witness set differs from requested sources')
-    cache.update({spec: _samples(item) for spec, item in zip(needed, receipt['stacks'], strict=True)})
+    cache.update({spec: _samples(item,allow_equal=len(spec)>21 and spec[21])
+                  for spec, item in zip(needed, receipt['stacks'], strict=True)})
 
 
 def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
-                isolated_opacity=False, fractional_outline=False):
+                isolated_opacity=False, fractional_outline=False, outline_controls=None):
+    outline_controls = outline_controls or {}
     paired = {}
     for side, rows in zip(('web', 'native'), inventories, strict=True):
-        for key, layers in _stacks(rows, side, dpr, split_coverage, fractional_outline):
+        for key, layers in _stacks(rows, side, dpr, split_coverage, fractional_outline, outline_controls):
             paired.setdefault(key, {}).setdefault(side, []).append(layers)
         if isolated_opacity:
             for key,layers in _isolated_opacity_stacks(rows,side,dpr,split_coverage):
@@ -339,15 +395,26 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
 
     outlined = {fill_pair(layers) for (spec, _, _), layers in valid.items() if spec[14] > 0}
     isolated_solid = {fill_pair(layers) for (spec, _, _), layers in valid.items() if len(spec) > 20 and spec[20]}
+    independent_outlines = {tuple(tuple(map(id,side)) for side in layers)
+                            for (spec, _, _), layers in valid.items() if len(spec)>21 and spec[21]}
     valid = {key: layers for key, layers in valid.items()
              if (key[0][5] or fill_pair(layers) not in outlined)
-             and (len(key[0]) != 18 or fill_pair(layers) not in isolated_solid)}
+             and (len(key[0]) != 18 or fill_pair(layers) not in isolated_solid)
+             and (len(key[0])>21 or tuple(tuple(map(id,side)) for side in layers) not in independent_outlines)}
     needed = list(dict.fromkeys(spec for spec, _, _ in valid if spec not in cache))
     for start in range(0, len(needed), 32):
         _batch(root, binary, needed[start:start+32], cache)
     pixels = {}
     for (spec, dx, dy), layers in valid.items():
+        control = outline_controls[(spec[2]/dpr,spec[3]/dpr,spec[4]/dpr)] if len(spec)>21 and spec[21] else None
         for (x, y), values in cache[spec].items():
+            if control:
+                rgb,width,height = control
+                px,py = x-int(spec[0]),y-int(spec[1])
+                if not 0 <= px < width or not 0 <= py < height:
+                    raise ProtocolError('native outline witness exceeds the matching Chromium aperture')
+                at=3*(py*width+px)
+                values=tuple(rgb[at:at+3]),values[1]
             pixels.setdefault((x + dx, y + dy), []).append((layers, values))
     return pixels
 

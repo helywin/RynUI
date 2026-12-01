@@ -255,6 +255,27 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         self.assertEqual(verified_blend(bound, x+1, y+4, 1.5, sides, observed), observed[0])
         self.assertIsNone(verified_blend(bound, x+1, y+4, 1.5, sides, (observed[0], (236,)*3)))
 
+    def test_opaque_stroke_uses_the_independent_chromium_control(self):
+        web, native = [hard_shadow_stack(side)[1:] for side in ('web', 'native')]
+        for _, border in (web, native):
+            border['color'] = (217/255,)*3
+        source = web[0]['source']
+        source['actual'] = {'bounds': web[0]['bounds']}
+        source['opaque_outline_surface'] = dict(source='Chromium LayerTree.snapshotCommandLog',
+            bounds=web[0]['bounds'], command=4, layer_id='10',
+            geometry=dict(width=260,height=32,radius=6,stroke=1,color=[217]*3))
+        controls = {(260,32,6): (bytes([237])*(390*48*3),390,48)}
+        (request, x, y), _ = next(_stacks(web,'web',1.5,outline_controls=controls))
+        self.assertEqual(request[-1], True)
+        self.assertEqual((request,x,y), next(_stacks(native,'native',1.5,outline_controls=controls))[0])
+        cache = {request: _samples([[5,4,236,236,236,236,236,236]],allow_equal=True)}
+        pixels = bind_blends((web,native),1.5,Path.cwd(),Path('out/bin/mock'),cache,outline_controls=controls)
+        sides = tuple({'active':rows} for rows in (web,native))
+        self.assertEqual(verified_blend(pixels,x+5,y+4,1.5,sides,((237,)*3,(236,)*3)),(237,)*3)
+        self.assertIsNone(verified_blend(pixels,x+5,y+4,1.5,sides,((237,)*3,(235,)*3)))
+        source['opaque_outline_surface']['geometry']['stroke'] = 2
+        self.assertFalse(bind_blends((web,native),1.5,Path.cwd(),Path('out/bin/mock'),cache,outline_controls=controls))
+
     def test_isolated_shadow_requires_actual_zero_origin_layer_extent(self):
         web,native=[hard_shadow_stack(side)[:2] for side in ('web','native')]
         for source,side in ((web,'web'),(native,'native')):

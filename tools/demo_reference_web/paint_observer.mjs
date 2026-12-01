@@ -207,16 +207,14 @@ async function compositorCommands(cdp, layer, logByLayer) {
   return log;
 }
 
-function firstTintOnClearSurface(log, tint) {
+function firstPaintOnClearSurface(log, bounds, matches) {
   const [clear,save,translate]=log;
   if (clear?.method!=='drawPaint' || clear.params.paint?.color!=='#00000000' ||
       clear.params.paint?.blendMode!=='Src' || save?.method!=='save' || translate?.method!=='translate' ||
-      translate.params.dx!==tint.dx || translate.params.dy!==tint.dy) return false;
-  const aperture=rect=>rect?.left===tint.left && rect.top===tint.top &&
-    rect.right===tint.right && rect.bottom===tint.bottom;
+      translate.params.dx!==bounds.dx || translate.params.dy!==bounds.dy) return false;
   const outside=(rect,state,margin)=>rect && [rect.left,rect.top,rect.right,rect.bottom,margin].every(Number.isFinite) &&
-    (rect.right+state.x+margin<=tint.left || rect.left+state.x-margin>=tint.right ||
-     rect.bottom+state.y+margin<=tint.top || rect.top+state.y-margin>=tint.bottom);
+    (rect.right+state.x+margin<=bounds.left || rect.left+state.x-margin>=bounds.right ||
+     rect.bottom+state.y+margin<=bounds.top || rect.top+state.y-margin>=bounds.bottom);
   let state={x:0,y:0,disjoint:false,clipped:false};
   const saved=[];
   for (let index=3;index<log.length;++index) {
@@ -224,6 +222,10 @@ function firstTintOnClearSurface(log, tint) {
     const clip=method==='clipRect' || method==='clipRRect';
     if (!['save','restore','translate','concat44','clipRect','clipRRect','drawRect','drawRRect',
       'drawTextBlob','drawPath'].includes(method) || (clip && params['SkRegion::Op']!=='kIntersect_Op')) return false;
+    if (!state.clipped && state.x===0 && state.y===0) {
+      const command=matches(log,index,bounds);
+      if (command!==null) return command;
+    }
     if (method==='save') {
       saved.push(state);
       state={...state};
@@ -236,11 +238,6 @@ function firstTintOnClearSurface(log, tint) {
         state.y+=params.dy;
       } else if (clip) {
         const rect=params.rect??params.rrect;
-        const draw=log[index+1];
-        if (method==='clipRRect' && !state.clipped && state.x===0 && state.y===0 && params.softClipEdgeStyle===true &&
-            aperture(rect) && draw?.method==='drawRect' && aperture(draw.params.rect) &&
-            draw.params.paint?.color==='#0A000000' && draw.params.paint.styleName==='Fill' &&
-            normalSourceOver(draw.params.paint)) return index+1;
         state.disjoint=outside(rect,state,1);
         state.clipped=true;
       } else {
@@ -253,9 +250,22 @@ function firstTintOnClearSurface(log, tint) {
   return false;
 }
 
+function rectMatches(rect, expected, inset=0) {
+  return rect && rect.left===expected.left+inset && rect.top===expected.top+inset &&
+    rect.right===expected.right-inset && rect.bottom===expected.bottom-inset;
+}
+
 function normalSourceOver(paint) {
   return (paint.blendMode===undefined || paint.blendMode==='SrcOver') && !paint.imageFilter && !paint.maskFilter &&
     !paint.colorFilter && !paint.shader;
+}
+
+function matchTint(log,index,bounds) {
+  const [clip,draw]=log.slice(index,index+2);
+  return clip.method==='clipRRect' && clip.params.softClipEdgeStyle===true && rectMatches(clip.params.rrect,bounds) &&
+    draw?.method==='drawRect' && rectMatches(draw.params.rect,bounds) &&
+    draw.params.paint?.color==='#0A000000' && draw.params.paint.styleName==='Fill' && normalSourceOver(draw.params.paint)
+    ? index+1 : null;
 }
 
 function tintCommandMembers(log, tintOrdinal, nodes) {
@@ -282,20 +292,27 @@ function tintCommandMembers(log, tintOrdinal, nodes) {
   return paths.length===1 && texts.length===1 ? [paths[0].backend_node_id,texts[0].backend_node_id] : [];
 }
 
-async function observeIsolatedTint(cdp, node, layers, compositorLayers, logByLayer) {
-  const bounds=node.actual.bounds;
-  const owners=compositorLayers.filter(layer=>{
+function compositingLayersForBounds(compositorLayers,bounds) {
+  return compositorLayers.filter(layer=>{
     if (!layer.drawsContent || layer.transform?.length!==16) return false;
     const x=layer.transform[12], y=layer.transform[13];
     const identity=[1,0,0,0,0,1,0,0,0,0,1,0,x,y,0,1];
     return layer.transform.every((value,index)=>value===identity[index]) && x<=bounds.x && y<=bounds.y &&
       x+layer.width>=bounds.x+bounds.width && y+layer.height>=bounds.y+bounds.height;
   });
+}
+
+function commandBounds(bounds,layer) {
+  return {left:bounds.x,top:bounds.y,right:bounds.x+bounds.width,bottom:bounds.y+bounds.height,
+    dx:-layer.transform[12],dy:-layer.transform[13]};
+}
+
+async function observeIsolatedTint(cdp, node, layers, compositorLayers, logByLayer) {
+  const bounds=node.actual.bounds;
   const matches=[];
-  for (const layer of owners) {
+  for (const layer of compositingLayersForBounds(compositorLayers,bounds)) {
     const log=await compositorCommands(cdp,layer,logByLayer);
-    const command=firstTintOnClearSurface(log,{left:bounds.x,top:bounds.y,right:bounds.x+bounds.width,
-      bottom:bounds.y+bounds.height,dx:-layer.transform[12],dy:-layer.transform[13]});
+    const command=firstPaintOnClearSurface(log,commandBounds(bounds,layer),matchTint);
     if (!command) continue;
     const foreign=new Set(compositorLayers.filter(other=>other.drawsContent && other.layerId!==layer.layerId)
       .map(other=>other.backendNodeId));
@@ -310,6 +327,50 @@ async function observeIsolatedTint(cdp, node, layers, compositorLayers, logByLay
     const members=tintCommandMembers(log,command,liveInk);
     if (members.length) matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,
       command,bounds,members});
+  }
+  return matches.length===1 ? matches[0] : null;
+}
+
+const sides=['top','right','bottom','left'];
+const corners=['top-left','top-right','bottom-right','bottom-left'];
+const skCorners=['upperLeftRadius','upperRightRadius','lowerRightRadius','lowerLeftRadius'];
+
+function opaqueOutlineGeometry(node) {
+  const style=node.style;
+  const bounds=node.actual.bounds;
+  if (node.node_type!==1 || style['background-color']!=='rgb(255, 255, 255)' || style['background-image']!=='none' ||
+      style['box-shadow']!=='none' || style.opacity!=='1' || style.transform!=='none' ||
+      style['mix-blend-mode']!=='normal' || style.filter!=='none' || node.actual.clips.length ||
+      node.composition_group_path.some(group=>group.opacity!=='1')) return null;
+  if (!sides.every(side=>style['border-'+side+'-width']==='1px' && style['border-'+side+'-style']==='solid' &&
+    style['border-'+side+'-color']==='rgb(217, 217, 217)')) return null;
+  const radiusText=style['border-top-left-radius'];
+  if (!/^\d+px$/.test(radiusText) || !corners.every(corner=>style['border-'+corner+'-radius']===radiusText)) return null;
+  const radius=Number.parseInt(radiusText,10);
+  if (!Number.isInteger(radius) || radius<=1 || radius>16 || ![bounds.x,bounds.y,bounds.width,bounds.height].every(Number.isInteger) ||
+      radius*2>Math.min(bounds.width,bounds.height) || Math.max(bounds.width,bounds.height)>332) return null;
+  return {width:bounds.width,height:bounds.height,radius,stroke:1,color:[217,217,217]};
+}
+
+async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometry) {
+  const bounds=node.actual.bounds;
+  function matchShape(log,index,expected) {
+    const centered=geometry.radius-.5;
+    const equalRoundRect=(command,color,style,width)=>command?.method==='drawRRect' &&
+      rectMatches(command.params.rrect,expected,.5) && command.params.rrect.type==='Simple' &&
+      skCorners.every(corner=>command.params.rrect[corner]?.xRadius===centered &&
+        command.params.rrect[corner]?.yRadius===centered) && command.params.paint?.color===color &&
+      command.params.paint?.styleName===style && command.params.paint?.strokeWidth===width &&
+      normalSourceOver(command.params.paint);
+    return equalRoundRect(log[index],'#FFFFFFFF','Fill',0) &&
+      equalRoundRect(log[index+1],'#FFD9D9D9','Stroke',1) ? index+1 : null;
+  }
+  const matches=[];
+  for (const layer of compositingLayersForBounds(compositorLayers,bounds)) {
+    const log=await compositorCommands(cdp,layer,logByLayer);
+    const command=firstPaintOnClearSurface(log,commandBounds(bounds,layer),matchShape);
+    if (command) matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,
+      command,bounds,geometry});
   }
   return matches.length===1 ? matches[0] : null;
 }
@@ -421,6 +482,13 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
   for (const layer of layers) {
     const bounds=layer.actual.bounds;
     const opacity=Number(layer.style.opacity);
+    if (bounds && bounds.y<liveViewport.height && bounds.y+bounds.height>0) {
+      const outline=opaqueOutlineGeometry(layer);
+      if (outline) {
+        const witness=await observeOpaqueOutline(cdp,layer,compositorLayers,layerLogs,outline);
+        if (witness) layer.opaque_outline_surface=witness;
+      }
+    }
     if (layer.node_type===1 && bounds && opacity===1 &&
         bounds.y<liveViewport.height && bounds.y+bounds.height>0 &&
         layer.style['background-color']==='rgba(0, 0, 0, 0.04)' && layer.style.transform==='none' &&

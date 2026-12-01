@@ -11,9 +11,11 @@ const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 // Keep copied fault-control workers bound to this frozen font helper closure.
 const { fontStyle, platformFontRuns } = await import(config.font_worker);
 const { observePaintStack } = await import(new URL('paint_observer.mjs',config.font_worker));
+const { renderOpaqueOutlineControls } = await import(new URL('opaque_outline_controls.mjs',config.font_worker));
 const { prepared, request, output, build, provenance } = config;
 const { definition, nonce, font_files: fonts } = request;
 const fixture = definition.fixture;
+const outlineSources = new Map();
 const require = createRequire(path.join(prepared.install, 'package.json'));
 const { chromium } = require('playwright');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -648,6 +650,10 @@ try {
           scale: 'device', timeout: 5000 });
         expect(paintStack.snapshot_digest === (await observePaint()).snapshot_digest,
           'actual DOM paint stack changed across screenshot');
+        for (const layer of paintStack.layers) {
+          const geometry=layer.opaque_outline_surface?.geometry;
+          if (geometry && outlineSources.size<=16) outlineSources.set(JSON.stringify(geometry),geometry);
+        }
         expect(screenshot.readUInt32BE(16) === Math.round(fixture.viewport.width * fixture.viewport.dpr), 'capture width/DPR mismatch');
         expect(screenshot[24] === 8 && [2, 6].includes(screenshot[25]), 'unsupported PNG channel encoding');
         expect(screenshot.readUInt32BE(20) === Math.round(fixture.viewport.height * fixture.viewport.dpr), 'capture height/DPR mismatch');
@@ -735,8 +741,11 @@ try {
   }
   expect(completedSteps.length === definition.actions.length, 'incomplete action execution');
   expect(completedCheckpoints.length === definition.checkpoints.length, 'incomplete checkpoint execution');
-  record('complete', '', { effective_inputs: effective, callbacks: await page.evaluate(() => [...window.__reference.callbacks]),
+  const finalCallbacks=await page.evaluate(() => [...window.__reference.callbacks]);
+  const outlineControls=await renderOpaqueOutlineControls(browser,fixture.viewport,outlineSources);
+  record('complete', '', { effective_inputs: effective, callbacks: finalCallbacks,
     resources: { network, isolated_context: true, desktop_fallback: false, source_identity_verified: true,
+      ...(outlineControls.length ? {opaque_outline_controls:outlineControls} : {}),
       actual_inputs: settledInputs, actual_initial_inputs: effective.actual_initial_inputs } });
 } catch (error) {
   fs.writeFileSync(path.join(output, 'error.json'), JSON.stringify({ error: String(error.stack ?? error), network, errors }, null, 2));
