@@ -48,10 +48,11 @@ def opaque_outline_controls(rows, dpr, image_module):
             raise ProtocolError('invalid independent Chromium outline geometry')
         shadow = g.get('shadow') is True
         fields = {'width','height','radius','stroke','color'} | ({'shadow'} if shadow else set())
-        if (set(g) != fields or (shadow and dpr != 1) or
+        color = [64,150,255] if shadow and dpr==1.5 else [217]*3
+        if (set(g) != fields or (shadow and dpr not in (1,1.5)) or
                 any(type(g[k]) is not int for k in ('width','height','radius','stroke')) or
                 not 1 < g['radius'] <= 16 or not 2*g['radius'] <= min(g['width'],g['height']) or
-                max(g['width'],g['height']) > 332 or g['stroke'] != 1 or g['color'] != [217]*3):
+                max(g['width'],g['height']) > 332 or g['stroke'] != 1 or g['color'] != color):
             raise ProtocolError('invalid independent Chromium outline geometry')
         key = (g['width'],g['height'],g['radius']) + ((True,) if shadow else ())
         encoded = row.get('png')
@@ -74,9 +75,9 @@ def opaque_outline_controls(rows, dpr, image_module):
     return controls
 
 
-def _observed_outline(fill, geometry):
+def _observed_outline(fill, geometry, color=(217,217,217)):
     receipt = fill['source'].get('opaque_outline_surface')
-    expected = dict(zip(('width','height','radius'),geometry[:3]),stroke=1,color=[217]*3)
+    expected = dict(zip(('width','height','radius'),geometry[:3]),stroke=1,color=list(color))
     if len(geometry) == 4:
         expected['shadow'] = True
     return (isinstance(receipt, dict) and receipt.get('source') == 'Chromium LayerTree.snapshotCommandLog' and
@@ -114,6 +115,63 @@ def _flat_black_stack(side):
     if opacities not in ((_HALF_BLACK,), (_HALF_BLACK, _ACTIVE_BLACK)):
         return None
     return shape, tuple(stack)
+
+
+def _button_outline_stacks(rows, side, controls):
+    for shadow,fill,border in zip(rows,rows[1:],rows[2:]):
+        stack = shadow,fill,border
+        web = side=='web'
+        if (tuple(row['kind'] for row in stack)!=('shadow','fill','border' if web else 'outline') or
+                any(row['opacity']!=1 or any(opacity!=1 for _,opacity in row['groups']) for row in stack) or
+                shadow['blur'] or shadow['spread'] or shadow['offset']!=[0,2] or shadow['knockout']!=web or
+                shadow['color']!=(0,)*3 or struct.pack('<f',shadow['alpha'])!=struct.pack('<f',.02) or
+                fill['color']!=(1,)*3 or fill['alpha']!=1 or border['alpha']!=1 or _rgb8(border['color'])!=(64,150,255)):
+            continue
+        bounds,radius = shadow['bounds'],_radius(shadow)
+        if fill['bounds']!=bounds or _radius(fill)!=radius:
+            continue
+        x,y,w,h = (bounds[key] for key in ('x','y','width','height'))
+        if any(value*1.5!=round(value*1.5) or value!=round(value) for value in (x,y,w,h,radius)):
+            continue
+        geometry = int(w),int(h),int(radius),True
+        if geometry not in controls:
+            continue
+        if web:
+            if (not all(row['source'] is fill['source'] and not row['clips'] for row in stack) or
+                    shadow['caster_inset']!=1 or border['bounds']!=bounds or _radius(border)!=radius or
+                    tuple(border['widths'])!=(1,)*4 or not _observed_outline(fill,geometry,(64,150,255))):
+                continue
+        else:
+            owner = fill['source'].get('owner')
+            if (owner is None or not all(row['source'].get('owner')==owner for row in stack) or
+                    shadow['source'].get('actual',{}).get('effect_kind')!=0 or fill['source'].get('kind')!=0 or
+                    border['bounds']!=_inset(bounds,1) or _radius(border)!=radius-1 or
+                    border['width']!=1 or border['offset_width']!=0 or
+                    any(clip['x']>x or clip['x']+clip['width']<x+w or clip['y']>y or clip['y']+clip['height']<y+h+2
+                        for row in stack for clip in row['clips'])):
+                continue
+        yield (geometry,round(x*1.5),round(y*1.5)),stack
+
+
+def bind_button_outlines(pixels, inventories, controls, read_native):
+    possible = {}
+    for side,rows in zip(('web','native'),inventories,strict=True):
+        for key,stack in _button_outline_stacks(rows,side,controls):
+            possible.setdefault(key,{}).setdefault(side,[]).append(stack)
+    for (geometry,left,top),pair in possible.items():
+        if len(pair)!=2 or any(len(rows)!=1 for rows in pair.values()):
+            continue
+        web,width,height = controls[geometry]
+        native,native_width,native_height = read_native(*geometry[:3])
+        if ((native_width,native_height)!=(width,height) or len(native)!=len(web) or len(web)!=3*width*height):
+            raise ProtocolError('independent button outline apertures differ')
+        layers = pair['web'][0],pair['native'][0]
+        for i in range(width*height):
+            left_code,right_code = web[3*i:3*i+3],native[3*i:3*i+3]
+            # The uncolored shadow tail retains its own independent coverage
+            # check. Only the joint blue stroke participates in this witness.
+            if left_code!=right_code and left_code[0]<left_code[2] and right_code[0]<right_code[2]:
+                pixels.setdefault((left+i%width,top+i//width),[]).append((layers,(tuple(left_code),tuple(right_code))))
 
 
 def flat_black_fill_bytes(sides):

@@ -343,37 +343,57 @@ const skCorners=['upperLeftRadius','upperRightRadius','lowerRightRadius','lowerL
 function opaqueOutlineGeometry(node, dpr) {
   const style=node.style;
   const bounds=node.actual.bounds;
-  const shadow=style['box-shadow']==='rgba(0, 0, 0, 0.02) 0px 2px 0px 0px' && dpr===1;
+  const borderColor=style['border-left-color'];
+  const blue=dpr===1.5 && borderColor==='rgb(64, 150, 255)';
+  const shadow=style['box-shadow']==='rgba(0, 0, 0, 0.02) 0px 2px 0px 0px' && (dpr===1 || blue);
   if (node.node_type!==1 || style['background-color']!=='rgb(255, 255, 255)' || style['background-image']!=='none' ||
       (!shadow && style['box-shadow']!=='none') || style.opacity!=='1' || style.transform!=='none' ||
       style['mix-blend-mode']!=='normal' || style.filter!=='none' || node.actual.clips.length ||
       node.composition_group_path.some(group=>group.opacity!=='1')) return null;
+  if ((blue && (!shadow || ![bounds.x,bounds.y,bounds.width,bounds.height].every(v=>Number.isInteger(v*dpr)))) ||
+      (!blue && borderColor!=='rgb(217, 217, 217)')) return null;
   if (!sides.every(side=>style['border-'+side+'-width']==='1px' && style['border-'+side+'-style']==='solid' &&
-    style['border-'+side+'-color']==='rgb(217, 217, 217)')) return null;
+    style['border-'+side+'-color']===borderColor)) return null;
   const radiusText=style['border-top-left-radius'];
   if (!/^\d+px$/.test(radiusText) || !corners.every(corner=>style['border-'+corner+'-radius']===radiusText)) return null;
   const radius=Number.parseInt(radiusText,10);
   if (!Number.isInteger(radius) || radius<=1 || radius>16 || ![bounds.x,bounds.y,bounds.width,bounds.height].every(Number.isInteger) ||
       radius*2>Math.min(bounds.width,bounds.height) || Math.max(bounds.width,bounds.height)>332) return null;
-  return {width:bounds.width,height:bounds.height,radius,stroke:1,color:[217,217,217],...(shadow?{shadow}:{})};
+  return {width:bounds.width,height:bounds.height,radius,stroke:1,color:blue?[64,150,255]:[217,217,217],...(shadow?{shadow}:{})};
+}
+
+function rootCompositorSurfaces(layers) {
+  return layers.map(layer=>(!layer.transform && layer.offsetX===0 && layer.offsetY===0 &&
+    layer.width===1280 && layer.height<=2048)?{...layer,rootSurface:true,transform:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}:layer);
+}
+
+function paintSpace(log,layer) {
+  const [clear,save,translate]=log;
+  if (clear?.method!=='drawPaint' || clear.params.paint?.color!=='#00000000' || clear.params.paint.blendMode!=='Src') return null;
+  if (layer.rootSurface) {
+    const white=save;
+    return (white?.method==='drawRect' && white.params.paint?.color==='#FFFFFFFF' &&
+      white.params.paint.blendMode==='Src' && rectMatches(white.params.rect,{left:0,top:0,right:layer.width,bottom:layer.height}))
+      ?{start:2,depth:0,dx:0,dy:0}:null;
+  }
+  return (save?.method==='save' && translate?.method==='translate' &&
+    [translate.params.dx,translate.params.dy].every(Number.isInteger))?{start:3,depth:1,...translate.params}:null;
 }
 
 function shadowedOutlineCommand(log, layer, bounds, radius, matchOutline) {
-  const [clear,save,translate]=log;
-  if (clear?.method!=='drawPaint' || clear.params.paint?.color!=='#00000000' ||
-      clear.params.paint.blendMode!=='Src' || save?.method!=='save' || translate?.method!=='translate' ||
-      ![translate.params.dx,translate.params.dy].every(Number.isInteger)) return null;
+  const space=paintSpace(log,layer);
+  if (!space) return null;
   // The first translation can be in document space during a capture tile.
-  const left=bounds.x-layer.transform[12]-translate.params.dx;
-  const top=bounds.y-layer.transform[13]-translate.params.dy;
+  const left=bounds.x-layer.transform[12]-space.dx;
+  const top=bounds.y-layer.transform[13]-space.dy;
   const box={left,top,right:left+bounds.width,bottom:top+bounds.height};
   const roundRect=(rect,inset)=>rectMatches(rect,box,inset) && rect.type==='Simple' &&
     skCorners.every(corner=>rect[corner]?.xRadius===radius-inset && rect[corner]?.yRadius===radius-inset);
-  let depth=1;
+  let depth=space.depth;
   let match=null;
-  for (let index=3;index<log.length;index++) {
+  for (let index=space.start;index<log.length;index++) {
     const {method}=log[index];
-    if (depth===1) {
+    if (depth===space.depth) {
       if (method==='restore') break;
       if (['clipRect','clipRRect','clipPath','translate','setMatrix','scale','concat','concat44','setM44'].includes(method))
         return null;
@@ -401,6 +421,7 @@ function shadowedOutlineCommand(log, layer, bounds, radius, matchOutline) {
 
 async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometry) {
   const bounds=node.actual.bounds;
+  const blue=geometry.color[0]===64;
   function matchShape(log,index,expected) {
     const centered=geometry.radius-.5;
     const equalRoundRect=(command,color,style,width)=>command?.method==='drawRRect' &&
@@ -410,11 +431,12 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
       command.params.paint?.styleName===style && command.params.paint?.strokeWidth===width &&
       normalSourceOver(command.params.paint);
     return equalRoundRect(log[index],'#FFFFFFFF','Fill',0) &&
-      equalRoundRect(log[index+1],'#FFD9D9D9','Stroke',1) ? index+1 : null;
+      equalRoundRect(log[index+1],blue?'#FF4096FF':'#FFD9D9D9','Stroke',1) ? index+1 : null;
   }
   const matches=[];
   const aperture={...bounds,height:bounds.height+(geometry.shadow?2:0)};
-  for (const layer of compositingLayersForBounds(compositorLayers,aperture)) {
+  const layers=blue?rootCompositorSurfaces(compositorLayers).filter(layer=>layer.rootSurface):compositorLayers;
+  for (const layer of compositingLayersForBounds(layers,aperture)) {
     const log=await compositorCommands(cdp,layer,logByLayer);
     const command=geometry.shadow?shadowedOutlineCommand(log,layer,bounds,geometry.radius,matchShape):
       firstPaintOnClearSurface(log,commandBounds(bounds,layer),matchShape);
@@ -450,32 +472,18 @@ async function snapshotColorBytes({png,width,height,crop,opaque=true}) {
 }
 
 function focusHaloCommand(log,layer,bounds) {
-  const [clear,save,translate]=log;
-  if (clear?.method!=='drawPaint' || clear.params.paint?.color!=='#00000000' ||
-      clear.params.paint.blendMode!=='Src') return null;
-  let start=3,baseDepth=1,dx,dy;
-  if (layer.rootSurface) {
-    const white=save;
-    if (white?.method!=='drawRect' || white.params.paint?.color!=='#FFFFFFFF' ||
-        white.params.paint.blendMode!=='Src' ||
-        !rectMatches(white.params.rect,{left:0,top:0,right:layer.width,bottom:layer.height})) return null;
-    start=2;
-    baseDepth=0;
-    dx=dy=0;
-  } else {
-    if (save?.method!=='save' || translate?.method!=='translate') return null;
-    ({dx,dy}=translate.params);
-  }
-  const left=bounds.x-layer.transform[12]-dx;
-  const top=bounds.y-layer.transform[13]-dy;
+  const space=paintSpace(log,layer);
+  if (!space) return null;
+  const left=bounds.x-layer.transform[12]-space.dx;
+  const top=bounds.y-layer.transform[13]-space.dy;
   const box={left,top,right:left+bounds.width,bottom:top+bounds.height};
   const roundRect=(rect,inset,radius)=>rect?.type==='Simple' && rectMatches(rect,box,inset) &&
     skCorners.every(corner=>rect[corner]?.xRadius===radius-inset && rect[corner]?.yRadius===radius-inset);
-  let depth=baseDepth;
+  let depth=space.depth;
   let match=null;
-  for (let index=start;index<log.length;index++) {
+  for (let index=space.start;index<log.length;index++) {
     const {method}=log[index];
-    if (depth===baseDepth) {
+    if (depth===space.depth) {
       if (method==='restore') break;
       if (['clipRect','clipRRect','clipPath','translate','setMatrix','scale','concat','concat44','setM44'].includes(method))
         return null;
@@ -506,9 +514,7 @@ async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale) {
   const aperture={x:bounds.x-2,y:bounds.y-2,width:bounds.width+4,height:bounds.height+4};
   if (!Object.values(aperture).every(value=>Number.isInteger(value*scale)) ||
       aperture.width*scale>544 || aperture.height*scale>80) return null;
-  const layers=scale===1?compositorLayers.map(layer=>(!layer.transform && layer.offsetX===0 && layer.offsetY===0 &&
-    layer.width===1280 && layer.height<=2048)?{...layer,rootSurface:true,transform:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}:layer)
-    :compositorLayers;
+  const layers=scale===1?rootCompositorSurfaces(compositorLayers):compositorLayers;
   const matches=[];
   for (const layer of compositingLayersForBounds(layers,aperture)) {
     const width=layer.width*scale,height=layer.height*scale;

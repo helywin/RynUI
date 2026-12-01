@@ -17,11 +17,12 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
     const controls=[];
     for (const geometry of sources.values()) {
       const {width:w,height:h,radius,stroke,color,shadow}=geometry;
+      const isolated=color[0]!==64;
       const apertureHeight=h+(shadow?2:0);
       if (left+w>=width || top+apertureHeight>=height || ![w*dpr,apertureHeight*dpr].every(Number.isInteger)) continue;
       await page.setContent(`<style>html,body{margin:0;background:white} div{box-sizing:border-box;position:absolute;
         left:${left}px;top:${top}px;width:${w}px;height:${h}px;border:${stroke}px solid rgb(${color.join(',')});
-        border-radius:${radius}px;background:white;transform:translateZ(0);
+        border-radius:${radius}px;background:white;${isolated?'transform:translateZ(0)':''}
         ${shadow?'box-shadow:rgba(0,0,0,.02) 0px 2px 0px 0px':''}}</style><div></div>`);
       const rendered=await page.locator('div').boundingBox();
       if (rendered?.x!==left || rendered.y!==top || rendered.width!==w || rendered.height!==h) {

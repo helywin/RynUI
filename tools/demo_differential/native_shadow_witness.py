@@ -137,6 +137,56 @@ def capture_opacity_palette(manifest, root, binary):
     return opacity_codes(request,record,raw)
 
 
+def capture_button_outline(manifest, root, binary, width, height, radius):
+    from .calibration import KIND, request_bytes, verify_native_control_geometry
+
+    work = root/'out/demo-differential/native-button-outlines'/uuid.uuid4().hex
+    work.mkdir(parents=True)
+    request_path,output = work/'request.json',work/'output'
+    geometry = dict(x=80,y=40,width=width,height=height)
+    shadow = dict(geometry,y=geometry['y']+2)
+    cells = [dict(identity='shadow',kind='alpha',rgb=[0]*3,source_alpha=.02,radius=radius,rect=shadow),
+             dict(identity='fill',kind='round',rgb=[255]*3,radius=radius,rect=geometry),
+             dict(identity='border',kind='border',rgb=[64,150,255],radius=radius,rect=geometry)]
+    launch_id = work.name
+    capture = manifest['environment']['native_capture']
+    request = dict(schema_version=1,calibration_kind=KIND,nonce=uuid.uuid4().hex,process_launch_id=launch_id,
+                   side='native',partition='train',board='train',fault='none',restart=False,repetitions=1,
+                   actual_dpr=1.5,font_files=[],binding=manifest['binding'],cells=cells,panels=[],
+                   clear_rgba=[1]*4,raster_policy=capture['font_raster_policies'][0],shape_rasterizer='skia-rounded-coverage')
+    request_path.write_bytes(request_bytes(request))
+    process([binary,'--request',request_path,'--output',output],work/'process',60,launch_id=launch_id)
+    record,raw = read_opaque_control(output,work/'process',request,request_path,manifest,binary)
+    commands = record['submitted_commands']
+    if ([(row['kind'],row['first_instance'],row['instance_count']) for row in commands]!=
+            [('rounded_effect',0,1),('quad',0,1),('rounded_effect',1,1)] or len(record['controls'])!=3):
+        raise ProtocolError('native button outline has a different draw sequence')
+    for index,(cell,observed) in enumerate(zip(cells,record['controls'],strict=True)):
+        verify_native_control_geometry(cell,observed,commands)
+        source = observed['source']
+        key = 'primitive_index' if index==1 else 'packed_index'
+        if (observed.get('identity')!=cell['identity'] or observed.get('kind')!=cell['kind'] or
+                observed.get('rect')!=cell['rect'] or source.get('foreground')!=cell['rgb'] or
+                source.get('radius')!=radius or source.get('translation')!=[0,0] or
+                struct.pack('<f',source['source_alpha'])!=struct.pack('<f',cell.get('source_alpha',1)) or
+                source.get(key+'_commands')!=[index] or source.get('paint_opacity')!=1 or
+                (index==0 and (source.get('effect_kind')!=0 or source.get('offset')!=[0,0])) or
+                (index==1 and source.get('clip_kind')!='viewport')):
+            raise ProtocolError('native button outline differs from its independent source')
+    pixel_width = record['capture']['width']
+    span,lines = int(width*1.5),int((height+2)*1.5)
+    left,top = 120,60
+    result = bytearray()
+    for y in range(top,top+lines):
+        at = 4*(y*pixel_width+left)
+        row = raw[at:at+4*span]
+        if len(row)!=4*span or any(alpha!=255 for alpha in row[3::4]):
+            raise ProtocolError('native button outline readback omitted opaque pixels')
+        for i in range(0,len(row),4):
+            result.extend(row[i:i+3])
+    return bytes(result),span,lines
+
+
 def opacity_codes(request, record, raw):
     capture = record['capture']
     comp = record.get('opacity_palette',{})

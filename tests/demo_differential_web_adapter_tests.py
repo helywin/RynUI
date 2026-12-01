@@ -230,6 +230,18 @@ class WebBrowserTests(unittest.TestCase):
                 self.assertEqual(len(rgba),390*51*4)
                 corner = 4*42*390
                 self.assertEqual(tuple(rgba[corner:corner+4]),(44,149,255,58))
+        for step,target in (('hovered','gallery.state.hover'),('tabbed','gallery.state.default')):
+            checkpoint = next(frame for frame in checkpoints if frame['step']==step)
+            owner, = (row for row in checkpoint['resources']['paint_stack']['layers'] if row['node_name']=='BUTTON' and
+                      target in row['owner_targets'])
+            proof = owner['opaque_outline_surface']
+            geometry = dict(width=260,height=24,radius=4,stroke=1,color=[64,150,255],shadow=True)
+            self.assertEqual(proof['geometry'],geometry)
+            self.assertEqual(proof['bounds'],owner['actual']['bounds'])
+        control, = (row for row in rows[-1]['resources']['opaque_outline_controls'] if row['geometry']==geometry)
+        png = base64.b64decode(control['png'],validate=True)
+        self.assertEqual(hashlib.sha256(png).hexdigest(),control['sha256'])
+        self.assertEqual((int.from_bytes(png[16:20]),int.from_bytes(png[20:24])),(390,39))
 
     def test_input_accept_reject_real_commit_selection_and_affixes(self):
         target = 'editor'

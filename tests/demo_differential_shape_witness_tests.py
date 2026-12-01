@@ -620,6 +620,44 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         source['opaque_outline_surface']['geometry']['stroke'] = 2
         self.assertFalse(bind_blends((web,native),1.5,Path.cwd(),Path('out/bin/mock'),cache,outline_controls=controls))
 
+    def test_button_outline_witness_keeps_opaque_source_order_and_excludes_grey_shadow(self):
+        from demo_differential.shape_blend_witness import bind_button_outlines
+
+        key = 260,24,4,True
+        bounds = dict(x=0,y=132,width=260,height=24)
+        web,native = (hard_shadow_stack(side) for side in ('web','native'))
+        for rows,side in ((web,'web'),(native,'native')):
+            shadow,fill,border = rows
+            shadow.update(bounds=bounds,radii=4,color=(0,)*3,offset=[0,2],spread=0,alpha=.02,knockout=side=='web')
+            fill.update(bounds=bounds,radii=4)
+            border.update(color=(64/255,150/255,1))
+            for row in rows:
+                row['clips']=[]
+        web[-1].update(bounds=bounds,radii=(4,)*4)
+        web[0]['source'].update(actual={'bounds':bounds},opaque_outline_surface={
+            'source':'Chromium LayerTree.snapshotCommandLog','layer_id':'10','command':44,'bounds':bounds,
+            'geometry':dict(width=260,height=24,radius=4,stroke=1,color=[64,150,255],shadow=True)})
+        native[-1].update(bounds=dict(x=1,y=133,width=258,height=22),radii=3)
+        native[0]['source'].update(owner={'index':1},actual={'effect_kind':0},kind=0)
+        colors = (198,222,251),(200,224,253)
+        planes = [bytearray(b'\xff'*(390*39*3)) for _ in range(2)]
+        at = 3*(32*390+389)
+        for i,rgb in enumerate(colors):
+            planes[i][at:at+3] = bytes(rgb)
+            planes[i][0:3] = bytes([252+i]*3)
+        capture = lambda *args:(planes[1],390,39)
+        controls = {key:(planes[0],390,39)}
+        pixels = {}
+        bind_button_outlines(pixels,(web,native),controls,capture)
+        self.assertEqual(set(pixels),{(389,230)})
+        sides = tuple({'active':rows} for rows in (web,native))
+        self.assertEqual(verified_blend(pixels,389,230,1.5,sides,colors),colors[0])
+        self.assertIsNone(verified_blend(pixels,389,230,1.5,sides,(colors[0],(199,224,253))))
+        native[0]['clips']=[dict(bounds,height=24)]
+        pixels.clear()
+        bind_button_outlines(pixels,(web,native),controls,capture)
+        self.assertFalse(pixels)
+
     def test_isolated_shadow_requires_actual_zero_origin_layer_extent(self):
         web,native=[hard_shadow_stack(side)[:2] for side in ('web','native')]
         for source,side in ((web,'web'),(native,'native')):

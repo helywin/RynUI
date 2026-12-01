@@ -9,7 +9,8 @@ import uuid
 from .adapters import process
 from .protocol import ProtocolError, read, relative_path
 from .reporting import write_json
-from .shape_blend_witness import _hard_backdrop_source, bind_blends, bind_hard_shadow_backdrops, observed_focus_halo
+from .shape_blend_witness import (_hard_backdrop_source, bind_blends, bind_button_outlines, bind_hard_shadow_backdrops,
+                                  observed_focus_halo)
 
 
 def shape_request(row, dpr):
@@ -178,6 +179,7 @@ class ShapeWitnesses:
         self.shadow_sources = {}
         self.native_shadow_apertures = {}
         self.native_halo_apertures = {}
+        self.native_button_outlines = {}
         self.d3d12_opacity_codes = None
         environment = manifest.get('environment', {})
         native = environment.get('native', {})
@@ -199,10 +201,21 @@ class ShapeWitnesses:
             (self.split_coverage or self.fractional_translucent_outline) else None)
 
     def blend_pixels(self, inventories, dpr):
-        return bind_blends(inventories, dpr, self.root, self.binary, self.blend_samples,
-                           split_coverage=self.split_coverage, isolated_opacity=self.opacity_surface_rgb8,
-                           fractional_outline=self.fractional_translucent_outline,
-                           outline_controls=self.outline_controls)
+        pixels = bind_blends(inventories, dpr, self.root, self.binary, self.blend_samples,
+                             split_coverage=self.split_coverage, isolated_opacity=self.opacity_surface_rgb8,
+                             fractional_outline=self.fractional_translucent_outline,
+                             outline_controls=self.outline_controls)
+        if dpr==1.5 and self.fractional_translucent_outline and self.outline_controls:
+            bind_button_outlines(pixels,inventories,self.outline_controls,self._native_button_outline)
+        return pixels
+
+    def _native_button_outline(self, width, height, radius):
+        from .native_shadow_witness import capture_button_outline
+
+        key = width,height,radius
+        if key not in self.native_button_outlines:
+            self.native_button_outlines[key] = capture_button_outline(self.manifest,self.root,self.binary,*key)
+        return self.native_button_outlines[key]
 
     def d3d12_opacity_palette(self):
         from .native_shadow_witness import capture_opacity_palette
