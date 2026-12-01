@@ -142,11 +142,31 @@ void rtl_selector_aligns_text_and_hit_testing_with_the_inline_start() {
           "RTL Select placeholder and empty caret did not align to the right edge");
     check(ref.focus(), "RTL Select did not focus");
     key(f, Key::down);
+    const auto check_empty_caret = [&](bool rtl) {
+        const auto layout = f.inputs.layout_snapshot(input.component);
+        const auto& metrics = std::as_const(f.scene).text_state(layers.base).shaped().default_metrics;
+        const auto height = std::min(layout.viewport.height, std::round(metrics.ascent) - std::round(metrics.descent));
+        const auto inline_start = layout.viewport.x + (rtl ? layout.viewport.width : 0);
+        const auto width = std::min(1.0F, layout.viewport.width);
+        const auto left =
+            std::clamp(std::round(inline_start), layout.viewport.x, layout.viewport.x + layout.viewport.width - width);
+        check(height > 0 && layout.caret_x == inline_start && layout.caret.width == width && layout.caret.x == left &&
+                  layout.caret.height == height &&
+                  layout.caret.y == layout.viewport.y + std::round((layout.viewport.height - height) * .5F),
+              "Unselected Select did not paint a centered font-height caret at the inline start");
+    };
+    check_empty_caret(true);
+    direction.set(TextDirection::LeftToRight);
+    f.synchronize();
+    check_empty_caret(false);
+    direction.set(TextDirection::RightToLeft);
+    f.synchronize();
     const auto session = f.inputs.sessions().active();
     check(bool(f.inputs.dispatch(TextCommitted{String{u8"abcd"}, session})), "RTL Select query was rejected");
     f.synchronize();
     const auto query = f.inputs.layout_snapshot(input.component);
     check(query.scroll_offset == query.text_width - query.viewport.width, "RTL Select query lost its inline alignment");
+    check(query.caret.height == query.clip.height, "Nonempty Select query did not restore the editor-line caret");
     click(f, {query.viewport.x - query.scroll_offset, query.viewport.y, 0, query.viewport.height});
     check(f.inputs.editors().require(input.editor).selection().caret == 0,
           "Pointer at the start of the RTL Select query placed the caret at the wrong byte");

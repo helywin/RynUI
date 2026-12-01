@@ -595,7 +595,7 @@ void SelectComponentHost::refresh(runtime::ComponentId id, bool geometry) {
         return;
     }
     const auto font_box_caret = s->embedded_font_box_caret;
-    font_box_caret.set(s->mode == SelectMode::Single && s->show_search && s->model.value() && s->model.query().empty());
+    font_box_caret.set(s->mode == SelectMode::Single && s->show_search && s->model.query().empty());
     s = select_state(*services_, id);
     if (!s) {
         return;
