@@ -456,7 +456,7 @@ def _batch(root, binary, needed, cache):
             or receipt['rasterizer'] != 'skia-and-sdl-rgb8-source-over'
             or not isinstance(receipt['stacks'], list) or len(receipt['stacks']) != len(needed)):
         raise ProtocolError('rounded blend witness set differs from requested sources')
-    cache.update({spec: _samples(item,allow_equal=any(spec[21:24]))
+    cache.update({spec: _samples(item,allow_equal=any(spec[21:24]) or (len(spec)>20 and spec[20] and not spec[16]))
                   for spec, item in zip(needed, receipt['stacks'], strict=True)})
 
 

@@ -216,7 +216,13 @@ std::vector<ShapeBlendSample> shape_blend_samples(const ShapeBlendSource& source
                     adjacent &= (source.split_fill || !half_code(source_term)) &&
                                 std::abs(int(sample.web[i]) - int(sample.native[i])) <= 1;
                 }
-                if ((source.isolated_solid_fill || adjacent) && sample.web != sample.native) {
+                // A replay of the actual clipped Web fill can replace the
+                // simulated Web output. Preserve the independent native edge
+                // even at samples where the two simulations produced one code.
+                const bool fractional_solid_edge =
+                    source.isolated_solid_fill && !source.split_fill && native_alpha > 0 && native_alpha < 255;
+                if (fractional_solid_edge ||
+                    ((source.isolated_solid_fill || adjacent) && sample.web != sample.native)) {
                     different.push_back(sample);
                 }
                 continue;

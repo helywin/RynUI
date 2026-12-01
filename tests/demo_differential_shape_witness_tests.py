@@ -738,6 +738,22 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         self.assertEqual(verified_blend(pixels,x,y+42,1.5,sides,((224,240,255),(223,238,255))),(224,240,255))
         self.assertIsNone(verified_blend(pixels,x,y+42,1.5,sides,((223,239,255),(223,238,255))))
         self.assertEqual(cache[spec][(0,42)][0],(223,239,255))
+        # The reconstructed Web and native codes sometimes agree. A fresh
+        # replay of the clipped Web fill can independently separate that pair.
+        sample=[[0,42,223,238,255,223,238,255]]
+        with self.assertRaises(ProtocolError):
+            _samples(sample)
+        cache[spec]=_samples(sample,allow_equal=True)
+        pixels=bind_blends((web,native),1.5,Path.cwd(),Path('out/bin/mock'),cache,
+                           isolated_opacity=True,fractional_outline=True)
+        expected=((224,240,255),(223,238,255))
+        self.assertEqual(verified_blend(pixels,x,y+42,1.5,sides,expected),expected[0])
+        self.assertIsNone(verified_blend(pixels,x,y+42,1.5,sides,(expected[0],(223,239,255))))
+        del web[1]['source']['opacity_surface']
+        unobserved=bind_blends((web,native),1.5,Path.cwd(),Path('out/bin/mock'),cache,
+                               isolated_opacity=True,fractional_outline=True)
+        self.assertIsNone(verified_blend(unobserved,x,y+42,1.5,sides,expected))
+        web[1]['source']['opacity_surface']=dict(clipped_body=body)
         body['height'] -= 1
         with self.assertRaises(ProtocolError):
             bind_blends((web,native),1.5,Path.cwd(),Path('out/bin/mock'),cache,
