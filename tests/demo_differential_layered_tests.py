@@ -918,6 +918,30 @@ class LayeredTests(unittest.TestCase):
         native['groups'] = [('parent', .5)]
         self.assertIsNone(_chip_backing_svg_codes(sides, 12, 7))
 
+    def test_shadow_over_svg_replays_both_masks_and_each_native_shadow_in_order(self):
+        from demo_differential.comparison import _encoded_shadow_over_svg
+
+        web_mask = GlyphWitness(0, 0, 1, 1, bytes((222,))), 12, 7
+        native_mask = GlyphWitness(0, 0, 1, 1, bytes((222,))), 12, 7
+        white = dict(kind='fill', color=(1, 1, 1), alpha=1, opacity=1, groups=[])
+        ink = dict(kind='glyph', color=(0, 0, 0), alpha=.25, opacity=1, groups=[])
+        web = dict(ink, web_svg_outline=web_mask, web_svg_support=native_mask)
+        native = dict(ink, native_glyph_mask=native_mask)
+        web_alpha = bytes((12,)), 1, 1, (12, 7)
+        group = (object(), 2, web_alpha)
+        native_source = (bytes((5,)), bytes((10,))), 1, 1, (12, 7)
+        web_shadow = dict(kind='shadow', bound_shadow_pair=group)
+        native_shadow = dict(web_shadow, native_shadow_sources=native_source,
+                             native_shadow_clip_chain=[box(11, 6, 3, 3)])
+        sides = [dict(active=[white, row, dict(shadow), shadow], variable=[1, 2, 3], coverages=[1, .8, .5, .5])
+                 for row, shadow in ((web, web_shadow), (native, native_shadow))]
+        observed = ((190,)*3, (187,)*3)
+        self.assertEqual(_encoded_shadow_over_svg(sides, observed, 12, 7), observed[0])
+        self.assertIsNone(_encoded_shadow_over_svg(sides, ((191,)*3, observed[1]), 12, 7))
+        self.assertIsNone(_encoded_shadow_over_svg(sides, (observed[0], (188,)*3), 12, 7))
+        native_shadow['native_shadow_clip_chain'] = [box(12.5, 7, 2, 2)]
+        self.assertIsNone(_encoded_shadow_over_svg(sides, observed, 12, 7))
+
     def test_svg_tie_requires_matching_official_path_white_backdrop_and_exact_codes(self):
         from demo_differential.comparison import _tinted_svg_ink_codes,_witnessed_svg_rounding
         from demo_differential.formal_icon_source import resource

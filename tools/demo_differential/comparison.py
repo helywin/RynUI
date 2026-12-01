@@ -2424,6 +2424,21 @@ def _chip_backing_svg_codes(sides, x, y):
     return _black_glyph_over_tint_codes(sides, coverage, vulkan_svg=True)
 
 
+def _encoded_shadow_over_svg(sides, observed, x, y):
+    if observed[0] == observed[1] or not any(row.get('web_svg_outline') for row in sides[0]['active']):
+        return None
+    bound = _shadow_backdrop_sources(sides, x, y)
+    if bound is None:
+        return None
+    prefixes, encode = bound
+    for side, prefix in zip(sides, prefixes, strict=True):
+        count = len(prefix['active'])
+        prefix['coverages'] = side['coverages'][:count]
+        prefix['variable'] = [index for index in side['variable'] if index < count]
+    ink = _white_backing_svg_codes(prefixes, x, y)
+    return observed[0] if ink is not None and encode(ink) == observed else None
+
+
 def _observed_svg_viewport(row, nodes):
     path = row['source']
     ancestry = path.get('ancestry', ())
@@ -2984,6 +2999,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 verified_shadow_encoding_pixels+=1
         if encoded is None and software_vulkan_rgb8 and dpr==1:
             encoded=_encoded_shadow_over_blend(blend_pixels,sides,(a,b),x,y)
+            if encoded is None:
+                encoded=_encoded_shadow_over_svg(sides,(a,b),x,y)
             if encoded is None:
                 encoded=_encoded_shadow_over_tint_edge(sides,(a,b),x,y)
             if encoded is None and sides[0]['active'] and 'locked_tint_edge_witness' in sides[0]['active'][-1]:
