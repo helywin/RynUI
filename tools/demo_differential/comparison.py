@@ -1494,7 +1494,7 @@ def _glyph_samples_at_pixel(side,priors,point,dpr):
     return pairs,_composite_point(side['active'],coverages)
 
 
-def _encoded_black_glyph_over_tint(sides,observations):
+def _black_glyph_over_tint_codes(sides, mask_byte=None):
     alphas=[]
     for side in sides:
         rows=side['active']
@@ -1513,24 +1513,59 @@ def _encoded_black_glyph_over_tint(sides,observations):
     # SkPMSrcOver uses a 256 denominator for its opaque destination.
     # The native target encodes each normal source-over write as UNORM8.
     browser=target=255
-    for browser_alpha,target_alpha in zip(*alphas,strict=True):
-        browser=(browser*(256-math.floor(255*browser_alpha+.5)))>>8
-        target=round(target*(1-target_alpha))
-    if tuple(observations)==((browser,)*3,(target,)*3):
-        return (target,)*3
+    tint,ink=alphas[0]
+    browser=(browser*(256-math.floor(255*tint+.5)))>>8
+    target=round(target*(1-tint))
+    source_alpha=math.floor(255*ink+.5)
+    if mask_byte is not None:
+        # The DirectWrite A8 mask and material alpha are multiplied in byte
+        # space before the D3D12 framebuffer blend.
+        source_alpha=source_alpha*(mask_byte+1)//256
+    browser=(browser*(256-source_alpha))>>8
+    target=(target*(255-source_alpha)+127)//255 if mask_byte is not None else round(target*(1-ink))
+    return (browser,)*3,(target,)*3
+
+
+def _encoded_black_glyph_over_tint(sides,observations):
+    expected=_black_glyph_over_tint_codes(sides)
+    return expected[1] if expected==tuple(observations) else None
     return None
 
 
-def _witnessed_black_glyph_over_tint(sides,samples,observations,point,dpr):
+def _witnessed_black_glyph_over_tint_codes(sides,samples,point,dpr,*,directwrite_tint_rgb8=False):
     if any(len(items)!=1 for items in samples):
         return None
     (web,_),(native,_)=(items[0] for items in samples)
     if web[:2]!=native[:2] or web[3:]!=native[3:]:
         return None
     px,py=(math.floor(value*dpr) for value in point)
-    if any(sample[2].at(px-sample[3],py-sample[4])!=255 for sample in (web,native)):
+    web_byte,native_byte=(sample[2].at(px-sample[3],py-sample[4]) for sample in (web,native))
+    if not web_byte or web_byte!=native_byte:
         return None
-    return _encoded_black_glyph_over_tint(sides,observations)
+    if web_byte!=255:
+        if not directwrite_tint_rgb8:
+            return None
+        from .glyph_witness import encoded_coverage
+        web_byte=round(255*encoded_coverage(web_byte,(0,0,0),'directwrite-3x1'))
+    return _black_glyph_over_tint_codes(sides,web_byte if directwrite_tint_rgb8 else None)
+
+
+def _witnessed_black_glyph_over_tint(sides,samples,observations,point,dpr):
+    expected=_witnessed_black_glyph_over_tint_codes(sides,samples,point,dpr)
+    return expected[1] if expected==tuple(observations) else None
+
+
+def _directwrite_tinted_ink_codes(sides,priors,point,dpr):
+    if not priors or (priors.get('scenario_masks') or (None,))[0]!='directwrite-3x1':
+        return None
+    if any(len(side['variable'])!=1 or not 2<=len(side['active'])<=3 or
+           side['active'][-1]['kind']!='glyph' or side['active'][-1]['color']!=(0,0,0) for side in sides):
+        return None
+    samples=[_glyph_samples_at_pixel(side,priors,point,dpr) for side in sides]
+    if any(sample is None for sample in samples):
+        return None
+    return _witnessed_black_glyph_over_tint_codes(
+        sides,[sample[0] for sample in samples],point,dpr,directwrite_tint_rgb8=True)
 
 
 def _opacity_surface_owner(source,nodes):
@@ -2152,6 +2187,13 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                               basis=basis,basis_key=basis_key))
         classification=sides[0]['kind'];counts[classification]+=1
         a,b=[tuple(data[index*4:index*4+3]) for data in crops]
+        if flat_black_rgb8 and (tinted:=_directwrite_tinted_ink_codes(sides,glyph_priors,point,dpr)) is not None:
+            for side,(expected,observed) in enumerate(zip(tinted,(a,b),strict=True)):
+                if observed!=expected:
+                    fail('typography','tinted glyph pixel differs from its RGB8 encoding',
+                         side=side,pixel=point,expected=expected,actual=observed)
+            if tinted==(a,b):
+                a=b=tinted[1]
         if flat_black_rgb8 and any(side.get('deferred_black') for side in sides):
             encoded_black=flat_black_fill_bytes(sides)
             if encoded_black is not None:
