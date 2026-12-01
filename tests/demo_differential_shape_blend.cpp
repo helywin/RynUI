@@ -51,13 +51,16 @@ void draw_web(SkBitmap& bitmap, const ShapeBlendSource& source) {
     if (source.isolated_opacity > 0) {
         return;
     }
-    paint.setColor(rgb(source.fill_color));
-    const bool translated_stroke = source.border && source.border->outline_offset == 0 &&
-                                   source.caster.kind == ryn::detail::LockedShapeKind::hard_shadow;
+    const auto& fill = source.fill_color;
+    paint.setColor(
+        SkColorSetARGB(static_cast<unsigned>(std::lround(255 * source.fill_alpha)), fill[0], fill[1], fill[2]));
+    const bool centerline_fill =
+        source.border && source.border->outline_offset == 0 &&
+        (source.caster.kind == ryn::detail::LockedShapeKind::hard_shadow || source.fill_alpha != 1);
     // Blink fills the stroke centerline before drawing its border. The native
     // translated-shadow path fills the full outer box.
     canvas.drawRRect(
-        translated_stroke ? rounded(source.caster, source.border->outline_width * .5F) : rounded(source.fill), paint);
+        centerline_fill ? rounded(source.caster, source.border->outline_width * .5F) : rounded(source.fill), paint);
     if (source.border) {
         paint.setColor(rgb(source.border_color));
         const auto gap = source.border->outline_offset;
@@ -150,7 +153,8 @@ std::vector<ShapeBlendSample> shape_blend_samples(const ShapeBlendSource& source
     for (std::uint32_t y = 0; y < source.height; ++y) {
         for (std::uint32_t x = 0; x < source.width; ++x) {
             const auto shadow_alpha = shadow ? coverage(*shadow, x + native_pad, y + native_pad) : 0;
-            const auto fill_alpha = coverage(*fill, x + native_pad, y + native_pad);
+            const auto fill_alpha =
+                static_cast<unsigned>(std::lround(coverage(*fill, x + native_pad, y + native_pad) * source.fill_alpha));
             if (isolated) {
                 // Fill colors may animate independently. Prove both fill masks
                 // are empty at this sample before comparing just the shadow.

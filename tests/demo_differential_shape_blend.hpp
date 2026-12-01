@@ -21,6 +21,7 @@ struct ShapeBlendSource {
     bool split_border;
     bool split_fill{};
     float isolated_opacity{};
+    float fill_alpha{1};
 };
 
 struct ShapeBlendSample {

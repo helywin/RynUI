@@ -1,4 +1,4 @@
-"""Exact RGB8 encoding checks for finite opaque rounded and hard-shadow stacks."""
+"""Exact RGB8 encoding checks for finite rounded and hard-shadow stacks."""
 from __future__ import annotations
 
 import math
@@ -224,9 +224,12 @@ def _stacks(rows, side, dpr, split_coverage=False):
         yield (spec, dx, dy), layers
     for fill, border in zip(rows, rows[1:]):
         layers = (fill, border)
-        if (fill['kind'] != 'fill' or border['kind'] != ('border' if side == 'web' else 'outline')
-                or fill['color'] != (1., 1., 1.)
-                or any(row['opacity'] != 1 or row['alpha'] != 1 or
+        if fill['kind'] != 'fill' or border['kind'] != ('border' if side == 'web' else 'outline'):
+            continue
+        translucent_fill = (split_coverage and dpr == 1 and fill['color'] == (0., 0., 0.)
+                            and struct.pack('<f', fill['alpha']) == _ACTIVE_BLACK)
+        if ((not translucent_fill and (fill['color'] != (1., 1., 1.) or fill['alpha'] != 1))
+                or border['alpha'] != 1 or any(row['opacity'] != 1 or
                        any(opacity != 1 for _, opacity in row['groups']) for row in layers)):
             continue
         if side == 'web':
@@ -238,8 +241,9 @@ def _stacks(rows, side, dpr, split_coverage=False):
             width = border['width']
             radius = _radius(border) + width
             bounds = _inset(border['bounds'], -width)
-            if (border['offset_width'] != 0 or fill['bounds'] != _inset(bounds, width * .5)
-                    or _radius(fill) != radius - width * .5):
+            fill_inset = 0 if translucent_fill else width * .5
+            if (border['offset_width'] != 0 or fill['bounds'] != _inset(bounds, fill_inset)
+                    or _radius(fill) != radius - fill_inset):
                 continue
         color = _rgb8(border['color'])
         x, y, w, h, radius, width = (value * dpr for value in (
@@ -248,7 +252,11 @@ def _stacks(rows, side, dpr, split_coverage=False):
                 or any(value != round(value) for value in (x, y, w, h, radius))):
             continue
         dx, dy = round(x) - 4, round(y) - 4
-        spec = (4, 4, w, h, radius, width, 0, 0, 0, (0, 0, 0), color, (255, 255, 255), 0, 0, 0, False, False)
+        fill_color = (0, 0, 0) if translucent_fill else (255, 255, 255)
+        spec = (4, 4, w, h, radius, width, 0, 0, 0, (0, 0, 0), color, fill_color, 0, 0, 0,
+                translucent_fill, translucent_fill)
+        if translucent_fill:
+            spec += (0, struct.unpack('<f', _ACTIVE_BLACK)[0])
         yield (spec, dx, dy), layers
 
 
@@ -276,8 +284,10 @@ def _batch(root, binary, needed, cache):
         stack=dict(bounds=dict(x=x,y=y,width=w,height=h),radius=radius,border_width=width,
                    caster_inset=inset,spread=spread,shadow_alpha=alpha,shadow_color=shadow,border_color=border,
                    fill_color=fill,offset_x=ox,offset_y=oy,outline_gap=gap,split_border=split_border,split_fill=split_fill)
-        if len(spec)==18:
-            stack['isolated_opacity']=spec[-1]
+        if len(spec)>17:
+            stack['isolated_opacity']=spec[17]
+        if len(spec)>18:
+            stack['fill_alpha']=spec[18]
         stacks.append(stack)
     write_json(request, dict(stacks=stacks))
     process([binary, '--shape-blend-witnesses', request, '--output', output], work / 'process', 60, failure_code=3)

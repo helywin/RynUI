@@ -130,6 +130,25 @@ def hard_shadow_stack(side):
 
 
 class RoundedBlendWitnessTests(unittest.TestCase):
+    def test_translucent_rounded_fill_requires_matching_physical_branches(self):
+        web, native = [hard_shadow_stack(side)[1:] for side in ('web', 'native')]
+        for fill, _ in (web, native):
+            fill.update(bounds=web[0]['bounds'], radii=6, alpha=.04, color=(0., 0., 0.))
+        (request, x, y), _ = next(_stacks(web, 'web', 1, True))
+        self.assertEqual((request, x, y), next(_stacks(native, 'native', 1, True))[0])
+        self.assertEqual(request[15:17], (True, True))
+        self.assertEqual(struct.pack('<f', request[18]), struct.pack('<f', .04))
+        self.assertFalse(list(_stacks(web, 'web', 1.5, True)))
+        self.assertFalse(list(_stacks(web, 'web', 1, False)))
+        colors = ((241, 241, 241), (239, 239, 239))
+        cache = {request: _samples([[7, 4, *colors[0], *colors[1]]])}
+        pixels = bind_blends((web, native), 1, Path.cwd(), Path('out/bin/mock'), cache, split_coverage=True)
+        sides = tuple({'active': rows} for rows in (web, native))
+        self.assertEqual(verified_blend(pixels, x + 7, y + 4, 1, sides, colors), colors[0])
+        self.assertIsNone(verified_blend(pixels, x + 7, y + 4, 1, sides, (colors[0], (240, 240, 240))))
+        native[0]['bounds'] = dict(native[0]['bounds'], x=.5)
+        self.assertFalse(list(_stacks(native, 'native', 1, True)))
+
     def test_isolated_shadow_requires_actual_zero_origin_layer_extent(self):
         web,native=[hard_shadow_stack(side)[:2] for side in ('web','native')]
         for source,side in ((web,'web'),(native,'native')):

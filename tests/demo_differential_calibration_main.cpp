@@ -328,6 +328,8 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
         const bool split_border = probe.at("split_border").boolean();
         const bool split_fill = probe.object().contains("split_fill") && probe.at("split_fill").boolean();
         const float isolated_opacity = probe.object().contains("isolated_opacity") ? number("isolated_opacity") : 0;
+        const float fill_alpha = probe.object().contains("fill_alpha") ? number("fill_alpha") : 1;
+        const bool translucent_fill = fill_alpha == .04F;
         const bool isolated = isolated_opacity > 0;
         const bool bordered = width > 0;
         const bool focus = outline_gap > 0;
@@ -357,16 +359,21 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
                     radius <= 0.5F * std::min(bounds.width, bounds.height) && (opaque_stroke || translucent_caster) &&
                     outline_gap >= 0 && outline_gap <= 16 &&
                     (!focus || (bordered && !split_border && translucent_caster)) &&
-                    (!split_border || (integer_stroke && translucent_caster)) &&
-                    (!split_fill || (!bordered && !focus && translucent_caster && integer_body)),
+                    (fill_alpha == 1 ||
+                     (translucent_fill && opaque_stroke && !focus && !isolated && split_border && split_fill)) &&
+                    (!split_border || (integer_stroke && (translucent_caster || translucent_fill))) &&
+                    (!split_fill || translucent_fill || (!bordered && !focus && translucent_caster && integer_body)),
                 "rounded blend source outside the fixed physical domain");
         LockedShapeGeometry outer{bounds, radius};
-        LockedShapeGeometry fill = (focus || translated_stroke) ? outer : inset(outer, width * 0.5F);
+        LockedShapeGeometry fill =
+            (focus || translated_stroke || translucent_fill) ? outer : inset(outer, width * 0.5F);
         LockedShapeGeometry border = focus ? outer : inset(outer, width);
         border.kind = LockedShapeKind::outline;
         border.outline_width = width;
         border.outline_offset = outline_gap;
         const auto fill_color = rgb8(probe.at("fill_color"));
+        require(!translucent_fill || fill_color == std::array<std::uint8_t, 3>{0, 0, 0},
+                "translucent rounded blend source must use the admitted black fill");
         fill.dark_ink = fill_color[0] * 0.2126F + fill_color[1] * 0.7152F + fill_color[2] * 0.0722F < 127.5F;
         const auto border_color = rgb8(probe.at("border_color"));
         border.dark_ink = border_color[0] * 0.2126F + border_color[1] * 0.7152F + border_color[2] * 0.0722F < 127.5F;
@@ -380,7 +387,7 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
         for (const auto& sample : shape_blend_samples(
                  {outer, fill, bordered ? std::optional{border} : std::nullopt, rgb8(probe.at("shadow_color")),
                   fill_color, border_color, static_cast<std::uint32_t>(extent_x), static_cast<std::uint32_t>(extent_y),
-                  split_border, split_fill, isolated_opacity})) {
+                  split_border, split_fill, isolated_opacity, fill_alpha})) {
             samples.emplace_back(Json::Array{integer(sample.x), integer(sample.y), integer(sample.web[0]),
                                              integer(sample.web[1]), integer(sample.web[2]), integer(sample.native[0]),
                                              integer(sample.native[1]), integer(sample.native[2])});
