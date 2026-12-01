@@ -519,6 +519,28 @@ def _observed_focus_prefix(spec, row):
     return raw,width,height
 
 
+def _observed_opacity_body(spec,fill):
+    surface = fill['source'].get('opacity_surface')
+    body = surface.get('clipped_body') if isinstance(surface,dict) else None
+    if body is None:
+        return None
+    width,height = int(spec[2]),int(spec[3]+spec[13])
+    if (not isinstance(body,dict) or body.get('source')!='Chromium LayerTree.replaySnapshot' or
+            body.get('last_command')!=12 or body.get('radius')!=_radius(fill) or
+            (body.get('width'),body.get('height'))!=(width,height) or not 0<width<=512 or not 0<height<=128 or
+            spec[17]!=struct.unpack('<f',struct.pack('<f',.65))[0] or
+            not isinstance(encoded:=body.get('rgba'),str) or len(encoded)!=4*((4*width*height+2)//3)):
+        raise ProtocolError('Chromium clipped opacity body differs from its replay aperture')
+    try:
+        raw = base64.b64decode(encoded,validate=True)
+    except ValueError as error:
+        raise ProtocolError('invalid clipped Chromium opacity body bytes') from error
+    if (len(raw)!=4*width*height or not any(raw[3::4]) or
+            any(a and b!=255 for b,a in zip(raw[2::4],raw[3::4],strict=True))):
+        raise ProtocolError('Chromium clipped opacity body differs from its blue source')
+    return raw,width,height
+
+
 def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
                 isolated_opacity=False, fractional_outline=False, outline_controls=None):
     outline_controls = outline_controls or {}
@@ -553,6 +575,7 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
         geometry = (spec[2]/dpr,spec[3]/dpr,spec[4]/dpr) + ((True,) if spec[8]>0 else ())
         control = outline_controls[geometry] if len(spec)>21 and spec[21] else None
         focus = _observed_focus_prefix(spec,layers[0][0]) if len(spec)>23 and spec[23] else None
+        opacity_body = (_observed_opacity_body(spec,layers[0][1]) if dpr==1.5 and len(spec)>20 and spec[20] else None)
         for (x, y), values in cache[spec].items():
             if control:
                 rgb,width,height = control
@@ -568,6 +591,15 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
                     continue
                 at = 3*(py*width+px)
                 values = tuple(rgb[at:at+3]),values[1]
+            if opacity_body is not None:
+                rgba,width,height = opacity_body
+                if not 0<=x<width or not 0<=y<height:
+                    continue
+                at = 4*(y*width+x)
+                alpha = rgba[at+3]
+                scale = 1+int(spec[17]*255)
+                background = 255-alpha*scale//256
+                values = (tuple(background+((code*alpha+127)//255)*scale//256 for code in rgba[at:at+3]),values[1])
             pixels.setdefault((x + dx, y + dy), []).append((layers, values))
     return pixels
 

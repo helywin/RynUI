@@ -424,7 +424,7 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
   return matches.length===1 ? matches[0] : null;
 }
 
-async function opaqueSnapshotRgb({png,width,height,crop}) {
+async function snapshotColorBytes({png,width,height,crop,opaque=true}) {
   const bytes=Uint8Array.from(atob(png),value=>value.charCodeAt(0));
   const bitmap=await createImageBitmap(new Blob([bytes],{type:'image/png'}),{colorSpaceConversion:'none'});
   if (bitmap.width!==width || bitmap.height!==height) {
@@ -436,14 +436,17 @@ async function opaqueSnapshotRgb({png,width,height,crop}) {
   canvas.width=region.width;
   canvas.height=region.height;
   const ctx=canvas.getContext('2d',{willReadFrequently:true});
-  ctx.fillStyle='white';
-  ctx.fillRect(0,0,region.width,region.height);
+  if (opaque) {
+    ctx.fillStyle='white';
+    ctx.fillRect(0,0,region.width,region.height);
+  }
   ctx.drawImage(bitmap,-region.x,-region.y);
   bitmap.close();
   const rgba=ctx.getImageData(0,0,region.width,region.height).data;
-  let rgb='';
-  for (let i=0;i<rgba.length;i+=4) rgb+=String.fromCharCode(rgba[i],rgba[i+1],rgba[i+2]);
-  return btoa(rgb);
+  let bytestr='';
+  for (let i=0;i<rgba.length;i+=4) bytestr+=opaque?String.fromCharCode(rgba[i],rgba[i+1],rgba[i+2]):
+    String.fromCharCode(rgba[i],rgba[i+1],rgba[i+2],rgba[i+3]);
+  return btoa(bytestr);
 }
 
 function focusHaloCommand(log,layer,bounds) {
@@ -531,7 +534,7 @@ async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale) {
       throw new Error('bounded Chromium halo snapshot unavailable');
     const input={png:dataURL.slice(prefix.length),width,height,crop};
     const rgb=await cdp.send('Runtime.evaluate',{
-      expression:`(${opaqueSnapshotRgb.toString()})(${JSON.stringify(input)})`,awaitPromise:true,returnByValue:true});
+      expression:`(${snapshotColorBytes.toString()})(${JSON.stringify(input)})`,awaitPromise:true,returnByValue:true});
     if (rgb.exceptionDetails || typeof rgb.result?.value!=='string') throw new Error('Chromium halo replay could not be decoded');
     return {source:'Chromium LayerTree.replaySnapshot',layer_id:layer.layerId,
       command,bounds,radius,width:crop.width,height:crop.height,rgb:rgb.result.value};
@@ -582,7 +585,7 @@ async function observeHardShadowBackdrop(cdp,node,compositorLayers,logByLayer,dp
     const width=layer.width,height=layer.height;
     const input={png:dataURL.slice(prefix.length),width,height};
     const rgb=await cdp.send('Runtime.evaluate',{
-      expression:`(${opaqueSnapshotRgb.toString()})(${JSON.stringify(input)})`,
+      expression:`(${snapshotColorBytes.toString()})(${JSON.stringify(input)})`,
       awaitPromise:true,returnByValue:true});
     if (rgb.exceptionDetails || typeof rgb.result?.value!=='string')
       throw new Error('Chromium focus snapshot could not be decoded');
@@ -694,6 +697,50 @@ async function observeStationarySvg(cdp, child, layers, logByLayer, dpr) {
   return receipt;
 }
 
+async function observeClippedOpacityBody(cdp,node,layer,logByLayer) {
+  const bounds=node.actual.bounds;
+  const fillColor={'rgb(22, 119, 255)':'#FF1677FF','rgb(64, 150, 255)':'#FF4096FF'}[node.style['background-color']];
+  if (node.style.opacity!=='0.65' || node.style['box-shadow']!=='rgba(5, 145, 255, 0.1) 0px 2px 0px 0px' ||
+      node.style['background-image']!=='none' || !fillColor || layer.width!==bounds.width ||
+      layer.height!==bounds.height+2 || node.actual.clips.length) return null;
+  const width=layer.width*1.5,height=layer.height*1.5;
+  if (![width,height,bounds.x*1.5,bounds.y*1.5].every(Number.isInteger) || width>512 || height>128) return null;
+  const log=await compositorCommands(cdp,layer,logByLayer);
+  const [clear,save,translate,push,cut,shiftSave,shift,shadow,shiftRestore,pop,clipSave,clip,fill,clipRestore]=log;
+  if (clear?.method!=='drawPaint' || clear.params.paint?.color!=='#00000000' ||
+      clear.params.paint.blendMode!=='Src' || save?.method!=='save' || translate?.method!=='translate' ||
+      push?.method!=='save' || shiftSave?.method!=='save' || shift?.method!=='translate' ||
+      shift.params.dx!==0 || shift.params.dy!==2 || shiftRestore?.method!=='restore' || pop?.method!=='restore' ||
+      clipSave?.method!=='save' || clipRestore?.method!=='restore') return null;
+  const box={left:-translate.params.dx,top:-translate.params.dy,
+    right:-translate.params.dx+bounds.width,bottom:-translate.params.dy+bounds.height};
+  const radius=clip?.params?.rrect?.upperLeftRadius?.xRadius;
+  const rounded=(rect,inset)=>rect?.type==='Simple' && rectMatches(rect,box,inset) && skCorners.every(corner=>
+    rect[corner]?.xRadius===radius-inset && rect[corner]?.yRadius===radius-inset);
+  const roundedClip=(entry,op,inset)=>entry?.method==='clipRRect' && entry.params['SkRegion::Op']===op &&
+    entry.params.softClipEdgeStyle===true && rounded(entry.params.rrect,inset);
+  if (!(radius>1) || !roundedClip(cut,'kDifference_Op',1) || !roundedClip(clip,'kIntersect_Op',0) ||
+      shadow?.method!=='drawRRect' || shadow.params.paint?.color!=='#FF000000' ||
+      !rounded(shadow.params.rrect,0) || fill?.method!=='drawRect' || fill.params.paint?.color!==fillColor ||
+      fill.params.paint.styleName!=='Fill' || !normalSourceOver(fill.params.paint) || !rectMatches(fill.params.rect,box)) return null;
+  const {snapshotId}=await cdp.send('LayerTree.makeSnapshot',{layerId:layer.layerId});
+  try {
+    const {commandLog}=await cdp.send('LayerTree.snapshotCommandLog',{snapshotId});
+    if (JSON.stringify(commandLog.slice(0,14))!==JSON.stringify(log.slice(0,14))) return null;
+    const {dataURL}=await cdp.send('LayerTree.replaySnapshot',{snapshotId,scale:1.5,toStep:12});
+    const prefix='data:image/png;base64,';
+    if (typeof dataURL!=='string' || !dataURL.startsWith(prefix) || dataURL.length>131072)
+      throw new Error('bounded Chromium opacity body unavailable');
+    const input={png:dataURL.slice(prefix.length),width,height,opaque:false};
+    const bytes=await cdp.send('Runtime.evaluate',{
+      expression:`(${snapshotColorBytes.toString()})(${JSON.stringify(input)})`,awaitPromise:true,returnByValue:true});
+    if (bytes.exceptionDetails || typeof bytes.result?.value!=='string') throw new Error('Chromium opacity body could not be decoded');
+    return {source:'Chromium LayerTree.replaySnapshot',last_command:12,width,height,radius,rgba:bytes.result.value};
+  } finally {
+    await cdp.send('LayerTree.releaseSnapshot',{snapshotId});
+  }
+}
+
 async function observeOpacitySurface(cdp, node, layers, compositorLayers, logByLayer, dpr) {
   const bounds=node.actual.bounds;
   const owner=compositorLayers.filter(layer=>layer.drawsContent && layer.backendNodeId===node.backend_node_id &&
@@ -718,8 +765,10 @@ async function observeOpacitySurface(cdp, node, layers, compositorLayers, logByL
     origin.every((value,index)=>index===12 || index===13 || value===identity[index])
     ? [content.width,content.height] : null;
   const svg=dpr===1.5 && extent ? await observeStationarySvg(cdp,child,layers,logByLayer,dpr) : null;
+  const body=dpr===1.5 && extent ? await observeClippedOpacityBody(cdp,node,content,logByLayer) : null;
   return {source:'Chromium LayerTree',owner:node.backend_node_id,member:child.backendNodeId,extent,
-    owner_layer:owner[0].layerId,member_layer:child.layerId,parent_layer:child.parentLayerId,...(svg?{svg_paint:svg}:{})};
+    owner_layer:owner[0].layerId,member_layer:child.layerId,parent_layer:child.parentLayerId,
+    ...(svg?{svg_paint:svg}:{}),...(body?{clipped_body:body}:{})};
 }
 
 export async function observePaintStack(cdp, identities, {nonce,step,revision,viewport,compositorLayers=[]}) {

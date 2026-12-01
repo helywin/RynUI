@@ -678,6 +678,33 @@ class RoundedBlendWitnessTests(unittest.TestCase):
                                split_coverage=True, isolated_opacity=True)
         self.assertFalse(fallback)
 
+    def test_fractional_clipped_opacity_body_replaces_only_the_web_prediction(self):
+        web,native = (hard_shadow_stack(side)[:2] for side in ('web','native'))
+        for rows,side in ((web,'web'),(native,'native')):
+            shadow,fill = rows
+            shadow.update(color=(5/255,145/255,1),offset=[0,2],spread=0,knockout=side=='web',groups=[(side,.65)])
+            fill.update(bounds=shadow['bounds'],radii=shadow['radii'],groups=shadow['groups'],color=(64/255,150/255,1))
+        web[1]['opacity_surface_extent'] = [260,34]
+        source = bytearray(390*51*4)
+        at = 4*42*390
+        source[at:at+4] = bytes([44,149,255,58])
+        body = dict(source='Chromium LayerTree.replaySnapshot',last_command=12,width=390,height=51,radius=6,
+                    rgba=base64.b64encode(source).decode('ascii'))
+        web[1]['source']['opacity_surface'] = dict(clipped_body=body)
+        keys = [key for key,layers in _isolated_opacity_stacks(web,'web',1.5,d3d12_rounded_rgb8=True)]
+        (spec,x,y) = keys[-1]
+        cache = {key[0]:_samples([[0,42,223,239,255,223,238,255]]) for key in keys}
+        pixels = bind_blends((web,native),1.5,Path.cwd(),Path('out/bin/mock'),cache,
+                             isolated_opacity=True,fractional_outline=True)
+        sides = tuple({'active':rows} for rows in (web,native))
+        self.assertEqual(verified_blend(pixels,x,y+42,1.5,sides,((224,240,255),(223,238,255))),(224,240,255))
+        self.assertIsNone(verified_blend(pixels,x,y+42,1.5,sides,((223,239,255),(223,238,255))))
+        self.assertEqual(cache[spec][(0,42)][0],(223,239,255))
+        body['height'] -= 1
+        with self.assertRaises(ProtocolError):
+            bind_blends((web,native),1.5,Path.cwd(),Path('out/bin/mock'),cache,
+                        isolated_opacity=True,fractional_outline=True)
+
     def test_combined_opacity_group_requires_the_observed_coverage_and_opacity_domain(self):
         web, native = (hard_shadow_stack(side)[:2] for side in ('web', 'native'))
         for rows, side in ((web, 'web'), (native, 'native')):

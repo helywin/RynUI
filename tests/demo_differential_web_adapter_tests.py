@@ -222,6 +222,14 @@ class WebBrowserTests(unittest.TestCase):
             self.assertEqual((clip['phase_x'], clip['phase_y'], clip['width'], clip['height']), (.5, .5, 22, 22))
             self.assertEqual(len(clip['alpha']), 22*22)
             self.assertEqual((clip['alpha'][8*22+21], clip['alpha'][10*22+21]), (17,55))
+            if frame['step']=='final':
+                body = surface['clipped_body']
+                self.assertEqual((body['source'],body['last_command']),('Chromium LayerTree.replaySnapshot',12))
+                self.assertEqual((body['width'],body['height'],body['radius']),(390,51,6))
+                rgba = base64.b64decode(body['rgba'],validate=True)
+                self.assertEqual(len(rgba),390*51*4)
+                corner = 4*42*390
+                self.assertEqual(tuple(rgba[corner:corner+4]),(44,149,255,58))
 
     def test_input_accept_reject_real_commit_selection_and_affixes(self):
         target = 'editor'
