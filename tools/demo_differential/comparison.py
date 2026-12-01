@@ -1221,6 +1221,41 @@ def _encoded_white_popup(sides, observed, x, y):
     return observed[0]
 
 
+def _encoded_shadow_over_blend(pixels, sides, observed, x, y):
+    if observed[0] == observed[1] or (x,y) not in pixels:
+        return None
+    prefixes = []
+    groups = []
+    for side in sides:
+        active = side['active']
+        if not active or (group := active[-1].get('bound_shadow_pair')) is None:
+            return None
+        first = len(active)-1
+        while first>0 and active[first-1].get('bound_shadow_pair') is group:
+            first -= 1
+        if first==0 or len(active)-first>group[1]:
+            return None
+        prefixes.append(dict(active=active[:first]))
+        groups.append(group)
+    if groups[0] is not groups[1]:
+        return None
+    native = sides[1]['active'][-1]
+    clip_chain = native.get('native_shadow_clip_chain')
+    sources = native.get('native_shadow_sources')
+    web_alpha = _shadow_alpha_at(groups[0][2],x,y)
+    if (clip_chain is None or any(not (clip['x']<=x and x+1<=clip['x']+clip['width'] and
+                                       clip['y']<=y and y+1<=clip['y']+clip['height']) for clip in clip_chain)
+            or web_alpha is None or not sources or len(sources[0])!=groups[0][1]):
+        return None
+
+    def encode(expected):
+        web,native = expected
+        return (tuple(channel*(256-web_alpha)//256 for channel in web),
+                _replay_native_black_shadows(native,*sources,x,y))
+
+    return verified_blend(pixels,x,y,1,prefixes,observed,encode=encode)
+
+
 def _solid_straight_border(row, x, y, *, web, dpr):
     if (row['kind']!=('border' if web else 'outline') or row['alpha']!=1 or row['opacity']!=1 or
             any(opacity!=1 for _,opacity in row['groups'])):
@@ -2609,6 +2644,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         encoded=verified_blend(blend_pixels,x,y,dpr,sides,(a,b)) if blend_pixels else None
         if encoded is None:
             encoded=_encoded_white_popup(sides,(a,b),x,y)
+        if encoded is None and software_vulkan_rgb8 and dpr==1:
+            encoded=_encoded_shadow_over_blend(blend_pixels,sides,(a,b),x,y)
         if encoded is not None:
             a=b=encoded
         else:

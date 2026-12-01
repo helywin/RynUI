@@ -229,8 +229,10 @@ class ShapeWitnesses:
                 binding = (object(), len(rows), witness, native_witness)
                 for row in (*rows, *staged):
                     row['bound_shadow_pair'] = binding
+                clip_chain = tuple(clip for shadow in staged for clip in shadow['clips'])
                 for row in staged:
                     row['native_shadow_witness'] = native_witness
+                    row['native_shadow_clip_chain'] = clip_chain
                     if spec in self.shadow_sources:
                         row['native_shadow_sources'] = self.shadow_sources[spec], spec[6], spec[7], shift
                 if (dpr == 1 and all(value == int(value) for value in spec[:5]) and

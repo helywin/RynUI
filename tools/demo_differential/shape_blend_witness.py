@@ -484,7 +484,7 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
     return pixels
 
 
-def verified_blend(pixels, x, y, dpr, sides, observed):
+def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
     if observed[0] == observed[1]:
         return None
     px, py = (x + .5) / dpr, (y + .5) / dpr
@@ -495,6 +495,7 @@ def verified_blend(pixels, x, y, dpr, sides, observed):
                 all(clip['x'] <= px < clip['x'] + clip['width'] and clip['y'] <= py < clip['y'] + clip['height']
                     for row in allowed for clip in row.get('clips', ())))
 
-    matches = [expected for layers, expected in pixels.get((x, y), ()) if expected == observed and
-               all(admissible(rows, side['active']) for rows, side in zip(layers, sides, strict=True))]
-    return matches[0][0] if len(matches) == 1 else None
+    matches = [layers for layers, expected in pixels.get((x, y), ())
+               if (expected if encode is None else encode(expected)) == observed
+               and all(admissible(rows, side['active']) for rows, side in zip(layers, sides, strict=True))]
+    return observed[0] if len(matches) == 1 else None

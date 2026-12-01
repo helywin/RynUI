@@ -318,6 +318,32 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         native_border['clips'] = [dict(x=.2,y=80,width=260,height=20)]
         self.assertIsNone(compare(*point))
 
+    def test_popup_shadow_replays_a_verified_colored_prefix_at_both_encodings(self):
+        from demo_differential.comparison import _encoded_shadow_over_blend
+
+        point = (3,5)
+        web_mask = bytes([10]),1,1,point
+        native_mask = bytes([11]),1,1,point
+        pair = object(),3,web_mask,native_mask
+        raw_prefix = ((109,171,255),(110,171,255))
+        web_prefix = dict(kind='border')
+        native_prefix = dict(kind='outline')
+        pixels = {point: [(((web_prefix,),(native_prefix,)),raw_prefix)]}
+        web_shadow = dict(kind='shadow',bound_shadow_pair=pair)
+        # A layer may be outside the analytic support but still write RGB8.
+        native_shadow = dict(web_shadow,native_shadow_clip_chain=(),
+                             native_shadow_sources=((bytes([4]),bytes([7]),bytes([0])),1,1,point))
+        sides = [dict(active=[web_prefix,web_shadow]),dict(active=[native_prefix,native_shadow])]
+        observed = ((104,164,245),(105,163,244))
+        self.assertEqual(_encoded_shadow_over_blend(pixels,sides,observed,*point),observed[0])
+        self.assertIsNone(_encoded_shadow_over_blend(pixels,sides,((105,164,245),observed[1]),*point))
+        self.assertIsNone(_encoded_shadow_over_blend(pixels,sides,(observed[0],(105,163,245)),*point))
+        native_shadow['native_shadow_clip_chain'] = (dict(x=3.1,y=5,width=5,height=9),)
+        self.assertIsNone(_encoded_shadow_over_blend(pixels,sides,observed,*point))
+        native_shadow['native_shadow_clip_chain'] = ()
+        sides[0]['active'].insert(1,dict(kind='fill'))
+        self.assertIsNone(_encoded_shadow_over_blend(pixels,sides,observed,*point))
+
     def test_translated_outline_needs_observed_source_and_exact_rendered_channels(self):
         web, native = [hard_shadow_stack(side) for side in ('web','native')]
         box = web[0]['bounds']
