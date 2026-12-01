@@ -2431,8 +2431,18 @@ def _chip_backing_svg_codes(sides, x, y):
     return _black_glyph_over_tint_codes(sides, coverage, vulkan_svg=True)
 
 
+def _witnessed_shadowed_ink(prefixes, encode, expected, observed):
+    if expected != observed:
+        return None
+    white = (255,)*3
+    bare_shadow = encode((white, white))
+    exposed = all(pixel != empty for pixel, empty in zip(observed, bare_shadow, strict=True))
+    return observed[0], prefixes[1]['active'][-1]['identity'] if exposed else None
+
+
 def _encoded_shadow_over_svg(sides, observed, x, y):
-    if observed[0] == observed[1] or not any(row.get('web_svg_outline') for row in sides[0]['active']):
+    rows = sides[0]['active']
+    if not rows or not rows[-1].get('bound_shadow_pair') or not any(row.get('web_svg_outline') for row in rows):
         return None
     bound = _shadow_backdrop_sources(sides, x, y)
     if bound is None:
@@ -2443,11 +2453,11 @@ def _encoded_shadow_over_svg(sides, observed, x, y):
         prefix['coverages'] = side['coverages'][:count]
         prefix['variable'] = [index for index in side['variable'] if index < count]
     ink = _white_backing_svg_codes(prefixes, x, y)
-    return observed[0] if ink is not None and encode(ink) == observed else None
+    return _witnessed_shadowed_ink(prefixes, encode, encode(ink), observed) if ink is not None else None
 
 
 def _encoded_shadow_over_leading_text(sides, observed, x, y, priors):
-    if observed[0] == observed[1] or not sides[0]['active']:
+    if not sides[0]['active']:
         return None
     shadow = sides[0]['active'][-1]
     fact = shadow['source'].get('isolated_shadow_group')
@@ -2490,7 +2500,7 @@ def _encoded_shadow_over_leading_text(sides, observed, x, y, priors):
     # before the ordered UNORM8 shadow writes.
     web_code = 255 - shadow_alpha - ink*(256-shadow_alpha)//256
     _, native_codes = encode(((255,)*3, (255-ink,)*3))
-    return observed[0] if ((web_code,)*3, native_codes) == observed else None
+    return _witnessed_shadowed_ink(prefixes, encode, ((web_code,)*3, native_codes), observed)
 
 
 def _observed_svg_viewport(row, nodes):
@@ -3054,9 +3064,13 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         if encoded is None and software_vulkan_rgb8 and dpr==1:
             encoded=_encoded_shadow_over_blend(blend_pixels,sides,(a,b),x,y)
             if encoded is None:
-                encoded=_encoded_shadow_over_svg(sides,(a,b),x,y)
-            if encoded is None:
-                encoded=_encoded_shadow_over_leading_text(sides,(a,b),x,y,glyph_priors)
+                ink = _encoded_shadow_over_svg(sides,(a,b),x,y)
+                if ink is None:
+                    ink = _encoded_shadow_over_leading_text(sides,(a,b),x,y,glyph_priors)
+                if ink is not None:
+                    encoded, owner = ink
+                    if owner is not None:
+                        glyph_witnesses[owner] = glyph_witnesses.get(owner, 0) + 1
             if encoded is None:
                 encoded=_encoded_shadow_over_tint_edge(sides,(a,b),x,y)
             if encoded is None and sides[0]['active'] and 'locked_tint_edge_witness' in sides[0]['active'][-1]:

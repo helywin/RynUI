@@ -926,7 +926,7 @@ class LayeredTests(unittest.TestCase):
         white = dict(kind='fill', color=(1, 1, 1), alpha=1, opacity=1, groups=[])
         ink = dict(kind='glyph', color=(0, 0, 0), alpha=.25, opacity=1, groups=[])
         web = dict(ink, web_svg_outline=web_mask, web_svg_support=native_mask)
-        native = dict(ink, native_glyph_mask=native_mask)
+        native = dict(ink, identity='submitted-icon', native_glyph_mask=native_mask)
         web_alpha = bytes((12,)), 1, 1, (12, 7)
         group = (object(), 2, web_alpha)
         native_source = (bytes((5,)), bytes((10,))), 1, 1, (12, 7)
@@ -936,9 +936,17 @@ class LayeredTests(unittest.TestCase):
         sides = [dict(active=[white, row, dict(shadow), shadow], variable=[1, 2, 3], coverages=[1, .8, .5, .5])
                  for row, shadow in ((web, web_shadow), (native, native_shadow))]
         observed = ((190,)*3, (187,)*3)
-        self.assertEqual(_encoded_shadow_over_svg(sides, observed, 12, 7), observed[0])
+        self.assertEqual(_encoded_shadow_over_svg(sides, observed, 12, 7), (observed[0], 'submitted-icon'))
         self.assertIsNone(_encoded_shadow_over_svg(sides, ((191,)*3, observed[1]), 12, 7))
         self.assertIsNone(_encoded_shadow_over_svg(sides, (observed[0], (188,)*3), 12, 7))
+        shadow_only = ((243,)*3, (240,)*3)
+        self.assertIsNone(_encoded_shadow_over_svg(sides, shadow_only, 12, 7))
+        weak = GlyphWitness(0, 0, 1, 1, bytes((1,))), 12, 7
+        web.update(web_svg_outline=weak,web_svg_support=weak)
+        native['native_glyph_mask'] = weak
+        self.assertEqual(_encoded_shadow_over_svg(sides, shadow_only, 12, 7), (shadow_only[0], None))
+        native['native_glyph_mask'] = native_mask
+        web.update(web_svg_outline=web_mask,web_svg_support=native_mask)
         native_shadow['native_shadow_clip_chain'] = [box(12.5, 7, 2, 2)]
         self.assertIsNone(_encoded_shadow_over_svg(sides, observed, 12, 7))
 
@@ -947,7 +955,7 @@ class LayeredTests(unittest.TestCase):
 
         mask = GlyphWitness(0, 0, 1, 1, bytes((42,)))
         clip = box(112, 207, 2, 1)
-        glyph = dict(kind='glyph', alpha=.25, opacity=1, groups=[], color=(0, 0, 0),
+        glyph = dict(kind='glyph', identity='submitted-text', alpha=.25, opacity=1, groups=[], color=(0, 0, 0),
                      source=dict(backend_node_id=40, actual=dict(bounds=clip,
                                  text=dict(semantic_groups=[dict(inline_ink=dict(baseline=208))]))),
                      web_glyph_mask=(mask,12,7), outline_source=dict(content='合', actual_font_sha256='font'))
@@ -964,7 +972,7 @@ class LayeredTests(unittest.TestCase):
                  for shadow in (web_shadow,native_shadow)]
         priors = {'scenario_masks':('fontations-skia-a8',{})}
         observed = ((238,)*3,(236,)*3)
-        self.assertEqual(_encoded_shadow_over_leading_text(sides, observed, 12, 7, priors), observed[0])
+        self.assertEqual(_encoded_shadow_over_leading_text(sides,observed,12,7,priors),(observed[0],'submitted-text'))
         self.assertIsNone(_encoded_shadow_over_leading_text(sides, ((237,)*3,observed[1]),12,7,priors))
         leading['baseline'] = 207
         self.assertIsNone(_encoded_shadow_over_leading_text(sides, observed, 12, 7, priors))
