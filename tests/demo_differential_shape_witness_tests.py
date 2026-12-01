@@ -53,6 +53,51 @@ class RoundedWitnessTests(unittest.TestCase):
         lower = dict(base, kind='fill', alpha=1, color=(.95, .95, .95))
         self.assertFalse(match([lower, *rows], [1, .25, .25], [1, 2], (250, 250, 250), left, top))
 
+    def test_only_source_identical_shadow_stacks_can_pair_encoded_pixels(self):
+        bounds = dict(x=0, y=0, width=60, height=38)
+        fact = dict(source='Chromium LayerTree.snapshotCommandLog', layer_id='5', bounds=bounds, radius=8,
+                    shadows=[dict(offset=[0, 9], spread=8), dict(offset=[0, 6], spread=0)])
+        source = dict(source_material_id='layer', isolated_shadow_group=fact, actual=dict(bounds=bounds),
+                      owner_targets=['fixture.popup'])
+        base = dict(kind='shadow', bounds=bounds, color=(0, 0, 0), clips=[], opacity=1,
+                    caster_inset=1, knockout=True, groups=[], radii=8, blur=16, alpha=.05)
+        manifest = {'tools': {'control_binary': 'out/bin/mock'}, 'environment': {
+            'native': {'backend': 'vulkan', 'gpu': {'driver_name': 'llvmpipe'}},
+            'native_capture': {'framebuffer_format': 'BGRA8_UNORM'},
+            'web': {'version': '141.0.7390.37', 'actual_gpu': {'feature_status': {'rasterization': 'disabled_software'}}}}}
+        witnesses = ShapeWitnesses(manifest, Path.cwd())
+
+        def candidates():
+            web = [dict(base, source=source, **shadow) for shadow in fact['shadows']]
+            native = [dict(row, source={'owner_targets': ['fixture.popup']}, shadow_filter=1) for row in web]
+            return web, native
+
+        spec, (left, top) = shadow_group_request(candidates()[0], 1)
+        length = spec[6] * spec[7]
+        witnesses.shadow_groups[spec] = bytes([13]) + bytes(length - 1)
+        witnesses.shadow_opaque[spec] = bytes([15]) + bytes(length - 1)
+        colors = ((242,)*3, (240,)*3)
+
+        def sample(web, native, *, rasterizer='skia-rounded-coverage', observed=colors):
+            witnesses.bind_shadow_groups(web, 1, native_layers=native, native_rasterizer=rasterizer)
+            sides = [dict(active=rows, coverages=[.5]*len(rows), variable=list(range(len(rows)))) for rows in (web, native)]
+            return comparison._encoded_shadow_pair(sides, observed, left, top)
+
+        self.assertEqual(sample(*candidates()), colors[0])
+        self.assertIsNone(sample(*candidates(), observed=((241,)*3, colors[1])))
+        self.assertIsNone(sample(*candidates(), observed=(colors[0], (239,)*3)))
+        self.assertIsNone(sample(*candidates(), rasterizer='shader'))
+        web, native = candidates()
+        self.assertIsNone(sample(web, native[::-1]))
+        self.assertIsNone(sample(web, native[:1]))
+        native[0]['shadow_filter'] = 0
+        self.assertIsNone(sample(web, native))
+        web, native = candidates()
+        native[0]['source'] = {'owner_targets': ['other.popup']}
+        self.assertIsNone(sample(web, native))
+        web, native = candidates()
+        self.assertIsNone(sample(web, native+deepcopy(native)))
+
     def test_border_and_outline_share_the_same_physical_geometry(self):
         native = native_outline()
         web = dict(native, kind='border', side='web', bounds=dict(x=0, y=132, width=260, height=32),

@@ -109,6 +109,41 @@ def shadow_group_request(rows, dpr):
     return ((x - left, y - top, w, h, radius, dpr, width, height, values), (left, top))
 
 
+def _shared_shadow_geometry(row):
+    return (row['bounds'], row['radii'], row['caster_inset'], list(row['offset']), row['blur'], row['spread'],
+            struct.pack('<f', row['alpha']))
+
+
+def _native_shadow_group(web_rows, native_layers):
+    owner = {name for name in web_rows[0]['source'].get('owner_targets', ()) if name.endswith('.popup')}
+    geometry = [_shared_shadow_geometry(row) for row in web_rows]
+    width = len(web_rows)
+    matches = []
+    for start, row in enumerate(native_layers):
+        if row['kind'] != 'shadow' or not owner.intersection(row['source'].get('owner_targets', ())):
+            continue
+        rows = native_layers[start:start + width]
+        if len(rows) == width and all(
+                item['kind'] == 'shadow' and item.get('knockout') and item.get('shadow_filter') == 1 and
+                item['color'] == (0, 0, 0) and item['opacity'] == 1 and not item['groups'] and
+                owner.intersection(item['source'].get('owner_targets', ())) for item in rows):
+            if [_shared_shadow_geometry(item) for item in rows] == geometry:
+                matches.append(rows)
+    return matches[0] if len(matches) == 1 else ()
+
+
+def _shadow_plane(output, entry, name, size):
+    if not isinstance(entry, dict) or entry.get('path') != name:
+        raise ProtocolError('CPU shadow witness names differ from the bounded request')
+    path = output / name
+    if not path.is_file() or path.stat().st_size != size:
+        raise ProtocolError('CPU shadow witness alpha extent differs')
+    plane = path.read_bytes()
+    if hashlib.sha256(plane).hexdigest() != entry.get('sha256'):
+        raise ProtocolError('CPU shadow witness alpha bytes differ')
+    return plane
+
+
 class ShapeWitnesses:
     def __init__(self, manifest, root):
         self.root = root
@@ -117,6 +152,7 @@ class ShapeWitnesses:
         self.shared = {}
         self.blend_samples = {}
         self.shadow_groups = {}
+        self.shadow_opaque = {}
         environment = manifest.get('environment', {})
         native = environment.get('native', {})
         capture = environment.get('native_capture', {})
@@ -130,12 +166,13 @@ class ShapeWitnesses:
         self.opacity_surface_rgb8 = chromium and (self.split_coverage or d3d12_bgra8)
         rasterization = web.get('actual_gpu', {}).get('feature_status', {}).get('rasterization')
         self.flat_black_rgb8 = chromium and d3d12_bgra8 and rasterization == 'disabled_software'
+        self.paired_shadow_rgb8 = chromium and self.split_coverage and rasterization == 'disabled_software'
 
     def blend_pixels(self, inventories, dpr):
         return bind_blends(inventories, dpr, self.root, self.binary, self.blend_samples,
                            split_coverage=self.split_coverage, isolated_opacity=self.opacity_surface_rgb8)
 
-    def bind_shadow_groups(self, layers, dpr):
+    def bind_shadow_groups(self, layers, dpr, *, native_layers=(), native_rasterizer=None):
         owned = {}
         for row in layers:
             if row['kind'] in ('shadow', 'inset-shadow') and row['source'].get('isolated_shadow_group'):
@@ -149,6 +186,15 @@ class ShapeWitnesses:
             witness = self.shadow_groups[spec], spec[6], spec[7], shift
             for row in rows:
                 row['isolated_shadow_witness'] = witness
+            if (self.paired_shadow_rgb8 and native_rasterizer == 'skia-rounded-coverage' and
+                    (opaque := self.shadow_opaque.get(spec)) is not None and
+                    (staged := _native_shadow_group(rows, native_layers))):
+                binding = (object(), len(rows))
+                native_witness = opaque, spec[6], spec[7], shift
+                for row in (*rows, *staged):
+                    row['bound_shadow_pair'] = binding
+                for row in staged:
+                    row['native_shadow_witness'] = native_witness
 
     def _shadow_batch(self, specs):
         work = self.root / 'out/demo-differential/shadow-group-witnesses' / uuid.uuid4().hex
@@ -158,7 +204,7 @@ class ShapeWitnesses:
                        shadows=[dict(offset_x=ox, offset_y=oy, blur=b, spread=s, alpha=a)
                                 for ox, oy, b, s, a in shadows])
                   for x, y, w, h, r, i, width, height, shadows in specs]
-        write_json(request, dict(groups=groups))
+        write_json(request, dict(groups=groups, paired_native=self.paired_shadow_rgb8))
         process([self.binary, '--shadow-group-witnesses', request, '--output', output], work / 'process', 60,
                 failure_code=3)
         receipt = read(output / 'shadow-group-witnesses.json')
@@ -168,13 +214,15 @@ class ShapeWitnesses:
         for index, (spec, result) in enumerate(zip(specs, receipt['groups'], strict=True)):
             name = f'shadow-alpha-{index}.r8'
             width, height = spec[6:8]
-            path = output / name
-            if (not isinstance(result, dict) or result.get('path') != name or result.get('width') != width or
-                    result.get('height') != height or not path.is_file() or path.stat().st_size != width * height):
+            if not isinstance(result, dict) or result.get('width') != width or result.get('height') != height:
                 raise ProtocolError('CPU shadow witness alpha extent differs')
-            alpha = path.read_bytes()
-            if hashlib.sha256(alpha).hexdigest() != result.get('sha256'):
-                raise ProtocolError('CPU shadow witness alpha bytes differ')
+            alpha = _shadow_plane(output, result, name, width * height)
+            if self.paired_shadow_rgb8:
+                if 'opaque' not in result:
+                    raise ProtocolError('CPU shadow witness omitted the opaque R8 playback receipt')
+                if result['opaque'] is not None:
+                    self.shadow_opaque[spec] = _shadow_plane(
+                        output, result['opaque'], f'shadow-opaque-alpha-{index}.r8', width * height)
             self.shadow_groups[spec] = alpha
 
     def bind(self, layers, dpr):

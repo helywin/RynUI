@@ -54,4 +54,8 @@ struct ShadowGroupSource {
 // Replay a verified isolated Chromium layer's black shadows into transparent N32.
 [[nodiscard]] std::vector<std::uint8_t> shadow_group_alpha(const ShadowGroupSource& source);
 
+// Replay the same independently sourced geometry as individual locked R8
+// writes into an opaque UNORM8 target. Empty means no bounded raster.
+[[nodiscard]] std::vector<std::uint8_t> shadow_group_opaque_alpha(const ShadowGroupSource& source);
+
 } // namespace rynui::example

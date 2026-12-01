@@ -694,8 +694,11 @@ def _native_paint_inventory(checkpoint,origin,dpr=1):
                 inset = a.get('shadow_caster_inset')
                 if type(inset) not in (int, float) or not math.isfinite(inset) or inset < 0:
                     raise ProtocolError('submitted exterior shadow lacks its actual caster inset')
+                shadow_filter = a.get('shadow_filter')
+                if shadow_filter is not None and (type(shadow_filter) is not int or shadow_filter not in (0, 1)):
+                    raise ProtocolError('invalid captured exterior shadow filter')
                 row.update(kind='shadow',offset=a['offset'],blur=a['blur'],spread=a['spread'],knockout=True,
-                           caster_inset=inset)
+                           caster_inset=inset,shadow_filter=shadow_filter)
             elif effect not in (0,1):raise RunError(3,'calibration','non-round effect unsupported in finite pilot')
         for group in group_paths[actual[0]['command']]:
             requests=stack.get('composition_requests',[])
@@ -1044,12 +1047,12 @@ def _matches_soft_shadow_rgb(layers,coverages,variable,observed,predicted):
     return in_contribution_domain(tuple(channel/255 for channel in observed),domain,(2/255,)*3)
 
 
-def _matches_isolated_shadow_rgb(layers,coverages,variable,observed,x,y):
+def _matches_isolated_shadow_rgb(layers,coverages,variable,observed,x,y,*,key='isolated_shadow_witness'):
     first=variable[0]
     if variable!=list(range(first,len(layers))):
         return False
-    witness=layers[first].get('isolated_shadow_witness')
-    if not witness or any(row.get('isolated_shadow_witness') is not witness for row in layers[first:]):
+    witness=layers[first].get(key)
+    if not witness or any(row.get(key) is not witness for row in layers[first:]):
         return False
     if _composite_point(layers[:first],coverages[:first])!=(1,1,1):
         return False
@@ -1059,6 +1062,21 @@ def _matches_isolated_shadow_rgb(layers,coverages,variable,observed,x,y):
         return False
     output=255-alpha[dy*width+dx]
     return tuple(observed)==(output,output,output)
+
+
+def _encoded_shadow_pair(sides, observed, x, y):
+    if observed[0] == observed[1] or not all(side['variable'] for side in sides):
+        return None
+    web, native = sides
+    group = web['active'][web['variable'][0]].get('bound_shadow_pair')
+    if group is None or native['active'][native['variable'][0]].get('bound_shadow_pair') is not group:
+        return None
+    for side, rgb, key in zip(sides, observed, ('isolated_shadow_witness', 'native_shadow_witness'), strict=True):
+        if len(side['variable']) != group[1]:
+            return None
+        if not _matches_isolated_shadow_rgb(side['active'], side['coverages'], side['variable'], rgb, x, y, key=key):
+            return None
+    return observed[0]
 
 
 def _opaque_white_border_box(layers):
@@ -1938,7 +1956,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     split_shape_rgb8=getattr(shape_witnesses,'split_coverage',False)
     if shape_witnesses is not None:
         shape_witnesses.bind([*web_layers,*native_layers],dpr)
-        shape_witnesses.bind_shadow_groups(web_layers,dpr)
+        shape_witnesses.bind_shadow_groups(web_layers,dpr,native_layers=native_layers,
+                                          native_rasterizer=native.get('provenance',{}).get('shape_rasterizer'))
         if getattr(shape_witnesses,'opacity_surface_rgb8',False):
             nodes={node['backend_node_id']:node for node in web_stack['layers']}
             for row in web_layers:
@@ -1971,6 +1990,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     failures=_formal_paint_gates(native,web,native_stack,origins,box,dpr)
     failures.extend(_hard_paint_gates(native_layers,web_layers,declaration['step']))
     measurements=[];counts={k:0 for k in ('flat','edge','glyph','shadow','joint','guard')}
+    verified_shadow_encoding_pixels=0
     def fail(category,message,**data):
         if len(failures)<64:
             # Numeric loops use tuples for physical coordinates and source sets.
@@ -2174,6 +2194,9 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             # verified pair already proves the exact encoded source order.
             for side in domain_failures:
                 fail('visual','visible contributions violate actual source-over order/opacity domain',side=side,pixel=point)
+        if (same_shadow := _encoded_shadow_pair(sides, (a, b), x, y)) is not None:
+            a=b=same_shadow
+            verified_shadow_encoding_pixels+=1
         if svg_masks and (same:=_witnessed_svg_rounding(
                 sides,(a,b),svg_masks,point,dpr,svg_placements,
                 tinted_framebuffer=glyph_priors.get('svg_tinted_framebuffer',False))) is not None:
@@ -2323,6 +2346,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         measurements.append(dict(target=sample,category='joint',sources=sources,axis=axis,metrics=result))
     measurements.append(dict(target=sample,category='paint-strata',box=box,size=size,classified_pixels=size[0]*size[1],counts=counts,
                              maximum_joint_error=max_joint,maximum_flat_delta_e00=max_color,
+                             verified_shadow_encoding_pixels=verified_shadow_encoding_pixels,
                              native_snapshot=native_stack.get('snapshot_digest'),web_snapshot=web_stack.get('snapshot_digest')))
     measurements.append(dict(target=sample,category='raw-byte-diagnostic',metrics=raster_metrics(*crops,size,(255,255,255,255))))
     return failures,measurements

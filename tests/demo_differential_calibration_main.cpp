@@ -406,6 +406,7 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
 void write_shadow_group_witnesses(const Json& request, const std::filesystem::path& output) {
 #if defined(RYNUI_HAS_PINNED_SVG_ICON_RASTER)
     const auto& groups = request.at("groups").array();
+    const bool paired_native = request.contains("paired_native") && request.at("paired_native").boolean();
     require(!groups.empty() && groups.size() <= 8, "shadow group inputs exceed the fixed control bounds");
     Json::Array results;
     for (const auto& group : groups) {
@@ -443,12 +444,25 @@ void write_shadow_group_witnesses(const Json& request, const std::filesystem::pa
                     bounds.y + bounds.height + guard <= static_cast<float>(height),
                 "isolated shadow source exceeds its fixed raster aperture");
         const auto bytes = shadow_group_alpha(source);
-        const auto name = "shadow-alpha-" + std::to_string(results.size()) + ".r8";
+        const auto index = std::to_string(results.size());
+        const auto name = "shadow-alpha-" + index + ".r8";
         write(output / name, std::as_bytes(std::span{bytes}));
-        results.emplace_back(Json::Object{{"path", name},
-                                          {"sha256", gallery_demo_file_sha256(output / name)},
-                                          {"width", integer(width)},
-                                          {"height", integer(height)}});
+        Json::Object result{{"path", name},
+                            {"sha256", gallery_demo_file_sha256(output / name)},
+                            {"width", integer(width)},
+                            {"height", integer(height)}};
+        if (paired_native) {
+            const auto native = shadow_group_opaque_alpha(source);
+            if (!native.empty()) {
+                const auto native_name = "shadow-opaque-alpha-" + index + ".r8";
+                write(output / native_name, std::as_bytes(std::span{native}));
+                result.emplace("opaque", Json::Object{{"path", native_name},
+                                                      {"sha256", gallery_demo_file_sha256(output / native_name)}});
+            } else {
+                result.emplace("opaque", Json{});
+            }
+        }
+        results.emplace_back(std::move(result));
     }
     write_json(output / "shadow-group-witnesses.json",
                Json::Object{{"rasterizer", "skia-isolated-shadow-n32"}, {"groups", std::move(results)}});
