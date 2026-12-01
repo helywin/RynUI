@@ -436,6 +436,10 @@ class LayeredTests(unittest.TestCase):
         fontations={'scenario_masks':('fontations-skia-a8',priors['scenario_masks'][1])}
         self.assertEqual(_tinted_raster_ink_codes(sides,fontations,(.5,.5),1,'fontations-skia-a8'),
                          ((222,)*3,(223,)*3))
+        web['alpha'] = native['alpha'] = .88
+        self.assertIsNone(_tinted_raster_ink_codes(sides, priors, (.5,.5), 1, 'directwrite-3x1'))
+        self.assertIsNone(_tinted_raster_ink_codes(sides, fontations, (.5,.5), 1, 'fontations-skia-a8'))
+        web['alpha'] = native['alpha'] = .25
         other=GlyphWitness(0,0,1,1,bytes([93]))
         web['web_glyph_alternates']=((other,0,0),)
         self.assertIsNone(_tinted_raster_ink_codes(sides,priors,(.5,.5),1,'directwrite-3x1'))
@@ -618,6 +622,53 @@ class LayeredTests(unittest.TestCase):
         ink['rotation_degrees']=0
         source['svg_layout_snap']=False
         self.assertIsNone(place_layout_icon(masks,ink,bounds,1))
+
+    def test_integral_svg_keeps_the_submitted_raster_mode(self):
+        from demo_differential.formal_icon_source import resource
+        from demo_differential.glyph_witness import layout_icon_key, place_layout_icon
+
+        entry, _, manifest, cmap = resource('SearchOutlined')
+        glyph = cmap[entry['layers'][0]['codepoint']]
+        face = dict(logical_pixel_size=2, sha256=manifest['outline_container_sha256'], face_index=0,
+                    source='bundled-icon', raster_policy={'rasterizer':'skia-svg-a8'})
+        source = dict(font=face, glyph_id=glyph, display_scale=1, svg_viewport_origin=True,
+                      svg_layout_snap=False, phase=0, phase_y=0, padding=1, bearing_x=0, bearing_y=0,
+                      coverage_width=2, coverage_height=2)
+        ink = dict(atlas_source=source, rotation_degrees=0)
+        key = layout_icon_key(ink)
+        self.assertEqual(key, (glyph, 2, 0, 0, False))
+        mask = GlyphWitness(0, 0, 2, 2, bytes((0, 252, 0, 0)))
+        masks = {key: mask}
+        self.assertEqual(place_layout_icon(masks, ink, box(4, 6, 4, 4), 1), (mask, 5, 7))
+        source['phase'] = 1
+        self.assertIsNone(layout_icon_key(ink))
+        source['phase'] = 0
+        source.pop('svg_layout_snap')
+        self.assertIsNone(layout_icon_key(ink))
+
+    def test_white_backing_svg_compares_both_raster_encodings(self):
+        from demo_differential.comparison import _white_backing_svg_codes
+
+        web_shape = GlyphWitness(0, 0, 2, 1, bytes((252, 0))), 12, 7
+        native_shape = GlyphWitness(0, 0, 2, 1, bytes((252, 0))), 12, 7
+        fill = dict(kind='fill', color=(1, 1, 1), alpha=1, opacity=1, groups=[])
+        ink = dict(kind='glyph', color=(0, 0, 0), alpha=.88, opacity=1, groups=[])
+        web = dict(ink, web_svg_outline=web_shape, web_svg_support=native_shape)
+        native = dict(ink, native_glyph_mask=native_shape)
+        sides = [dict(active=[fill, row], variable=[1], coverages=[1, 1]) for row in (web, native)]
+        self.assertEqual(_white_backing_svg_codes(sides, 12, 7), ((34,)*3, (33,)*3))
+        self.assertIsNone(_white_backing_svg_codes(sides, 13, 7))
+        covered = dict(fill, kind='shadow', color=(0, 0, 0), alpha=.02)
+        sides[1] = dict(active=[covered, fill, native], variable=[2], coverages=[1, 1, 1])
+        self.assertEqual(_white_backing_svg_codes(sides, 12, 7), ((34,)*3, (33,)*3))
+        sides[0]['coverages'][0] = .5
+        self.assertIsNone(_white_backing_svg_codes(sides, 12, 7))
+        sides[0]['coverages'][0] = 1
+        native['alpha'] = .87
+        self.assertIsNone(_white_backing_svg_codes(sides, 12, 7))
+        native['alpha'] = .88
+        native['native_glyph_mask'] = GlyphWitness(0, 0, 2, 1, bytes((251, 0))), 12, 7
+        self.assertIsNone(_white_backing_svg_codes(sides, 12, 7))
 
     def test_svg_tie_requires_matching_official_path_white_backdrop_and_exact_codes(self):
         from demo_differential.comparison import _tinted_svg_ink_codes,_witnessed_svg_rounding

@@ -268,19 +268,27 @@ def quarter_icon_masks(manifest, root, texts):
 
 
 def layout_icon_key(ink):
-    from .formal_icon_source import official
+    from .formal_icon_source import official, single_path_for_glyph
 
     _, source_manifest, _ = official()
     source = ink['atlas_source']
     font = source['font']
     em = font['logical_pixel_size'] * source['display_scale']
-    if (source.get('svg_layout_snap') is not True or source.get('svg_viewport_origin') is not True
+    if (source.get('svg_viewport_origin') is not True
             or ink.get('rotation_degrees') != 0
             or font['sha256'] != source_manifest['outline_container_sha256'] or font['face_index'] != 0
             or font['source'] != 'bundled-icon' or font['raster_policy']['rasterizer'] != 'skia-svg-a8'
             or not 0 < em <= 128):
         return None
-    return source['glyph_id'], em, source['phase'], source['phase_y']
+    key = source['glyph_id'], em, source['phase'], source['phase_y']
+    if source.get('svg_layout_snap') is True:
+        return key
+    if (source.get('svg_layout_snap') is False and em == int(em) and key[2:] == (0, 0) and
+            single_path_for_glyph(source['glyph_id'])):
+        # The submitted unsnapped viewBox has an exact integral viewport.
+        # Keep its grayscale raster request distinct from the layout raster.
+        return (*key, False)
+    return None
 
 
 def layout_icon_masks(manifest, root, texts, *, reference_keys=()):
@@ -294,8 +302,9 @@ def layout_icon_masks(manifest, root, texts, *, reference_keys=()):
             if (key := layout_icon_key(ink)) is not None:
                 keys[key] = None
     specs = {}
-    for glyph, em, x, y in keys:
-        specs[glyph, em, x, y] = dict(glyph_id=glyph, physical_em=em, phase=x, phase_y=y, layout_snap=True)
+    for key in keys:
+        glyph, em, x, y = key[:4]
+        specs[key] = dict(glyph_id=glyph, physical_em=em, phase=x, phase_y=y, layout_snap=len(key) == 4)
     return read_masks(manifest, root, 'skia-svg-a8', specs) if specs else {}
 
 
