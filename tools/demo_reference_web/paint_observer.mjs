@@ -467,7 +467,24 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLaye
   return matches.length===1 ? matches[0] : null;
 }
 
-async function observeStationarySvg(cdp, child, layers, logByLayer) {
+function rasterizeSvgViewport({source,em,phaseX,phaseY,width,height}) {
+  const guard=4;
+  const canvas=document.createElement('canvas');
+  canvas.width=width+2*guard;
+  canvas.height=height+2*guard;
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  ctx.translate(guard+phaseX,guard+phaseY);
+  ctx.beginPath();
+  ctx.rect(0,0,em,em);
+  ctx.clip();
+  ctx.scale(em/1024,em/1024);
+  ctx.fillStyle='white';
+  ctx.fill(new Path2D(source));
+  const bytes=ctx.getImageData(guard,guard,width,height).data;
+  return Array.from({length:width*height},(_,index)=>bytes[4*index+3]);
+}
+
+async function observeStationarySvg(cdp, child, layers, logByLayer, dpr) {
   const member=layers.find(layer=>layer.backend_node_id===child.backendNodeId);
   if (member?.actual.attributes?.role!=='img' || member.actual.attributes['aria-label']!=='loading' ||
       !['none','matrix(1, 0, 0, 1, 0, 0)'].includes(member.style.transform)) return null;
@@ -512,8 +529,24 @@ async function observeStationarySvg(cdp, child, layers, logByLayer) {
       !normalSourceOver(params.paint)) return null;
   if (Math.abs(x-bounds.x)>.5 || Math.abs(y-bounds.y)>.5 || translate.params.dy<0 ||
       translate.params.dy+bounds.height>child.height) return null;
-  return {source:'Chromium LayerTree.snapshotCommandLog',path:path.backend_node_id,layer_id:child.layerId,
+  const receipt={source:'Chromium LayerTree.snapshotCommandLog',path:path.backend_node_id,layer_id:child.layerId,
     command:start+4,bounds,viewport:{...bounds,x,y}};
+  const source=path.actual.attributes?.d;
+  const phaseX=x*dpr-Math.floor(x*dpr),phaseY=y*dpr-Math.floor(y*dpr);
+  const em=bounds.width*dpr;
+  const width=Math.ceil(em+phaseX),height=Math.ceil(em+phaseY);
+  // Replay the observed path and its own viewBox clip in an independent
+  // transparent surface. The compositor's inline clip is applied later.
+  if (phaseX===.5 && width<=128 && height<=128 && typeof source==='string' && source.length<=65536) {
+    const request={source,em,phaseX,phaseY,width,height};
+    const {result,exceptionDetails}=await cdp.send('Runtime.evaluate',{
+      expression:`(${rasterizeSvgViewport.toString()})(${JSON.stringify(request)})`,returnByValue:true});
+    if (exceptionDetails || !Array.isArray(result?.value) || result.value.length!==width*height)
+      throw new Error('independent stationary SVG viewport raster unavailable');
+    receipt.inline_clip_source={source:'Chromium Canvas Path2D',phase_x:phaseX,phase_y:phaseY,
+      width,height,alpha:result.value};
+  }
+  return receipt;
 }
 
 async function observeOpacitySurface(cdp, node, layers, compositorLayers, logByLayer, dpr) {
@@ -539,7 +572,7 @@ async function observeOpacitySurface(cdp, node, layers, compositorLayers, logByL
   const extent=origin?.length===16 && origin[12]===bounds.x && origin[13]===bounds.y &&
     origin.every((value,index)=>index===12 || index===13 || value===identity[index])
     ? [content.width,content.height] : null;
-  const svg=dpr===1.5 && extent ? await observeStationarySvg(cdp,child,layers,logByLayer) : null;
+  const svg=dpr===1.5 && extent ? await observeStationarySvg(cdp,child,layers,logByLayer,dpr) : null;
   return {source:'Chromium LayerTree',owner:node.backend_node_id,member:child.backendNodeId,extent,
     owner_layer:owner[0].layerId,member_layer:child.layerId,parent_layer:child.parentLayerId,...(svg?{svg_paint:svg}:{})};
 }

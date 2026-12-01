@@ -217,6 +217,11 @@ class WebBrowserTests(unittest.TestCase):
             self.assertEqual(draw['viewport']['width'], draw['bounds']['width'])
             self.assertNotEqual(draw['bounds']['x'], draw['viewport']['x'])
             self.assertEqual(draw['viewport']['x'], round(draw['bounds']['x']))
+            clip = draw['inline_clip_source']
+            self.assertEqual(clip['source'], 'Chromium Canvas Path2D')
+            self.assertEqual((clip['phase_x'], clip['phase_y'], clip['width'], clip['height']), (.5, .5, 22, 22))
+            self.assertEqual(len(clip['alpha']), 22*22)
+            self.assertEqual((clip['alpha'][8*22+21], clip['alpha'][10*22+21]), (17,55))
 
     def test_input_accept_reject_real_commit_selection_and_affixes(self):
         target = 'editor'

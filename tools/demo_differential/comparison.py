@@ -1972,11 +1972,21 @@ def _opacity_fill_material(row,web_nodes=None):
     return color,struct.pack('<f',opacity)
 
 
-def _opaque_fill_encoding(row,web_nodes=None,*,split_coverage=False):
+def _d3d12_opacity_rgb8(color, opacity):
+    background = round(255*(1-opacity))
+    return tuple(min(255,round(channel*opacity)+background) for channel in color)
+
+
+def _opaque_fill_encoding(row,web_nodes=None,*,split_coverage=False,d3d12=False):
     material=_opacity_fill_material(row,web_nodes)
     if material is None:
         return None
-    encoded=_opacity_rgb8(material[0],row['groups'][0][1],web=web_nodes is not None,split_coverage=split_coverage)
+    color,opacity_bytes = material
+    opacity = row['groups'][0][1]
+    encoded=_opacity_rgb8(color,opacity,web=web_nodes is not None,split_coverage=split_coverage)
+    if (encoded is None and d3d12 and web_nodes is None and opacity_bytes==struct.pack('<f',.65)
+            and color in ((22,119,255),(64,150,255))):
+        encoded = _d3d12_opacity_rgb8(color,opacity)
     return (material,encoded) if encoded is not None else None
 
 
@@ -2064,12 +2074,21 @@ def _white_ink_opacity_rgb8(sides, x, y, rasterizer=None):
     color = fills[0][0][0]
     # The white mask writes once into the opaque group, before its opacity is
     # applied. Chromium consumes N32; llvmpipe resolves its UNORM8 blend first.
-    web_group = tuple(coverage + channel*(256-coverage)//256 for channel in color)
+    web_coverage = coverage
+    if d3d12 and (witness := web.get('web_svg_inline_clip_source')):
+        alpha,width,height,left,top,inline_start,inline_end = witness
+        col,row = x-left,y-top
+        inline = min(inline_end,x+1)-max(inline_start,x)
+        if 0<=col<width and 0<=row<height and 0<inline<1:
+            web_coverage = alpha[row*width+col]*inline
+            if math.floor(web_coverage+.5)!=coverage:
+                return None
+    # Chromium applies fractional inline coverage to the color contribution
+    # before quantizing that channel. The native A8 mask is already rounded.
+    web_group = tuple(channel + math.floor(web_coverage*(256-channel)/256) for channel in color)
     native_group = tuple(coverage + (channel*(255-coverage)+127)//255 for channel in color)
     if d3d12:
-        background = round(255*(1-opacity[1]))
-        native_codes = tuple(min(255, round(channel*opacity[1])+background) for channel in native_group)
-        return _opacity_rgb8(web_group,opacity[0],web=True),native_codes
+        return _opacity_rgb8(web_group,opacity[0],web=True),_d3d12_opacity_rgb8(native_group,opacity[1])
     return (_opacity_rgb8(web_group,opacity[0],web=True),
             _opacity_rgb8(native_group,opacity[1],web=False,split_coverage=True))
 
@@ -2243,7 +2262,21 @@ def _observed_svg_viewport(row, nodes):
     # The snapped draw viewport places the mask only. The actual CSS bounds
     # still drive layout, clipping, formal path checks and semantic geometry.
     layout = row['svg_viewport']
-    return dict(layout, x=layout['x']+viewport['x']-dom['x'], y=layout['y']+viewport['y']-dom['y'])
+    return (dict(layout, x=layout['x']+viewport['x']-dom['x'], y=layout['y']+viewport['y']-dom['y']),
+            paint.get('inline_clip_source'))
+
+
+def _web_svg_inline_clip_source(physical, receipt):
+    x,y,w,h = physical
+    left,top = math.floor(x),math.floor(y)
+    width,height = math.ceil(x-left+w),math.ceil(y-top+h)
+    if (not isinstance(receipt,dict) or receipt.get('source')!='Chromium Canvas Path2D' or
+            x-left!=.5 or receipt.get('phase_x')!=x-left or receipt.get('phase_y')!=y-top or
+            (receipt.get('width'),receipt.get('height'))!=(width,height) or not 0<min(width,height)<=max(width,height)<=128 or
+            not isinstance(alpha:=receipt.get('alpha'),list) or len(alpha)!=width*height or
+            any(type(value) is not int or not 0<=value<=255 for value in alpha)):
+        raise ProtocolError('stationary SVG viewport raster does not bind its observed phase and extent')
+    return bytes(alpha),width,height,left,top,x,x+w
 
 
 def _bind_stationary_svg_support(web_layers, native_layers, nodes, dpr):
@@ -2277,14 +2310,16 @@ def _bind_stationary_svg_support(web_layers, native_layers, nodes, dpr):
             continue
         signature = (re.sub(r'\s+', '', attrs.get('d') or ''), source['style'].get('fill-rule', 'nonzero'),
                      row['svg_view_box'])
-        paint_viewport = _observed_svg_viewport(row, nodes) if dpr==1.5 else None
-        if paint_viewport is not None:
-            viewport = paint_viewport
+        draw = _observed_svg_viewport(row, nodes) if dpr==1.5 else None
+        if draw is not None:
+            viewport, inline_clip_source = draw
         physical = tuple(viewport[name] * dpr for name in ('x', 'y', 'width', 'height'))
         if (support := candidates.get((signature, physical))) is not None:
             row['web_svg_support'] = support
-            if paint_viewport is not None:
+            if draw is not None:
                 row['verified_svg_paint_viewport'] = True
+                if inline_clip_source is not None:
+                    row['web_svg_inline_clip_source'] = _web_svg_inline_clip_source(physical,inline_clip_source)
 
 
 def _web_glyph_source(row,priors):
@@ -2472,7 +2507,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                     opacity_surfaces=True
             if opacity_surfaces:
                 for row in native_layers:
-                    if (encoding:=_opaque_fill_encoding(row,split_coverage=split_shape_rgb8)) is not None:
+                    if (encoding:=_opaque_fill_encoding(row,split_coverage=split_shape_rgb8,
+                                                       d3d12=d3d12_opacity_ink)) is not None:
                         row['opacity_fill_encoding']=encoding
         blend_pixels=shape_witnesses.blend_pixels(inventories,dpr)
     nt={t['identity']:t for t in native['targets']};wt={t['identity']:t for t in web['targets']}

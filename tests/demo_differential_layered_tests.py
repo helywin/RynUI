@@ -181,6 +181,40 @@ class LayeredTests(unittest.TestCase):
         native_fill['groups'] = [('native',.66)]
         self.assertIsNone(_white_ink_opacity_rgb8(sides,3,7,'directwrite-3x1'))
 
+    def test_fractional_svg_inline_clip_preserves_unrounded_web_contribution(self):
+        from demo_differential.comparison import _web_svg_inline_clip_source
+
+        material = ((22,119,255),struct.pack('<f',.65))
+        web_group,native_group = [('web',.65)],[('native',struct.unpack('<f',material[1])[0])]
+        body = dict(kind='fill',color=(22/255,119/255,1.),alpha=1,opacity=1)
+        web_fill = dict(body,groups=web_group,opacity_fill_encoding=(material,(104,167,255)))
+        native_fill = dict(body,groups=native_group)
+        mask = (GlyphWitness(0,0,1,1,bytes([9])),3,7)
+        ink = dict(color=(1,1,1),alpha=1,opacity=1)
+        web = dict(ink,groups=web_group,formal_svg=True,verified_svg_paint_viewport=True,web_svg_support=mask)
+        native = dict(ink,groups=native_group,native_glyph_mask=mask)
+        sides = [dict(active=[fill,glyph],variable=[1],coverages=[1.,1.])
+                 for fill,glyph in ((web_fill,web),(native_fill,native))]
+        viewport = (3.5,7.5,21,21)
+        receipt = dict(source='Chromium Canvas Path2D',phase_x=.5,phase_y=.5,width=22,height=22,
+                       alpha=[17]+[0]*483)
+        web['web_svg_inline_clip_source'] = _web_svg_inline_clip_source(viewport,receipt)
+        self.assertEqual(_white_ink_opacity_rgb8(sides,3,7,'directwrite-3x1'),
+                         ((108,169,255),(108,170,255)))
+        with self.assertRaises(ProtocolError):
+            _web_svg_inline_clip_source(viewport,dict(receipt,phase_x=.25))
+        receipt['alpha'][0] = 21
+        web['web_svg_inline_clip_source'] = _web_svg_inline_clip_source(viewport,receipt)
+        self.assertIsNone(_white_ink_opacity_rgb8(sides,3,7,'directwrite-3x1'))
+
+    def test_admitted_d3d12_flat_loading_fill_resolves_its_half_code_before_ink(self):
+        opacity = struct.unpack('<f',struct.pack('<f',.65))[0]
+        fill = dict(kind='fill',color=(64/255,150/255,1),alpha=1,opacity=1,groups=[('paint:0',opacity)])
+        self.assertIsNone(_opaque_fill_encoding(fill))
+        self.assertEqual(_opaque_fill_encoding(fill,d3d12=True),
+                         (((64,150,255),struct.pack('<f',.65)),(131,186,255)))
+        self.assertIsNone(_opaque_fill_encoding(dict(fill,color=(64/255,150/255,220/255)),d3d12=True))
+
     def test_opacity_fill_guard_requires_zero_stationary_svg_and_exact_web_rgb8(self):
         encoding = ((22, 119, 255), struct.pack('<f', .65)), (104, 167, 255)
         fill = dict(groups=[('group', .65)], opacity_fill_encoding=encoding)
@@ -716,7 +750,7 @@ class LayeredTests(unittest.TestCase):
         nodes = {69:svg,31:member,65:{'opacity_surface':surface}}
         row = dict(source=dict(ancestry=[70,69,31,66,65]),svg_view_box='0 0 1024 1024',
                    svg_viewport=box(371.171875,105,14,14))
-        self.assertEqual(_observed_svg_viewport(row,nodes),box(371,105,14,14))
+        self.assertEqual(_observed_svg_viewport(row,nodes),(box(371,105,14,14),None))
         self.assertEqual(row['svg_viewport']['x'],371.171875)
         proof['layer_id'] = '11'
         self.assertIsNone(_observed_svg_viewport(row,nodes))
