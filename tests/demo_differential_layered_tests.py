@@ -14,7 +14,7 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
                                           _joint_paint_output_basis,_paint_coordinates,_palette_basis,_bounded_paint_basis,
                                           _web_paint_inventory,_hard_shadow_box_domain,_paint_endpoints,_status_input_caret,
                                           _web_glyph_support,_witnessed_glyph_rounding,_tinted_raster_ink_codes,_shadow_tail,_text_advance_error,
-                                          _matches_soft_shadow_rgb,_empty_select_compositor_caret,_hard_paint_gates,
+                                          _matches_soft_shadow_rgb,_empty_select_compositor_caret,_rtl_editor_caret,_hard_paint_gates,
                                           _clip_intersection,_tiled_target_clips,_glyph_in_sampled_region,
                                           _glyph_fully_occluded,
                                           _witnessed_black_glyph_over_tint,_opaque_fill_encoding,_flat_opacity_fill,
@@ -430,6 +430,32 @@ class LayeredTests(unittest.TestCase):
         editor['focused']=True
         del node['compositor_caret']
         self.assertIsNone(_empty_select_compositor_caret(node,viewport))
+
+    def test_rtl_editor_caret_binds_actual_paint_when_range_reports_the_other_edge(self):
+        viewport=box(0,0,100,60)
+        editor=dict(focused=True,value='draft',selection_start=5,selection_end=5,caret_animation='manual',
+                    caret_color='rgba(0, 0, 0, 0.88)')
+        owner=dict(actual=dict(editor=editor,tag='INPUT'),style={'direction':'rtl'},backend_node_id=9)
+        fragment=box(10,10,50,22)
+        node=dict(actual=dict(bounds=fragment,text=dict(content='draft',boxes=[box(30,11,30,19)],
+                  caret=dict(edge=box(60,11,0,19)))),node_type=3,ancestry=[16,12,9])
+        with self.assertRaises(RunError):
+            _rtl_editor_caret(node,owner,viewport)
+        area=box(30,11,1,19)
+        fact=dict(source='Chromium LayerTree.snapshotCommandLog',compositing_reason='Caret',
+                  owner=9,compositor_layer_id='7',bounds=area,argb='#E0000000')
+        node['rtl_compositor_caret']=fact
+        self.assertEqual(_rtl_editor_caret(node,owner,viewport),(area,(0.,0.,0.,224/255)))
+        for changes in (dict(owner=8),dict(compositing_reason='Overlap'),dict(bounds=box(5,11,1,19)),
+                        dict(argb='#E0100000')):
+            with self.subTest(changes=changes):
+                node['rtl_compositor_caret']=dict(fact,**changes)
+                with self.assertRaises(ProtocolError):
+                    _rtl_editor_caret(node,owner,viewport)
+        node['rtl_compositor_caret']=fact
+        editor['selection_start']=3
+        with self.assertRaises(ProtocolError):
+            _rtl_editor_caret(node,owner,viewport)
 
     def test_gapped_focus_ring_compares_fixed_output_under_near_parallel_colors(self):
         common=dict(bounds=box(),alpha=1.,opacity=1.,groups=[])

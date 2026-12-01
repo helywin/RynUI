@@ -828,6 +828,41 @@ def _empty_select_compositor_caret(node,viewport):
     return geometry,rgba
 
 
+def _rtl_editor_caret(node,owner,viewport):
+    fact=node.get('rtl_compositor_caret')
+    editor=owner['actual'].get('editor',{}) if owner else {}
+    text=node['actual'].get('text',{})
+    box=node['actual'].get('bounds',{})
+    visible=box and box['x']>=0 and box['y']>=0 and box['x']+box['width']<=viewport.get('width',0) and (
+        box['y']+box['height']<=viewport.get('height',0))
+    eligible=(owner and owner['actual'].get('tag')=='INPUT' and owner['style'].get('direction')=='rtl' and
+              editor.get('focused') and editor.get('value') and editor['value']==text.get('content') and
+              editor.get('selection_start')==editor.get('selection_end') and editor.get('caret_animation')=='manual' and
+              node.get('node_type')==3 and owner['backend_node_id'] in node['ancestry'] and
+              text.get('caret') and len(text.get('boxes',()))==1 and visible)
+    if not eligible:
+        if fact is not None:
+            raise ProtocolError('RTL compositor caret lacks its actual focused single-line owner')
+        return None
+    if fact is None:
+        raise RunError(3,'calibration','actual RTL editor compositor caret unavailable')
+    if (not isinstance(fact,dict) or fact.get('source')!='Chromium LayerTree.snapshotCommandLog' or
+            fact.get('owner')!=owner['backend_node_id'] or fact.get('compositing_reason')!='Caret'):
+        raise ProtocolError('invalid RTL editor compositor caret source')
+    geometry=fact.get('bounds',{});encoded=fact.get('argb','')
+    if (not isinstance(geometry,dict) or set(geometry)!={'x','y','width','height'} or
+            any(type(value) not in (int,float) or not math.isfinite(value) for value in geometry.values()) or
+            geometry['width']!=1 or geometry['height']<=0 or not box['x']-1<=geometry['x']<=box['x']+box['width'] or
+            geometry['y']<box['y'] or geometry['y']+geometry['height']>box['y']+box['height'] or
+            not re.fullmatch(r'[0-9]+',str(fact.get('compositor_layer_id',''))) or
+            not isinstance(encoded,str) or not re.fullmatch(r'#[0-9A-Fa-f]{8}',encoded)):
+        raise ProtocolError('invalid RTL editor compositor caret geometry or material')
+    rgba=tuple(int(encoded[i:i+2],16)/255 for i in (3,5,7,1))
+    if any(abs(a-b)>.5/255 for a,b in zip(rgba,_css_rgba(editor['caret_color']),strict=True)):
+        raise ProtocolError('RTL compositor caret differs from actual editor material')
+    return geometry,rgba
+
+
 def _web_paint_inventory(checkpoint,origin,dpr):
     stack=checkpoint['resources'].get('paint_stack')
     if not isinstance(stack,dict) or stack.get('status')!='published':raise RunError(3,'calibration','actual Chromium paint order inventory unavailable')
@@ -837,6 +872,7 @@ def _web_paint_inventory(checkpoint,origin,dpr):
             binding.get('scene_revision')!=capture['scene_revision']):
         raise RunError(4,'protocol','Web paint inventory/capture binding differs')
     result=[];seen=set()
+    focused=next((node for node in stack['layers'] if node['actual'].get('editor',{}).get('focused')),None)
     svg_roots={node['backend_node_id']:node for node in stack['layers'] if node.get('node_name','').lower()=='svg'}
     for node in stack['layers']:
         identity=node['source_material_id'];s=node['style'];a=node['actual']
@@ -928,7 +964,11 @@ def _web_paint_inventory(checkpoint,origin,dpr):
                         f'/text/{group["byte_begin"]}/{i}',bounds=local,text_group=group,content=content,
                         outline_origin=outline_origin)
             caret=text.get('caret')
-            if caret and caret['edge']['height']>0 and caret['animation']=='manual':
+            rtl_caret=_rtl_editor_caret(node,focused,stack.get('viewport',{}))
+            if rtl_caret:
+                geometry,rgba=rtl_caret
+                add('caret',rgba,'/rtl-compositor-caret',bounds=relative(geometry,origin),caret_paint_bounds=True)
+            elif caret and caret['edge']['height']>0 and caret['animation']=='manual':
                 edge=caret['edge'];top=math.floor(edge['y']*dpr)/dpr
                 bottom=math.ceil((edge['y']+edge['height'])*dpr)/dpr
                 b=dict(x=edge['x']-1/dpr,y=top,width=2/dpr,height=bottom-top)

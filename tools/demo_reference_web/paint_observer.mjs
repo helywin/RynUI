@@ -154,6 +154,43 @@ async function observeEmptySelectCaret(cdp, layer, compositorLayers, viewport) {
   }
 }
 
+async function observeRtlEditorCaret(cdp, owner, layers, compositorLayers, viewport) {
+  const {editor,tag}=owner.actual;
+  if (tag!=='INPUT' || owner.style.direction!=='rtl' || !editor.value ||
+      editor.selection_start!==editor.selection_end || editor.caret_animation!=='manual') return;
+  const fragments=layers.filter(node=>node.node_type===3 && node.ancestry.includes(owner.backend_node_id) &&
+    node.actual.text?.caret && node.actual.text.content===editor.value && node.actual.text.boxes.length===1);
+  if (fragments.length!==1) return;
+  const [fragment]=fragments;
+  const box=fragment.actual.bounds;
+  if (box.x<0 || box.x+box.width>viewport.width || box.y<0 || box.y+box.height>viewport.height) return;
+  const identity=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
+  const matches=[];
+  for (const layer of compositorLayers) {
+    const transform=layer.transform;
+    if (!layer.drawsContent || layer.backendNodeId || layer.width!==1 || layer.height<=0 ||
+        transform?.length!==identity.length || transform.some((value,i)=>i!==12 && i!==13 && value!==identity[i]) ||
+        transform[12]<box.x-1 || transform[12]+layer.width>box.x+box.width+1 ||
+        transform[13]<box.y || transform[13]+layer.height>box.y+box.height) continue;
+    const reasons=await cdp.send('LayerTree.compositingReasons',{layerId:layer.layerId});
+    if (reasons.compositingReasonIds?.includes('Caret')) matches.push(layer);
+  }
+  if (matches.length!==1) throw new Error('focused RTL editor has no unique compositor caret');
+  const [layer]=matches;
+  const {snapshotId}=await cdp.send('LayerTree.makeSnapshot',{layerId:layer.layerId});
+  try {
+    const {commandLog}=await cdp.send('LayerTree.snapshotCommandLog',{snapshotId});
+    const color=commandLog[0]?.params?.paint?.color;
+    if (commandLog.length!==1 || commandLog[0].method!=='drawPaint' || !/^#[0-9A-Fa-f]{8}$/.test(color))
+      throw new Error('focused RTL editor caret has unexpected compositor paint');
+    fragment.rtl_compositor_caret={source:'Chromium LayerTree.snapshotCommandLog',compositing_reason:'Caret',
+      owner:owner.backend_node_id,compositor_layer_id:layer.layerId,argb:color,
+      bounds:{x:layer.transform[12],y:layer.transform[13],width:layer.width,height:layer.height}};
+  } finally {
+    await cdp.send('LayerTree.releaseSnapshot',{snapshotId});
+  }
+}
+
 function isolatedShadowCommands(log, layer, bounds) {
   if (log[0]?.method!=='drawPaint' || log[0].params?.paint?.color!=='#00000000' ||
       log[0].params?.paint?.blendMode!=='Src') return null;
@@ -887,6 +924,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
   if(focused) {
     const caret=await observeEmptySelectCaret(cdp,focused,compositorLayers,liveViewport);
     if(caret)focused.compositor_caret=caret;
+    await observeRtlEditorCaret(cdp,focused,layers,compositorLayers,liveViewport);
   }
   // Chromium can omit paint order for a retained placeholder hidden by its
   // computed visibility or a zero-opacity group. Keep its DOM evidence and

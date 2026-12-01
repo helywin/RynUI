@@ -569,6 +569,20 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertEqual(initial['instances']['gallery.select.deliver']['status'], 'deferred')
         self.assertEqual(rows[-1]['effective_inputs']['actual_initial_inputs'], initial)
         drafted = observed['checkpoints']['virtual-drafted']['resources']['actual_inputs']
+        draft_tile_ref = observed['checkpoints']['virtual-drafted']['resources']['context_tiles'][2]
+        draft_tile = json.loads((output / draft_tile_ref['path']).read_bytes())
+        draft_paint = draft_tile['paint_stack']['layers']
+        owner, = (row for row in draft_paint if row['actual'].get('editor',{}).get('focused'))
+        fragment, = (row for row in draft_paint if 'rtl_compositor_caret' in row)
+        solid = fragment['rtl_compositor_caret']
+        actual = fragment['actual']['text']
+        self.assertIn(owner['backend_node_id'], fragment['ancestry'])
+        self.assertEqual((solid['owner'],solid['compositing_reason'],actual['content']),
+                         (owner['backend_node_id'],'Caret','popup draft'))
+        self.assertEqual((solid['bounds']['width'],solid['argb']),(1,'#E0000000'))
+        self.assertEqual((solid['bounds']['x'],solid['bounds']['height']),
+                         (actual['boxes'][0]['x'],actual['boxes'][0]['height']))
+        self.assertGreater(actual['caret']['edge']['x'],solid['bounds']['x'])
         closed = observed['checkpoints']['async-mounted']['resources']['actual_inputs']
         retained = closed['instances']['gallery.select.popup-note']
         self.assertEqual(retained['instance'], drafted['instances']['gallery.select.popup-note']['instance'])
