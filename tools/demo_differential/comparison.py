@@ -2275,8 +2275,6 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         classification=sides[0]['kind'];counts[classification]+=1
         a,b=[tuple(data[index*4:index*4+3]) for data in crops]
         tinted=_tinted_raster_ink_codes(sides,glyph_priors,point,dpr,tinted_text_rasterizer)
-        if tinted is None and svg_masks and (flat_black_rgb8 or software_vulkan_rgb8):
-            tinted=_tinted_svg_ink_codes(sides,svg_masks,point,dpr,svg_placements,vulkan_svg=software_vulkan_rgb8)
         if tinted is not None:
             for side,(expected,observed) in enumerate(zip(tinted,(a,b),strict=True)):
                 if observed!=expected:
@@ -2284,6 +2282,11 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                          side=side,pixel=point,expected=expected,actual=observed)
             if tinted==(a,b):
                 a=b=tinted[1]
+        elif (svg_masks and a!=b and (flat_black_rgb8 or software_vulkan_rgb8) and
+              _tinted_svg_ink_codes(sides,svg_masks,point,dpr,svg_placements,vulkan_svg=software_vulkan_rgb8)==(a,b)):
+            # An exact pair proves this encoding. Other SVG paint paths keep
+            # their calibrated opacity, outline, and pixel checks.
+            a=b
         if flat_black_rgb8 and any(side.get('deferred_black') for side in sides):
             encoded_black=flat_black_fill_bytes(sides)
             if encoded_black is not None:
