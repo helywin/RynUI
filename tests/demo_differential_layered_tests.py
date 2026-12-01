@@ -970,6 +970,15 @@ class LayeredTests(unittest.TestCase):
         for point in ((10,22),(10.25,10.5),(30,22),(25,34.25)):
             self.assertEqual(_layer_coverage(shadow,point,1.5),(0,False))
 
+    def test_rounded_shapes_only_enter_overlapping_physical_pixel_apertures(self):
+        fill=dict(kind='fill',bounds=box(0,0,340,32),radii=6)
+        border=dict(fill,kind='border',radii=(6,)*4,widths=(1,)*4)
+        outline=dict(fill,kind='outline',bounds=box(1,1,338,30),radii=5,offset_width=0,width=1)
+        for row in (fill,border,outline):
+            for point in ((-.5,12.5),(340.5,12.5)):
+                self.assertEqual(_layer_coverage(row,point,1),(0,False))
+            self.assertEqual(_layer_coverage(row,(-.25,12.5),1),(0,True))
+
     def test_sparse_physical_bins_preserve_guard_shadow_and_paint_order(self):
         layers=[dict(identity='fill',kind='fill',bounds=box(-34.25,0,57,51)),
                 dict(identity='shadow',kind='shadow',bounds=box(5.5,9.5,40,24),offset=(1,4),spread=2,blur=6),

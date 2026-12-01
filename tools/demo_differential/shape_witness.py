@@ -189,8 +189,8 @@ class ShapeWitnesses:
             if (self.paired_shadow_rgb8 and native_rasterizer == 'skia-rounded-coverage' and
                     (opaque := self.shadow_opaque.get(spec)) is not None and
                     (staged := _native_shadow_group(rows, native_layers))):
-                binding = (object(), len(rows))
                 native_witness = opaque, spec[6], spec[7], shift
+                binding = (object(), len(rows), witness, native_witness)
                 for row in (*rows, *staged):
                     row['bound_shadow_pair'] = binding
                 for row in staged:

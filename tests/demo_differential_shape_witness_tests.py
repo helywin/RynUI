@@ -84,6 +84,17 @@ class RoundedWitnessTests(unittest.TestCase):
             return comparison._encoded_shadow_pair(sides, observed, left, top)
 
         self.assertEqual(sample(*candidates()), colors[0])
+        web, native = candidates()
+        self.assertEqual(sample(web, native), colors[0])
+        for row in (*web, *native):
+            self.assertTrue(comparison._bound_shadow_is_transparent(row, left+1, top))
+            self.assertFalse(comparison._bound_shadow_is_transparent(row, left, top))
+            self.assertFalse(comparison._bound_shadow_is_transparent(row, left-1, top))
+        witnesses.shadow_opaque[spec] = bytes([15,1]) + bytes(length-2)
+        web, native = candidates()
+        self.assertEqual(sample(web, native), colors[0])
+        self.assertFalse(comparison._bound_shadow_is_transparent(web[0], left+1, top))
+        self.assertFalse(comparison._bound_shadow_is_transparent(native[0], left+1, top))
         self.assertIsNone(sample(*candidates(), observed=((241,)*3, colors[1])))
         self.assertIsNone(sample(*candidates(), observed=(colors[0], (239,)*3)))
         self.assertIsNone(sample(*candidates(), rasterizer='shader'))

@@ -378,6 +378,12 @@ def _contains(bounds,point):
     return bounds['x']<=point[0]<bounds['x']+bounds['width'] and bounds['y']<=point[1]<bounds['y']+bounds['height']
 
 
+def _pixel_aperture_overlaps(bounds,point,dpr):
+    return all(coordinate+.5>low and coordinate-.5<high for coordinate,low,high in (
+        (point[0]*dpr,bounds['x']*dpr,(bounds['x']+bounds['width'])*dpr),
+        (point[1]*dpr,bounds['y']*dpr,(bounds['y']+bounds['height'])*dpr)))
+
+
 def _glyph_in_sampled_region(row, box, dpr):
     left,top,right,bottom=box
     for rect in (row['bounds'],*row['clips']):
@@ -543,6 +549,10 @@ def _layer_coverage(layer,point,dpr):
             return 0,False
     if kind in ('glyph','caret'):
         return (1 if _contains(b,point) else 0),_contains(b,point)
+    if kind in ('fill','border') and not _pixel_aperture_overlaps(b,point,dpr):
+        # The rounded edge may reach the pixel diagonal, but it cannot
+        # contribute outside the aperture of its axis-aligned bounds.
+        return 0,False
     distance=_shape_distance(point,b,r)
     # A hard shape can partially cover a unit pixel only if an edge reaches
     # its square aperture. The half diagonal bounds every edge direction.
@@ -570,9 +580,7 @@ def _layer_coverage(layer,point,dpr):
             shadow={'offset':[0,0],'blur':layer['blur'],'spread':0}
             value=gaussian_rounded_shadow(*point,shape,shadow,radius)
         else:
-            if kind=='shadow' and any(p+.5<=lo or p-.5>=hi for p,lo,hi in (
-                    (point[0]*dpr,shape['x']*dpr,(shape['x']+shape['width'])*dpr),
-                    (point[1]*dpr,shape['y']*dpr,(shape['y']+shape['height'])*dpr))):
+            if kind=='shadow' and not _pixel_aperture_overlaps(shape,point,dpr):
                 return 0,False
             edge=_shape_distance(point,shape,radius);value=float(edge<=0)
             if kind=='shadow' and edge*dpr>pixel_reach:
@@ -583,6 +591,8 @@ def _layer_coverage(layer,point,dpr):
         return value,min(abs(edge),abs(caster_distance))*dpr<=pixel_reach
     if kind=='outline':
         outer=_inset(b,-layer['offset_width']-layer['width'])
+        if not _pixel_aperture_overlaps(outer,point,dpr):
+            return 0,False
         inner=_inset(b,-layer['offset_width'])
         od=_shape_distance(point,outer,r+layer['offset_width']+layer['width'])
         ind=_shape_distance(point,inner,r+layer['offset_width'])
@@ -1055,6 +1065,19 @@ def _matches_soft_shadow_rgb(layers,coverages,variable,observed,predicted):
     return in_contribution_domain(tuple(channel/255 for channel in observed),domain,(2/255,)*3)
 
 
+def _shadow_alpha_at(witness,x,y):
+    alpha,width,height,(left,top)=witness
+    dx,dy=x-left,y-top
+    return alpha[dy*width+dx] if 0<=dx<width and 0<=dy<height else None
+
+
+def _bound_shadow_is_transparent(row,x,y):
+    pair=row.get('bound_shadow_pair')
+    # Zero on both independently rendered RGB8 maps proves that the black
+    # shadow group cannot change this pixel, including over a nonwhite layer.
+    return bool(pair and _shadow_alpha_at(pair[2],x,y)==_shadow_alpha_at(pair[3],x,y)==0)
+
+
 def _matches_isolated_shadow_rgb(layers,coverages,variable,observed,x,y,*,key='isolated_shadow_witness'):
     first=variable[0]
     if variable!=list(range(first,len(layers))):
@@ -1064,11 +1087,10 @@ def _matches_isolated_shadow_rgb(layers,coverages,variable,observed,x,y,*,key='i
         return False
     if _composite_point(layers[:first],coverages[:first])!=(1,1,1):
         return False
-    alpha,width,height,(left,top)=witness
-    dx,dy=x-left,y-top
-    if not 0<=dx<width or not 0<=dy<height:
+    alpha=_shadow_alpha_at(witness,x,y)
+    if alpha is None:
         return False
-    output=255-alpha[dy*width+dx]
+    output=255-alpha
     return tuple(observed)==(output,output,output)
 
 
@@ -2086,7 +2108,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         for side,indexed in enumerate(bins):
             active=[];coverages=[];variable=[]
             for row,support in indexed.get(key_bin,()):
-                if not _contains(support,point):continue
+                if not _contains(support,point) or _bound_shadow_is_transparent(row,x,y):continue
                 value,transition=_layer_coverage(row,point,dpr)
                 if value==0 and not transition:continue
                 active.append(row);coverages.append(value)
