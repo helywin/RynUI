@@ -480,6 +480,17 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertFalse(evaluate(definition, observed, 'web'))
         self.assert_select_tint_surface(observed['checkpoints']['initial'], output)
         self.assert_select_opaque_outline_controls(observed['checkpoints']['initial'], rows[-1], output)
+        scrolled_ref = observed['checkpoints']['initial']['resources']['context_tiles'][1]
+        scrolled = json.loads((output/scrolled_ref['path']).read_bytes())['paint_stack']
+        self.assertGreater(scrolled['viewport']['scroll_y'], 0)
+        for target, height, radius in (('middle',32,6),('large',40,8),('component-theme',32,6)):
+            owner, = (row for row in scrolled['layers'] if f'gallery.select.{target}' in row['owner_targets'] and
+                      'opaque_outline_surface' in row)
+            outline = owner['opaque_outline_surface']
+            geometry = dict(width=260,height=height,radius=radius,stroke=1,color=[217]*3)
+            self.assertEqual((outline['bounds'],outline['geometry'],outline['command']),
+                             (owner['actual']['bounds'],geometry,4))
+            self.assertTrue(any(row['geometry']==geometry for row in rows[-1]['resources']['opaque_outline_controls']))
         async_tile_ref = observed['checkpoints']['async-mounted']['resources']['context_tiles'][2]
         async_tile = json.loads((output / async_tile_ref['path']).read_bytes())
         for target, width in (('toggle-open', 169), ('dynamic-options', 135), ('authority', 149)):

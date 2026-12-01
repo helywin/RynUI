@@ -249,11 +249,16 @@ async function compositorCommands(cdp, layer, logByLayer) {
   return log;
 }
 
-function firstPaintOnClearSurface(log, bounds, matches) {
+function firstPaintOnClearSurface(log, viewportBounds, layer, matches) {
   const [clear,save,translate]=log;
   if (clear?.method!=='drawPaint' || clear.params.paint?.color!=='#00000000' ||
       clear.params.paint?.blendMode!=='Src' || save?.method!=='save' || translate?.method!=='translate' ||
-      translate.params.dx!==bounds.dx || translate.params.dy!==bounds.dy) return false;
+      ![translate.params.dx,translate.params.dy].every(Number.isInteger)) return false;
+  // LayerTree positions the layer in viewport space, but its display list
+  // can still use document-space draw coordinates after scrolling.
+  const left=viewportBounds.x-layer.transform[12]-translate.params.dx;
+  const top=viewportBounds.y-layer.transform[13]-translate.params.dy;
+  const bounds={left,top,right:left+viewportBounds.width,bottom:top+viewportBounds.height};
   const outside=(rect,state,margin)=>rect && [rect.left,rect.top,rect.right,rect.bottom,margin].every(Number.isFinite) &&
     (rect.right+state.x+margin<=bounds.left || rect.left+state.x-margin>=bounds.right ||
      rect.bottom+state.y+margin<=bounds.top || rect.top+state.y-margin>=bounds.bottom);
@@ -344,17 +349,12 @@ function compositingLayersForBounds(compositorLayers,bounds) {
   });
 }
 
-function commandBounds(bounds,layer) {
-  return {left:bounds.x,top:bounds.y,right:bounds.x+bounds.width,bottom:bounds.y+bounds.height,
-    dx:-layer.transform[12],dy:-layer.transform[13]};
-}
-
 async function observeIsolatedTint(cdp, node, layers, compositorLayers, logByLayer) {
   const bounds=node.actual.bounds;
   const matches=[];
   for (const layer of compositingLayersForBounds(compositorLayers,bounds)) {
     const log=await compositorCommands(cdp,layer,logByLayer);
-    const command=firstPaintOnClearSurface(log,commandBounds(bounds,layer),matchTint);
+    const command=firstPaintOnClearSurface(log,bounds,layer,matchTint);
     if (!command) continue;
     const foreign=new Set(compositorLayers.filter(other=>other.drawsContent && other.layerId!==layer.layerId)
       .map(other=>other.backendNodeId));
@@ -476,7 +476,7 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
   for (const layer of compositingLayersForBounds(layers,aperture)) {
     const log=await compositorCommands(cdp,layer,logByLayer);
     const command=geometry.shadow?shadowedOutlineCommand(log,layer,bounds,geometry.radius,matchShape):
-      firstPaintOnClearSurface(log,commandBounds(bounds,layer),matchShape);
+      firstPaintOnClearSurface(log,bounds,layer,matchShape);
     if (command) matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,
       command,bounds,geometry});
   }
