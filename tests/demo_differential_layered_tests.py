@@ -16,6 +16,7 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
                                           _web_glyph_support,_witnessed_glyph_rounding,_tinted_raster_ink_codes,_shadow_tail,_text_advance_error,
                                           _matches_soft_shadow_rgb,_empty_select_compositor_caret,_hard_paint_gates,
                                           _clip_intersection,_tiled_target_clips,_glyph_in_sampled_region,
+                                          _glyph_fully_occluded,
                                           _witnessed_black_glyph_over_tint,_opaque_fill_encoding,_flat_opacity_fill,
                                           _opacity_fill_under_svg_guard,_white_ink_opacity_rgb8,_glyph_witness_endpoints,
                                           _possibly_solid_glyph_ink)
@@ -112,6 +113,17 @@ class LayeredTests(unittest.TestCase):
         _, upper = _glyph_witness_endpoints([fill, glyph], [1., 1.], [1], 1)
         for channel in upper:
             self.assertAlmostEqual(channel, .89)
+
+    def test_opaque_later_fill_can_hide_all_glyph_ink_but_not_its_exposed_edge(self):
+        glyph = dict(bounds=box(24,11,16,17),clips=[],groups=[])
+        popup = dict(kind='fill',bounds=box(0,10,80,40),radii=8,clips=[],groups=[],alpha=1,opacity=1)
+        self.assertTrue(_glyph_fully_occluded(glyph,[popup],1))
+        self.assertFalse(_glyph_fully_occluded(glyph,[],1))
+        self.assertFalse(_glyph_fully_occluded(glyph,[dict(popup,opacity=.95)],1))
+        self.assertFalse(_glyph_fully_occluded(glyph,[dict(popup,clips=[box(0,12,80,30)])],1))
+        self.assertFalse(_glyph_fully_occluded(dict(glyph,bounds=box(1,11,16,17)),[popup],1))
+        self.assertTrue(_glyph_fully_occluded(dict(glyph,clips=[box(24,12,16,16)]),
+                                             [dict(popup,clips=[box(0,12,80,30)])],1))
 
     def test_stationary_white_svg_encodes_both_blends_at_actual_mask_coverage(self):
         encoding = ((22, 119, 255), struct.pack('<f', .65))

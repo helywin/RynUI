@@ -404,6 +404,30 @@ def _glyph_in_sampled_region(row, box, dpr):
                for px in range(max(left,x),min(right,x+mask.width)))
 
 
+def _glyph_fully_occluded(row, later_layers, dpr):
+    if row['groups']:
+        return False
+    visible = row['bounds']
+    for clip in row['clips']:
+        visible = _clip_intersection(visible,clip)
+    if visible['width']<=0 or visible['height']<=0:
+        return False
+    guard = 1/dpr
+    for layer in later_layers:
+        if (layer['kind']!='fill' or layer['alpha']!=1 or layer['opacity']!=1 or layer['groups'] or
+                any(_clip_intersection(visible,clip)!=visible for clip in layer['clips'])):
+            continue
+        x,y,w,h = (layer['bounds'][key] for key in ('x','y','width','height'))
+        # These two interior bands avoid the rounded corners and the entire
+        # AA fringe. A later opaque fill must cover the full clipped glyph.
+        inset = max(guard,layer['radii'])
+        for dx,dy in ((inset,guard),(guard,inset)):
+            interior = dict(x=x+dx,y=y+dy,width=w-2*dx,height=h-2*dy)
+            if _clip_intersection(visible,interior)==visible:
+                return True
+    return False
+
+
 _PAINT_BIN_PHYSICAL_PX = 32
 
 
@@ -2829,7 +2853,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             if key not in thresholds:raise RunError(3,'calibration','actual stratum lacks independent frozen metric: '+key)
             if result[field] is None or result[field]>thresholds[key]:fail('typography' if prefix=='text' else 'visual','local paint contribution profile failed',source=identity,metric=key,actual=result[field],threshold=thresholds[key])
         measurements.append(dict(target=identity,category=prefix,metrics=result,exposed_pixels=len(reference)))
-    for row in native_layers:
+    for index,row in enumerate(native_layers):
         if (row['kind']=='glyph' and row['identity'] not in glyph_witnesses and
                 _glyph_in_sampled_region(row,box,dpr)):
             # Thin glyphs may have no >1px core; they still require exposed local
@@ -2837,7 +2861,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             joint_witness=any(_same_glyph_interface(row,other) and other['identity'] in glyph_witnesses for other in native_layers)
             if joint_witness:
                 measurements.append(dict(target=row['identity'],category='typography',pixel_evidence='joint shared SFNT outline; this layer identity/order independently checked'))
-            elif presence.get((1,row['identity']),0)<=0:
+            elif (presence.get((1,row['identity']),0)<=0 and
+                  not _glyph_fully_occluded(row,native_layers[index+1:],dpr)):
                 fail('typography','visible glyph has no independent exposed ink witness',source=row['identity'])
     for (sources,axis),(first,second) in joint_planes.items():
         if not any(first.values()):continue
