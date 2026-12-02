@@ -1279,7 +1279,7 @@ def _replay_native_black_shadows(backdrop, planes, width, height, shift, x, y):
     return backdrop
 
 
-def _encoded_shadow_pair(sides, observed, x, y):
+def _encoded_shadow_pair(sides, observed, x, y, *, dpr=1):
     if observed[0] == observed[1] or not all(side['variable'] for side in sides):
         return None
     keys=('isolated_shadow_witness','native_shadow_witness')
@@ -1294,8 +1294,13 @@ def _encoded_shadow_pair(sides, observed, x, y):
     if group is None or sides[1]['active'][native_start].get('bound_shadow_pair') is not group:
         return None
     for side, rgb, key, suffix in zip(sides,observed,keys,suffixes,strict=True):
-        if len(side['active'])-suffix[0]!=group[1]:
-            return None
+        count = len(side['active'])-suffix[0]
+        if count!=group[1]:
+            # The integral controls render every shadow source on white.
+            # The analytic support can omit a near-transparent member here.
+            if (dpr!=1 or count>group[1] or suffix[1]!=(255,)*3 or suffix[2] is not None or
+                    any(not _covers_pixel(clip,x,y) for clip in side['active'][-1].get('native_shadow_clip_chain',()))):
+                return None
         if not _matches_isolated_shadow_rgb(side['active'], side['coverages'], side['variable'], rgb, x, y, key=key):
             return None
     return observed[0]
@@ -3607,7 +3612,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             if not solid_backdrop_ink:
                 for side in domain_failures:
                     fail('visual','visible contributions violate actual source-over order/opacity domain',side=side,pixel=point)
-        same_shadow = _encoded_shadow_pair(sides,(a,b),x,y)
+        same_shadow = _encoded_shadow_pair(sides,(a,b),x,y,dpr=dpr)
         if same_shadow is None and (dpr==1 or flat_black_rgb8 and dpr==1.5):
             same_shadow = _encoded_shadow_over_straight_border(sides,(a,b),x,y,dpr=dpr)
         if same_shadow is not None:
