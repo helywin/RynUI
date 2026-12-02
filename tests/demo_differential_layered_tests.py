@@ -198,6 +198,28 @@ class LayeredTests(unittest.TestCase):
         web['outline_source']['actual_font_sha256'] = 'different-face'
         self.assertIsNone(_quarter_opacity_black_ink(sides,3,7))
 
+    def test_quarter_opacity_caret_blends_above_the_same_positioned_glyph(self):
+        point = (3,7)
+        mask = (GlyphWitness(0,0,1,1,bytes([64])),*point)
+        white = dict(kind='fill',color=(1,)*3,alpha=1,opacity=1,radii=0,clips=[],groups=[],bounds=box(0,0,10,10))
+        ink = dict(kind='glyph',color=(0,)*3,alpha=.88,opacity=1,clips=[])
+        web = dict(ink,web_glyph_mask=mask,outline_source=dict(actual_font_sha256='face',content='桌'),
+                   groups=[('web',.25)])
+        native = dict(ink,native_glyph_mask=mask,groups=[('native',.25)],source=dict(actual=dict(coverage_transfer=2)),
+                      glyph_source=(dict(content='桌'),dict(byte_begin=0,byte_end=3,
+                                                          atlas_source=dict(font=dict(sha256='face')))))
+        carets = [dict(ink,kind='caret',bounds=box(3,7,1,1),groups=glyph['groups'],
+                       caret_paint_bounds=True,alpha=alpha)
+                  for glyph,alpha in ((web,224/255),(native,.88))]
+        sides = [dict(active=[white,glyph,caret],coverages=[1,.25,1],variable=[1])
+                 for glyph,caret in zip((web,native),carets,strict=True)]
+        expected = ((198,)*3,(197,)*3)
+        self.assertEqual(_quarter_opacity_black_ink(sides,*point),expected)
+        carets[1]['groups'] = [('different-owner',.25)]
+        self.assertIsNone(_quarter_opacity_black_ink(sides,*point))
+        carets[1].update(groups=native['groups'],bounds=box(3.5,7,1,1))
+        self.assertIsNone(_quarter_opacity_black_ink(sides,*point))
+
     def test_directwrite_white_ink_replays_the_admitted_d3d12_opacity_group(self):
         material = ((64,150,255),struct.pack('<f',.65))
         web_group = [('web',.65)]

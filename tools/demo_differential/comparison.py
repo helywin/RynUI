@@ -2464,10 +2464,13 @@ def _white_ink_opacity_rgb8(sides, x, y, rasterizer=None, *, opacity_palette=Non
 
 
 def _quarter_opacity_black_ink(sides,x,y):
+    count = len(sides[0]['active'])
+    if count not in (2,3) or len(sides[1]['active'])!=count:
+        return None
     for side in sides:
-        if len(side['active'])!=2 or side['variable']!=[1]:
+        if side['variable']!=[1]:
             return None
-        fill,glyph = side['active']
+        fill,glyph = side['active'][:2]
         if (fill['color']!=(1,)*3 or not opaque_pixel_fill(fill,side['coverages'][0],x,y,1,rounded_core=True) or
                 glyph['kind']!='glyph' or glyph.get('formal_svg') or glyph['color']!=(0,)*3 or
                 struct.pack('<f',glyph['alpha'])!=struct.pack('<f',.88) or glyph['opacity']!=1 or
@@ -2482,8 +2485,23 @@ def _quarter_opacity_black_ink(sides,x,y):
     # The black A8 glyph writes integer ink into both transparent groups.
     # Their subsequent opacity writes use the platform's encoding.
     ink = 224*(coverage+1)//256
-    web_alpha = ink//4
-    native_alpha = _vulkan_svg_alpha_code(ink,.25)
+    web_ink = native_ink = ink
+    if count==3:
+        web_caret,native_caret = (side['active'][2] for side in sides)
+        if (web_caret['kind']!='caret' or native_caret['kind']!='caret' or
+                web_caret['bounds']!=native_caret['bounds'] or web_caret['bounds']['width']!=1 or
+                web_caret['alpha']!=224/255 or struct.pack('<f',native_caret['alpha'])!=struct.pack('<f',.88)):
+            return None
+        for caret,glyph in ((web_caret,web),(native_caret,native)):
+            if (caret['color']!=(0,)*3 or caret['opacity']!=1 or
+                    caret['groups']!=glyph['groups'] or not caret.get('caret_paint_bounds') or
+                    not _covers_pixel(caret['bounds'],x,y) or any(
+                        not _covers_pixel(clip,x,y) for row in (caret,glyph) for clip in row['clips'])):
+                return None
+        web_ink = 224+ink*32//256
+        native_ink = 224+(ink*31+127)//255
+    web_alpha = web_ink//4
+    native_alpha = _vulkan_svg_alpha_code(native_ink,.25)
     return (255-web_alpha,)*3,(255-native_alpha,)*3
 
 
