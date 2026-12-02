@@ -2940,8 +2940,14 @@ def _status_input_caret(case,targets,inventories,origins,dpr):
         raise ProtocolError('observed status caret colors do not satisfy their source contracts')
     width=max(1,math.floor(dpr+.5))
     if (abs(bounds['width']*dpr-width)>1e-3 or any(abs(bounds[key]-editor[key])*dpr>1e-3 for key in ('y','height')) or
-        bounds['x']<editor['x']-1e-4 or bounds['x']+bounds['width']>editor['x']+editor['width']+1e-4 or
-        abs(bounds['x']-edge['x'])*dpr>1 or
+        bounds['x']<editor['x']-1e-4 or bounds['x']+bounds['width']>editor['x']+editor['width']+1e-4):
+        raise ProtocolError('observed native status caret does not fit its editor clip')
+    values = [entry['state'].get('value') for entry in actual]
+    if all(isinstance(value, str) for value in values) and values[0]!=values[1]:
+        # Each editor paints its own value. Leave both carets in the normal
+        # visual comparison and report the independently observed value fault.
+        return None
+    if (abs(bounds['x']-edge['x'])*dpr>1 or
         abs(bounds['y']+bounds['height']/2-edge['y']-edge['height']/2)*dpr>1):
         raise ProtocolError('status caret does not track the observed collapsed selection edge')
     return web,native

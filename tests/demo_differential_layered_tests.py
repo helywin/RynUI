@@ -1175,6 +1175,13 @@ class LayeredTests(unittest.TestCase):
         for bad in bad_cases:
             with self.assertRaises(ProtocolError):
                 _status_input_caret(case,targets,([web,border],bad),(box(0,0),box(0,0)),1)
+        diverged = tuple({'editor': dict(target, state=dict(focused=True,value=value))}
+                         for value in ('accepted','acceptedx'))
+        moved = dict(native,bounds=box(20,14,1,22))
+        self.assertIsNone(_status_input_caret(case,diverged,([web,border],[moved]),(box(0,0),box(0,0)),1))
+        with self.assertRaises(ProtocolError):
+            _status_input_caret(case,diverged,([web,border],[dict(moved,bounds=box(20,14,2,22))]),
+                                (box(0,0),box(0,0)),1)
 
     def test_status_caret_pixels_have_independent_stroke_and_guard_checks(self):
         args=synthetic();case,_,native,web,images,_,_=args
