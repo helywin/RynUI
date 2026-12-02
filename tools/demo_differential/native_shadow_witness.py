@@ -64,15 +64,15 @@ def read_shadow_plane(output, process_dir, request, request_path, manifest, bina
     left,top,span,rows = aperture
     x,y,w,h = (caster[key]*dpr for key in ('x','y','width','height'))
     plane = bytearray(4*span*rows)
-    # The calibration board interleaves white caster fills. Outside their
-    # guarded aperture the only possible paint is the ordered black shadows.
+    # The calibration board interleaves white caster fills. A whole physical
+    # pixel outside the caster bounds can only contain the ordered shadows.
     for py in range(max(top,0),min(top+rows,height)):
         dy = (py-top)*span
-        if py+2<=y or py>=y+h+1:
+        if py+1<=y or py>=y+h:
             ranges = (range(max(left,0),min(left+span,width)),)
         else:
-            ranges = (range(max(left,0),min(left+span,width,math.floor(x-1))),
-                      range(max(left,0,math.ceil(x+w+1)),min(left+span,width)))
+            ranges = (range(max(left,0),min(left+span,width,math.floor(x))),
+                      range(max(left,0,math.ceil(x+w)),min(left+span,width)))
         for columns in ranges:
             if columns:
                 first = columns.start
