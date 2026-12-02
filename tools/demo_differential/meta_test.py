@@ -12,8 +12,10 @@ from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
 import json
-from pathlib import Path
+import os
+from pathlib import Path, PurePosixPath
 import re
+import tarfile
 from typing import Callable, Mapping, Sequence
 import xml.etree.ElementTree as ET
 
@@ -115,7 +117,7 @@ def _no_links(path: Path) -> None:
                 raise ProtocolError(f'linked input/output path is not allowed: {item}')
 
 
-def _snapshot(path: Path) -> dict[str, str]:
+def _snapshot(path: Path, *, locked_links: Mapping[str, str] | None = None) -> dict[str, str]:
     _no_links(path)
     if not path.exists():
         raise ProtocolError(f'missing protected input or run directory: {path}')
@@ -123,8 +125,16 @@ def _snapshot(path: Path) -> dict[str, str]:
     result = {}
     while entries:
         item = entries.pop()
-        _no_links(item)
         name = '.' if item == path else item.relative_to(path).as_posix()
+        if locked_links and name in locked_links and item.is_symlink():
+            _no_links(item.parent)
+            target = os.readlink(item)
+            literal = target.replace('\\', '/') if os.name == 'nt' else target
+            if literal != locked_links[name]:
+                raise ProtocolError(f'locked reference symlink target changed: {name}')
+            result[name] = 'symlink:' + target
+            continue
+        _no_links(item)
         if item.is_file():
             result[name] = hashlib.sha256(item.read_bytes()).hexdigest()
         elif item.is_dir():
@@ -133,6 +143,12 @@ def _snapshot(path: Path) -> dict[str, str]:
         else:
             raise ProtocolError(f'non-regular input/artifact: {item}')
     return result
+
+
+def _archive_links(archive: Path, source_name: str) -> dict[str, str]:
+    with tarfile.open(archive) as source:
+        return {PurePosixPath(entry.name).relative_to(source_name).as_posix(): entry.linkname
+                for entry in source if entry.issym()}
 
 
 def _artifact(directory: Path, name: str, *, nonempty=True) -> Path:
@@ -280,14 +296,16 @@ def _check_outcome(outcome: RunOutcome, directory: Path, cases: Sequence[Mapping
 
 
 def run_meta_test(output_dir: Path, invoke_run: Callable[[str, Path], RunOutcome], *,
-                  cases: Sequence[Mapping], protected_inputs: Sequence[Path]) -> MetaResult:
+                  cases: Sequence[Mapping], protected_inputs: Sequence[Path],
+                  locked_reference: tuple[Path, Mapping[str, str]] | None = None) -> MetaResult:
     """Run full pilot green, then one red/full green recovery for every fault.
 
     Reference preparation happens before this call. protected_inputs must name
     the locked reference, fixture/input, profile and relevant source manifests
-    or trees; they are byte-checked around every child. This routine never
-    builds, launches a GPU itself, updates reference inputs or rewrites a child
-    report/image. It owns only a fresh checkout out/ directory. Invalid output
+    or trees; they are byte-checked around every child. Archive-owned links in
+    the locked reference record their literal target without following it.
+    This routine never builds, launches a GPU itself, updates reference inputs
+    or rewrites a child report/image. It owns only a fresh checkout out/ directory. Invalid output
     ownership raises ProtocolError before invoking anything; owned runs always
     get a nonzero meta report on failure.
     """
@@ -297,6 +315,11 @@ def run_meta_test(output_dir: Path, invoke_run: Callable[[str, Path], RunOutcome
     directory.mkdir(parents=True, exist_ok=False)
     summary = {'schema_version': 1, 'status': 'fail', 'exit_code': 1, 'runs': [],
                'errors': [], 'scope': 'pilot-meta', 'platform_acceptance': 'not-inferred'}
+
+    def snapshot(path):
+        links = locked_reference[1] if locked_reference and path == locked_reference[0] else None
+        return _snapshot(path, locked_links=links)
+
     try:
         definitions = deepcopy(list(cases))
         for case in definitions:
@@ -313,7 +336,7 @@ def run_meta_test(output_dir: Path, invoke_run: Callable[[str, Path], RunOutcome
             path = raw.resolve()
             if directory.is_relative_to(path) or path.is_relative_to(directory):
                 raise ProtocolError('protected input overlaps meta output')
-            protected[path] = _snapshot(path)
+            protected[path] = snapshot(path)
         frozen_runs = {}
         binding = None
         nonces = set()
@@ -332,7 +355,7 @@ def run_meta_test(output_dir: Path, invoke_run: Callable[[str, Path], RunOutcome
                 raise ProtocolError(f'invoke_run failed: {type(error).__name__}: {error}') from error
             _no_links(child)
             for path, before in {**protected, **frozen_runs}.items():
-                if _snapshot(path) != before:
+                if snapshot(path) != before:
                     raise ProtocolError(f'protected input or earlier run artifacts changed: {path}')
             report = _check_outcome(outcome, child, definitions, fault_id, digest)
             attempt.update(exit_code=outcome.exit_code, status=report['status'], nonce=report['nonce'])
@@ -394,16 +417,27 @@ def run_pilot_meta(options: Mapping, definitions: Sequence[Mapping]) -> MetaResu
         finally:
             adapter.cleanup()
         prepared_info = bootstrap.verify_prepared(prepared['prepared'])
+        reference_root = Path(prepared_info['source'])
+        locked_reference = None
         fonts = preparation / 'font-files.json'
         write_json(fonts, prepared['fonts'])
         cache_root = ROOT / 'out/demo-differential/reference-cache'
         cache_root.mkdir(parents=True, exist_ok=True)
         # All children execute Web actions. Even the positive controls avoid
         # publication, so cache misses and hits leave this tree byte-identical.
-        protected = [Path(options['profile_file']), FIXTURES, Path(prepared_info['source']),
+        protected = [Path(options['profile_file']), FIXTURES, reference_root,
                      Path(prepared['prepared']) / 'prepared.json', fonts, cache_root,
                      ROOT / 'tools/demo_reference_web', ROOT / 'tools/demo_differential',
                      ROOT / 'tools/run_demo_differential.py']
+        if prepared_info.get('mode') == 'BUNDLED':
+            record = bootstrap.load_lock()['source']
+            archives = ROOT / 'out/demo-differential/archives'
+            cached = archives / record['sha256']
+            if cached.exists():
+                _no_links(cached)
+                archive = bootstrap.fetch(record, archives, offline=True)
+                locked_reference = (reference_root.resolve(), _archive_links(archive, reference_root.name))
+                protected.append(archive)
         protected.extend(ROOT / row['path'] for row in source_manifest(ROOT)['files'])
         protected.extend(Path(font['path']) for font in prepared['fonts'])
         calibration_profile = read(options['profile_file'])
@@ -420,8 +454,9 @@ def run_pilot_meta(options: Mapping, definitions: Sequence[Mapping]) -> MetaResu
             streams = {case['identity']: {side: f"cases/{case['identity']}/{side}/observations.jsonl"
                                           for side in ('web', 'native')} for case in cases}
             return RunOutcome(code, report, streams)
-        return run_meta_test(directory / 'runs', invoke_run, cases=cases, protected_inputs=protected)
-    except (ProtocolError, OSError, ValueError, KeyError, TypeError) as error:
+        return run_meta_test(directory / 'runs', invoke_run, cases=cases, protected_inputs=protected,
+                             locked_reference=locked_reference)
+    except (ProtocolError, OSError, ValueError, KeyError, TypeError, tarfile.TarError, bootstrap.PreparationError) as error:
         path = directory / 'meta-report.json'
         write_json(path, {'schema_version': 1, 'status': 'fail', 'exit_code': 1, 'runs': [],
                           'errors': [f'{type(error).__name__}: {error}'], 'platform_acceptance': 'not-inferred'})

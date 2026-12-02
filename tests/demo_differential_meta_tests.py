@@ -291,6 +291,31 @@ class MetaTests(unittest.TestCase):
             (self.protected[0] / 'new-cache-publish').write_text('forbidden', encoding='utf-8')
         self.assert_rejected(self.altered(mutate), message='changed')
 
+    def test_locked_reference_symlink_target_stays_immutable(self):
+        reference = self.protected[0]
+        link = reference / 'alias'
+        try:
+            link.symlink_to('locked.txt')
+        except OSError as error:
+            if sys.platform != 'win32':
+                raise
+            self.skipTest(f'Windows symlink privilege unavailable: {error}')
+        result = self.run_meta()
+        self.assertIn('linked input/output path', read(result.report_path)['errors'][0])
+        self.assertFalse(self.runner.calls)
+
+        locked_reference = (reference, {'alias': 'locked.txt'})
+        result = self.run_meta(locked_reference=locked_reference)
+        self.assertEqual(result.exit_code, 0, read(result.report_path))
+
+        def retarget(report, directory, outcome):
+            link.unlink()
+            link.symlink_to('../profile/locked.txt')
+
+        result = self.run_meta(self.altered(retarget), locked_reference=locked_reference)
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertIn('locked reference symlink target changed', read(result.report_path)['errors'][0])
+
     def test_faulted_cache_publish_and_ordinary_green_are_rejected(self):
         self.assertTrue(reference_cache_publish_allowed('none'))
         guard_reference_publish('none')
