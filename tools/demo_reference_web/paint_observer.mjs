@@ -592,6 +592,55 @@ async function replayOutlineOnWhite(cdp,layer,log,command,aperture,last=command-
   }
 }
 
+async function observeShadowedOutline(cdp,node,popup,layer,logByLayer) {
+  const outline=node.opaque_outline_surface, shadows=popup.isolated_shadow_group;
+  const bounds=outline.bounds, upper=shadows.bounds;
+  const gap=bounds.y-upper.y-upper.height;
+  if (outline.layer_id!==shadows.layer_id || outline.root_backdrop || outline.shared_backdrop ||
+      outline.geometry.shadow || !shadows.white_fill_command || outline.command>=shadows.clip_command ||
+      gap<3 || gap>20 || bounds.x!==upper.x || bounds.width!==upper.width ||
+      !layer || layer.width>768 || layer.height>384 || compositingLayersForBounds([layer],bounds).length!==1)
+    return null;
+  const crop={...bounds,x:bounds.x-layer.transform[12],y:bounds.y-layer.transform[13]};
+  if (!Object.values(crop).every(Number.isInteger)) return null;
+  const last=shadows.white_fill_command-1;
+  const log=await compositorCommands(cdp,layer,logByLayer);
+  const {snapshotId}=await cdp.send('LayerTree.makeSnapshot',{layerId:layer.layerId});
+  try {
+    const {commandLog}=await cdp.send('LayerTree.snapshotCommandLog',{snapshotId});
+    if (JSON.stringify(commandLog.slice(0,last+1))!==JSON.stringify(log.slice(0,last+1))) return null;
+    const replay=async toStep=>{
+      const {dataURL}=await cdp.send('LayerTree.replaySnapshot',{snapshotId,scale:1,toStep});
+      const prefix='data:image/png;base64,';
+      if (typeof dataURL!=='string' || !dataURL.startsWith(prefix) || dataURL.length>131072) return null;
+      const input={png:dataURL.slice(prefix.length),width:layer.width,height:layer.height,crop,opaque:false};
+      const sample=await cdp.send('Runtime.evaluate',{
+        expression:`(${snapshotColorBytes.toString()})(${JSON.stringify(input)})`,awaitPromise:true,returnByValue:true});
+      return !sample.exceptionDetails && typeof sample.result?.value==='string' ? Buffer.from(sample.result.value,'base64') : null;
+    };
+    const count=crop.width*crop.height;
+    const face=await replay(outline.command), before=await replay(shadows.clip_command-1), after=await replay(last);
+    if ([face,before,after].some(value=>value?.length!==4*count)) return null;
+    const mask=Buffer.alloc(count), colors=Buffer.alloc(count);
+    for (let index=0;index<count;index++) {
+      const at=4*index;
+      const prior=before.readUInt32LE(at);
+      // Intervening ink or paint makes this pixel an invalid outline-only backdrop.
+      if (face.readUInt32LE(at)!==prior || after.readUInt32LE(at)===prior) continue;
+      if (after[at]!==after[at+1] || after[at]!==after[at+2]) return null;
+      mask[index]=1;
+      colors[index]=255-after[at+3]+Math.round(after[at]*after[at+3]/255);
+    }
+    return mask.some(value=>value===1) ? {
+      source:'Chromium LayerTree.replaySnapshot',popup:popup.backend_node_id,width:crop.width,height:crop.height,
+      outline_command:outline.command,before_command:shadows.clip_command-1,last_command:last,
+      mask:mask.toString('base64'),gray:colors.toString('base64')
+    } : null;
+  } finally {
+    await cdp.send('LayerTree.releaseSnapshot',{snapshotId});
+  }
+}
+
 async function observePopupOutline(cdp,node,popup,layer,logByLayer,geometry) {
   const bounds=node.actual.bounds;
   const receipt=popup.isolated_shadow_group;
@@ -1256,6 +1305,17 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
         if (geometry && !geometry.shadow) {
           const root=await observeRootOutline(cdp,node,compositorLayers,layerLogs,geometry);
           if (root) node.opaque_outline_surface=root;
+        }
+      }
+      if (liveViewport.dpr===1 && node.opaque_outline_surface?.geometry.color[0]===217 &&
+          node.actual.clips?.length===0) {
+        const related=popups.filter(popup=>popup.paint_order>node.paint_order &&
+          node.owner_targets.some(owner=>popup.owner_targets.includes(owner+'.popup')));
+        if (related.length===1) {
+          const [popup]=related;
+          const layer=compositorLayers.find(layer=>layer.layerId===popup.isolated_shadow_group.layer_id);
+          const replay=await observeShadowedOutline(cdp,node,popup,layer,layerLogs);
+          if (replay) node.opaque_outline_surface.shadowed=replay;
         }
       }
       if (node.actual.clips?.length!==1) continue;

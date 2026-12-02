@@ -180,7 +180,7 @@ class ShapeWitnesses:
         self.native_shadow_apertures = {}
         self.native_halo_apertures = {}
         self.native_button_outlines = {}
-        self.native_wide_focus_outlines = {}
+        self.native_outline_readbacks = {}
         self.d3d12_opacity_codes = None
         environment = manifest.get('environment', {})
         native = environment.get('native', {})
@@ -204,70 +204,79 @@ class ShapeWitnesses:
     def blend_pixels(self, inventories, dpr):
         integral_focus = (dpr==1 and self.paired_shadow_rgb8 and
             self.manifest['environment']['native_capture'].get('shape_rasterizer')=='skia-rounded-coverage')
-        read_native_focus = self._native_focus_outline if (
+        read_native_outline = self._native_outline if (
             integral_focus or dpr==1.5 and self.fractional_translucent_outline) else None
         pixels = bind_blends(inventories, dpr, self.root, self.binary, self.blend_samples,
                              split_coverage=self.split_coverage, isolated_opacity=self.opacity_surface_rgb8,
                              fractional_outline=self.fractional_translucent_outline,
-                             outline_controls=self.outline_controls, read_wide_focus=read_native_focus)
+                             outline_controls=self.outline_controls, read_native_outline=read_native_outline)
         if dpr==1.5 and self.fractional_translucent_outline and self.outline_controls:
             bind_button_outlines(pixels,inventories,self.outline_controls,self._native_button_outline)
         return pixels
 
-    def _native_focus_outline(self, rows, *, popup=()):
-        from .native_shadow_witness import capture_wide_focus_outline
+    def _native_outline(self, rows, *, popup=()):
+        from .native_shadow_witness import capture_rounded_outline
 
+        focus = len(rows)==3
         source = [row['source'] for row in rows]
         effects = [p['actual'] for p in source]
-        halo,fill,border = effects
+        fill = effects[-2]
         owners = [p.get('owner') for p in source]
         members = [p.get('submitted_membership',[]) for p in source]
         if (owners[0] is None or any(owner!=owners[0] for owner in owners) or
                 any(len(m)!=1 or m[0].get('composition_group_path') for m in members) or
-                [p.get('effect_kind') for p in effects]!=[6,0,2] or
-                halo.get('shadow_filter')!=1 or halo.get('shadow_caster_inset')!=1 or
+                [p.get('effect_kind') for p in effects]!=([6,0,2] if focus else [0,2]) or
                 any(p.get('translation')!=[0,0] or p.get('paint_present') or p.get('path_present') for p in effects)):
             return None
         order = [(m[0]['command'],m[0]['instance']) for m in members]
         if order!=sorted(set(order)):
             return None
-        box=halo['bounds']
+        guard = 2 if focus else 0
+        if focus:
+            halo = effects[0]
+            if halo.get('shadow_filter')!=1 or halo.get('shadow_caster_inset')!=1:
+                return None
+            box,radius=halo['bounds'],halo['radius']
+        else:
+            bounds=fill['bounds']
+            box=dict(x=bounds['x']-.5,y=bounds['y']-.5,width=bounds['width']+1,height=bounds['height']+1)
+            radius=fill['radius']+.5
         coords = tuple(box[axis] for axis in ('x','y','width','height'))
         limits = self.manifest['environment']['metrics']
         dpr = limits['dpr']
         if any(v*dpr!=round(v*dpr) for v in coords):
             return None
         x,y,w,h=coords
-        if x<2 or y<2 or x+w+2>limits['logical_width'] or y+h+2>limits['logical_height']:
+        if x<guard or y<guard or x+w+guard>limits['logical_width'] or y+h+guard>limits['logical_height']:
             return None
-        for p in (halo,fill,border):
+        for p in effects:
             if 'clip' not in p:
                 return None
             clip=p['clip']
-            if clip is not None and (clip['x']>x-2 or clip['y']>y-2 or
-                                     clip['x']+clip['width']<x+w+2 or clip['y']+clip['height']<y+h+2):
+            if clip is not None and (clip['x']>x-guard or clip['y']>y-guard or
+                                     clip['x']+clip['width']<x+w+guard or clip['y']+clip['height']<y+h+guard):
                 return None
         popup_layers = ()
         popup_key = ()
         if popup:
             caster = popup[0]['source']['actual']['bounds']
             caster_coords = tuple(caster[axis] for axis in ('x','y','width','height'))
-            # The control interleaves opaque caster fills. Keep the focus
+            # The control interleaves opaque caster fills. Keep the outline
             # aperture outside those fills and their raster guard.
             separated = caster['y'] >= y+h+3 or caster['y']+caster['height'] <= y-3
             if (not separated or caster['y']<0 or caster['y']+caster['height']>limits['logical_height'] or
                     caster['x']<0 or caster['x']+caster['width']>limits['logical_width'] or
                     any(row['source']['actual']['bounds']!=caster for row in popup)):
                 return None
-            radius = popup[0]['radii']
+            caster_radius = popup[0]['radii']
             shadows = tuple((*row['offset'],row['blur'],row['spread'],row['alpha']) for row in popup)
-            popup_layers = tuple((caster,radius,shadow,(0,)*3) for shadow in shadows)
-            popup_key = caster_coords,radius,shadows
-        key=coords, halo['radius'],popup_key
-        if key not in self.native_wide_focus_outlines:
-            self.native_wide_focus_outlines[key] = capture_wide_focus_outline(
-                self.manifest,self.root,self.binary,box,halo['radius'],popup=popup_layers)
-        return self.native_wide_focus_outlines[key]
+            popup_layers = tuple((caster,caster_radius,shadow,(0,)*3) for shadow in shadows)
+            popup_key = caster_coords,caster_radius,shadows
+        key=coords,radius,focus,popup_key
+        if key not in self.native_outline_readbacks:
+            self.native_outline_readbacks[key] = capture_rounded_outline(
+                self.manifest,self.root,self.binary,box,radius,focus=focus,popup=popup_layers)
+        return self.native_outline_readbacks[key]
 
     def _native_button_outline(self, width, height, radius):
         from .native_shadow_witness import capture_button_outline

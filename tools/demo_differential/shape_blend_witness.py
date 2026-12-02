@@ -688,11 +688,11 @@ def _observed_opacity_body(spec,fill):
     return raw,width,height
 
 
-def _following_popup_shadows(rows, focus, group_key, count_index):
-    owners = {f'{owner}.popup' for owner in focus[0]['source'].get('owner_targets',())}
+def _following_popup_shadows(rows, lower, group_key, count_index):
+    owners = {f'{owner}.popup' for owner in lower[0]['source'].get('owner_targets',())}
     if not owners:
         return {}
-    start = next(i for i,row in enumerate(rows) if row is focus[-1]) + 1
+    start = next(i for i,row in enumerate(rows) if row is lower[-1]) + 1
     groups = {}
     for row in rows[start:]:
         group = row.get(group_key)
@@ -737,6 +737,55 @@ def _bind_focus_popup_shadow(pixels, inventories, layers, focus, read_native, *,
     return witnessed
 
 
+def _bind_shadowed_outline(pixels, inventories, layers, read_native):
+    outline = layers[0][0]['source']['opaque_outline_surface']
+    receipt = outline.get('shadowed')
+    if receipt is None:
+        return
+    if not isinstance(receipt,dict) or type(receipt.get('popup')) is not int:
+        raise ProtocolError('invalid Chromium shadowed outline source')
+    web,native = (_following_popup_shadows(rows,lower,'bound_shadow_pair',1)
+                  for rows,lower in zip(inventories,layers,strict=True))
+    matched = [key for key in web.keys() & native.keys()
+               if web[key][0]['source'].get('backend_node_id')==receipt.get('popup')]
+    if len(matched)!=1:
+        return
+    key, = matched
+    web_shadows,native_shadows = web[key],native[key]
+    shadow = web_shadows[0]['source']['isolated_shadow_group']
+    left,top,width,height = (int(layers[0][0]['bounds'][name]) for name in ('x','y','width','height'))
+    count = width*height
+    if (receipt.get('source')!='Chromium LayerTree.replaySnapshot' or
+            outline['layer_id']!=shadow['layer_id'] or
+            any(type(shadow.get(name)) is not int for name in ('clip_command','white_fill_command')) or
+            not outline['command']<shadow['clip_command']<shadow['white_fill_command'] or
+            receipt.get('outline_command')!=outline['command'] or
+            receipt.get('before_command')!=shadow['clip_command']-1 or
+            receipt.get('last_command')!=shadow['white_fill_command']-1 or
+            (receipt.get('width'),receipt.get('height'))!=(width,height) or
+            not all(isinstance(receipt.get(name),str) and len(receipt[name])==4*((count+2)//3)
+                    for name in ('mask','gray'))):
+        raise ProtocolError('Chromium shadowed outline differs from its bound paint commands or aperture')
+    try:
+        mask,gray = (base64.b64decode(receipt[name],validate=True) for name in ('mask','gray'))
+    except ValueError as error:
+        raise ProtocolError('invalid Chromium shadowed outline bytes') from error
+    if len(mask)!=count or len(gray)!=count or not any(mask) or set(mask)-{0,1}:
+        raise ProtocolError('Chromium shadowed outline omitted the verified physical pixels')
+    if (readback := read_native(layers[1],popup=native_shadows)) is None:
+        return
+    rgb,span,lines = readback
+    if (span,lines)!=(width,height) or len(rgb)!=3*count:
+        raise ProtocolError('native shadowed outline differs from its measured aperture')
+    allowed = ((*layers[0],*web_shadows),(*layers[1],*native_shadows))
+    for i,present in enumerate(mask):
+        if present:
+            expected = (gray[i],)*3,tuple(rgb[3*i:3*i+3])
+            if expected[0]!=expected[1]:
+                point = left+i%width,top+i//width
+                pixels.setdefault(point,[]).append((allowed,expected))
+
+
 def _overlapping_popup_shadow_pixels(rows, focus, aperture):
     left,top,width,height = aperture
     boundary = next(i for i,row in enumerate(rows) if row is focus[-1]) + 1
@@ -752,12 +801,12 @@ def _overlapping_popup_shadow_pixels(rows, focus, aperture):
 
 
 def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
-                isolated_opacity=False, fractional_outline=False, outline_controls=None, read_wide_focus=None):
+                isolated_opacity=False, fractional_outline=False, outline_controls=None, read_native_outline=None):
     outline_controls = outline_controls or {}
     paired = {}
     for side, rows in zip(('web', 'native'), inventories, strict=True):
         for key, layers in _stacks(rows,side,dpr,split_coverage,fractional_outline,outline_controls,
-                                   wide_focus=read_wide_focus is not None):
+                                   wide_focus=read_native_outline is not None):
             paired.setdefault(key, {}).setdefault(side, []).append(layers)
         if isolated_opacity:
             for key,layers in _isolated_opacity_stacks(rows,side,dpr,split_coverage,d3d12_rounded_rgb8=fractional_outline):
@@ -786,12 +835,12 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
     pixels = {}
     for (spec, dx, dy), layers in valid.items():
         focus = _observed_focus_prefix(spec,layers[0][0],dpr) if len(spec)>23 and spec[23] else None
-        popup_focus = (_bind_focus_popup_shadow(pixels,inventories,layers,focus,read_wide_focus,dpr=dpr)
-                       if read_wide_focus is not None and focus and focus[-1]==0 else ())
+        popup_focus = (_bind_focus_popup_shadow(pixels,inventories,layers,focus,read_native_outline,dpr=dpr)
+                       if read_native_outline is not None and focus and focus[-1]==0 else ())
         is_wide = (spec,dx,dy) in wide
         shadowed = None
-        if (focus and read_wide_focus is not None and (dpr==1 or is_wide and focus[-1]==0) and
-                (native := read_wide_focus(layers[1])) is not None):
+        if (focus and read_native_outline is not None and (dpr==1 or is_wide and focus[-1]==0) and
+                (native := read_native_outline(layers[1])) is not None):
             x,y = dx+int(spec[0]),dy+int(spec[1])
             shadowed = (_overlapping_popup_shadow_pixels(inventories[0],layers[0],(x-2,y-2,*focus[1:3]))
                         if dpr==1 else set())
@@ -804,6 +853,8 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
         geometry = (spec[2]/dpr,spec[3]/dpr,spec[4]/dpr) + ((True,) if spec[8]>0 else ())
         control = outline_controls[_outline_control_key(geometry,spec[10],dpr)] if len(spec)>21 and spec[21] else None
         if control and dpr==1:
+            if len(layers[0])==2 and read_native_outline is not None:
+                _bind_shadowed_outline(pixels,inventories,layers,read_native_outline)
             fill = layers[0][-2]['source']
             receipt = fill['opaque_outline_surface']
             backdrop = receipt.get('popup_backdrop') if fill.get('actual',{}).get('clips') else receipt.get('shared_backdrop')

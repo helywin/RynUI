@@ -246,16 +246,23 @@ def capture_button_outline(manifest, root, binary, width, height, radius):
     return bytes(result),span,lines
 
 
-def capture_wide_focus_outline(manifest, root, binary, bounds, radius, *, popup=()):
+def capture_rounded_outline(manifest, root, binary, bounds, radius, *, focus, popup=()):
     from .calibration import KIND, request_bytes, verify_native_control_geometry
 
-    work = root/'out/demo-differential/native-wide-focus'/uuid.uuid4().hex
+    work = root/'out/demo-differential/native-outline-witnesses'/uuid.uuid4().hex
     work.mkdir(parents=True)
     request_path,output = work/'request.json',work/'output'
-    halo = dict(alpha=.1,blur=0,offset=[0,0],rgb=[5,145,255],spread=2)
-    cells = [dict(identity='halo',kind='shadow',rect=bounds,radius=radius,foreground=halo['rgb'],
-                  background=[255]*3,focus_centerline=True,occluding_fill=dict(alpha=1,rgb=[255]*3),shadow=halo),
-             dict(identity='border',kind='border',rect=bounds,radius=radius,rgb=[22,119,255])]
+    left,top,w,h = (bounds[key] for key in ('x','y','width','height'))
+    inset = dict(x=left+.5,y=top+.5,width=w-1,height=h-1)
+    if focus:
+        halo = dict(alpha=.1,blur=0,offset=[0,0],rgb=[5,145,255],spread=2)
+        face = dict(identity='halo',kind='shadow',rect=bounds,radius=radius,foreground=halo['rgb'],
+                    background=[255]*3,focus_centerline=True,occluding_fill=dict(alpha=1,rgb=[255]*3),shadow=halo)
+        edge = [22,119,255]
+    else:
+        face = dict(identity='face',kind='alpha',rect=inset,radius=radius-.5,rgb=[255]*3)
+        edge = [217]*3
+    cells = [face,dict(identity='border',kind='border',rect=bounds,radius=radius,rgb=edge)]
     cells.extend(_shadow_cells(popup,(255,)*3))
     environment = manifest['environment']
     capture = environment['native_capture']
@@ -273,48 +280,53 @@ def capture_wide_focus_outline(manifest, root, binary, bounds, radius, *, popup=
             launch_id=work.name)
     record,raw = read_opaque_control(output,work/'process',request,request_path,manifest,binary,launcher=launcher)
     commands = record['submitted_commands']
-    order = [('rounded_effect',0,4 if popup else 3)]
+    lower_count = 3 if focus else 2
+    order = [('rounded_effect',0,lower_count+bool(popup))]
     for index in range(len(popup)):
         if index:
-            order.append(('rounded_effect',3+index,1))
+            order.append(('rounded_effect',lower_count+index,1))
         order.append(('quad',index,1))
     if (len(record['controls'])!=len(cells) or
             [(p['kind'],p['first_instance'],p['instance_count']) for p in commands]!=order):
-        raise ProtocolError('focus readback has a different source order')
-    shadow,border,*popup_controls = record['controls']
+        raise ProtocolError('outline readback has a different source order')
+    body,border,*popup_controls = record['controls']
     verify_native_control_geometry(cells[1],border,commands)
     for i,(cell,row) in enumerate(zip(cells[2:],popup_controls,strict=True)):
         _verify_shadow_control(cell,row,commands,2*i)
-    left,top,w,h = (bounds[key] for key in ('x','y','width','height'))
-    inset = dict(x=left+.5,y=top+.5,width=w-1,height=h-1)
-    shadow_source = shadow['source']
-    fill = shadow_source['occluding_fill']
     outline = border['source']
-    if (shadow['identity']!='halo' or shadow['kind']!='shadow' or shadow['rect']!=bounds or
-            shadow_source.get('radius')!=radius or shadow_source.get('caster_inset')!=1 or
-            shadow_source.get('caster_filter')!=1 or shadow_source.get('caster_knockout') is not True or
-            shadow_source.get('offset')!=[0,0] or shadow_source.get('blur')!=0 or shadow_source.get('spread')!=2 or
-            struct.pack('<f',shadow_source['source_alpha'])!=struct.pack('<f',.1) or
-            fill.get('actual_shape')!=inset or fill.get('radius')!=radius-.5 or fill.get('source_alpha')!=1 or
-            border['identity']!='border' or border['kind']!='border' or border['rect']!=bounds or
-            outline.get('source_alpha')!=1 or
+    material = body['source']
+    if focus:
+        fill = material['occluding_fill']
+        if (material.get('radius')!=radius or material.get('caster_inset')!=1 or
+                material.get('caster_filter')!=1 or material.get('caster_knockout') is not True or
+                material.get('offset')!=[0,0] or material.get('blur')!=0 or material.get('spread')!=2 or
+                struct.pack('<f',material['source_alpha'])!=struct.pack('<f',.1) or fill.get('actual_shape')!=inset):
+            raise ProtocolError('focus readback differs from the measured halo')
+        sources = ((material,6,halo['rgb']), (fill,0,[255]*3), (outline,2,edge))
+    else:
+        verify_native_control_geometry(face,body,commands)
+        fill = material
+        sources = ((fill,0,[255]*3), (outline,2,edge))
+    if (any(row.get('identity')!=cell['identity'] or row.get('kind')!=cell['kind'] or row.get('rect')!=cell['rect']
+            for row,cell in zip((body,border),cells[:2],strict=True)) or
+            fill.get('radius')!=radius-.5 or fill.get('source_alpha')!=1 or outline.get('source_alpha')!=1 or
             any(source.get('packed_index')!=i or source.get('packed_index_commands')!=[0] or
                 source.get('paint_opacity')!=1 or source.get('translation')!=[0,0] or
-                source.get('effect_kind')!=kind or source.get('foreground')!=rgb
-                for i,(source,kind,rgb) in enumerate(zip((shadow_source,fill,outline), (6,0,2),
-                                                       (halo['rgb'],[255]*3,cells[1]['rgb']), strict=True)))):
-        raise ProtocolError('focus readback differs from the measured halo, fill or border')
+                source.get('effect_kind')!=kind or source.get('foreground')!=color
+                for i,(source,kind,color) in enumerate(sources))):
+        raise ProtocolError('outline readback differs from the measured fill or border')
     display = record['capture']
-    x,y,width,height = (round(v*dpr) for v in (left-2,top-2,w+4,h+4))
+    guard = 2 if focus else 0
+    x,y,width,height = (round(v*dpr) for v in (left-guard,top-guard,w+2*guard,h+2*guard))
     stride = display['width']
     if not (0<=x and x+width<=stride and 0<=y and y+height<=display['height']):
-        raise ProtocolError('focus readback exceeds the viewport')
+        raise ProtocolError('outline readback exceeds the viewport')
     rgb = bytearray()
     for line in range(y,y+height):
         start = 4*(line*stride+x)
         row = raw[start:start+4*width]
         if len(row)!=4*width or any(alpha!=255 for alpha in row[3::4]):
-            raise ProtocolError('focus readback omitted opaque pixels')
+            raise ProtocolError('outline readback omitted opaque pixels')
         for i in range(0,len(row),4):
             rgb.extend(row[i:i+3])
     return bytes(rgb),width,height

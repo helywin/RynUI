@@ -16,7 +16,7 @@ from demo_differential.adapters import RunError
 from demo_differential.comparison import _layer_coverage
 from demo_differential.protocol import ProtocolError
 from demo_differential.shape_blend_witness import (
-    _bind_focus_outline_readback, _bind_focus_popup_shadow, _isolated_opacity_stacks, _observed_outline,
+    _bind_focus_outline_readback, _bind_focus_popup_shadow, _bind_shadowed_outline, _isolated_opacity_stacks, _observed_outline,
     _overlapping_popup_shadow_pixels, _samples, _stacks, bind_blends, verified_blend,
 )
 from demo_differential.shape_witness import ShapeWitnesses, edge_samples, locked_edge_value, shape_request, shadow_group_request
@@ -576,7 +576,7 @@ class RoundedBlendWitnessTests(unittest.TestCase):
                 cache[spec] = {(6,6): ((159,202,255),(159,202,255))}
         def bind(readback=None):
             return bind_blends((web,native),1,Path.cwd(),Path('out/mock'),cache,split_coverage=True,
-                               read_wide_focus=readback)
+                               read_native_outline=readback)
         expected = ((158,201,255),(159,202,255))
         sides = [dict(active=list(rows)) for rows in (web,native)]
         self.assertEqual(verified_blend(bind(),0,132,1,sides,expected),expected[0])
@@ -724,8 +724,8 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         with patch('demo_differential.shape_blend_witness._batch') as cpu:
             self.assertFalse(bind_blends((web,native),1.5,root,mock,{},fractional_outline=True))
             self.assertFalse(bind_blends((web,native),1.5,root,mock,{},fractional_outline=True,
-                                         read_wide_focus=lambda _: None))
-            pixels = bind_blends((web,native),1.5,root,mock,{},fractional_outline=True,read_wide_focus=readback)
+                                         read_native_outline=lambda _: None))
+            pixels = bind_blends((web,native),1.5,root,mock,{},fractional_outline=True,read_native_outline=readback)
             cpu.assert_not_called()
         point = (-3,195)
         sides = tuple(dict(active=rows) for rows in (web,native))
@@ -734,7 +734,7 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         self.assertIsNone(verified_blend(pixels,*point,1.5,sides,(expected[0],(255,)*3)))
         with self.assertRaisesRegex(ProtocolError,'apertures differ'):
             bind_blends((web,native),1.5,root,mock,{},fractional_outline=True,
-                        read_wide_focus=lambda _: (white,width-1,height))
+                        read_native_outline=lambda _: (white,width-1,height))
 
     def test_half_pixel_popup_focus_requires_the_actual_opaque_clipped_owner(self):
         web, native = [hard_shadow_stack(side) for side in ('web','native')]
@@ -826,6 +826,40 @@ class RoundedBlendWitnessTests(unittest.TestCase):
 
                     self.assertFalse(_bind_focus_popup_shadow(
                         {},(layers[0][::-1],layers[1]),focus,prefix,read_native,dpr=dpr))
+
+    def test_same_chromium_layer_shadow_requires_the_bound_outline_and_unmodified_backdrop(self):
+        point = (2,4)
+        bounds = dict(x=2,y=4,width=2,height=1)
+        encode = lambda data: base64.b64encode(bytes(data)).decode()
+        receipt = dict(source='Chromium LayerTree.replaySnapshot',popup=20,width=2,height=1,
+                       outline_command=4,before_command=17,last_command=31,mask=encode([1,0]),gray=encode([221,0]))
+        outline = dict(layer_id='28',command=4,shadowed=receipt)
+        lower = tuple((dict(kind='fill',bounds=bounds,source=dict(owner_targets=['select'],
+                       opaque_outline_surface=outline)),dict(kind=kind)) for kind in ('border','outline'))
+        popup = dict(layer_id='28',clip_command=18,white_fill_command=32)
+        group = (object(),2)
+        shadow = dict(kind='shadow',bound_shadow_pair=group,source=dict(owner_targets=['select.popup'],
+                      backend_node_id=20,isolated_shadow_group=popup))
+        shadows = tuple((shadow.copy(),shadow.copy()) for _ in range(2))
+        layers = tuple([*front,*back] for front,back in zip(lower,shadows,strict=True))
+        expected = (221,)*3,(223,)*3
+
+        def read_native(rows, *, popup):
+            self.assertIs(rows,lower[1])
+            self.assertEqual(popup,shadows[1])
+            return bytes(expected[1])*2,2,1
+
+        pixels = {}
+        _bind_shadowed_outline(pixels,layers,lower,read_native)
+        sides = [dict(active=rows) for rows in layers]
+        self.assertEqual(verified_blend(pixels,*point,1,sides,expected),expected[0])
+        self.assertIsNone(verified_blend(pixels,point[0]+1,point[1],1,sides,expected))
+        self.assertIsNone(verified_blend(pixels,*point,1,sides,((255,)*3,expected[1])))
+        self.assertIsNone(verified_blend(pixels,*point,1,sides,(expected[0],(255,)*3)))
+        self.assertIsNone(verified_blend(pixels,*point,1,(sides[0],dict(active=list(shadows[1]))),expected))
+        receipt['last_command'] = 30
+        with self.assertRaisesRegex(ProtocolError,'bound paint commands'):
+            _bind_shadowed_outline({},layers,lower,read_native)
 
     def test_soft_shadow_replays_the_independently_matched_hard_edge_below_it(self):
         from demo_differential.comparison import _encoded_shadow_pair
