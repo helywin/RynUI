@@ -16,7 +16,8 @@ from demo_differential.adapters import RunError
 from demo_differential.comparison import _layer_coverage
 from demo_differential.protocol import ProtocolError
 from demo_differential.shape_blend_witness import (
-    _bind_focus_popup_shadow, _isolated_opacity_stacks, _observed_outline, _samples, _stacks, bind_blends, verified_blend,
+    _bind_focus_outline_readback, _bind_focus_popup_shadow, _isolated_opacity_stacks, _observed_outline,
+    _samples, _stacks, bind_blends, verified_blend,
 )
 from demo_differential.shape_witness import ShapeWitnesses, edge_samples, locked_edge_value, shape_request, shadow_group_request
 
@@ -743,6 +744,14 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         packet['layer_origin'] = [-4,124]
         with self.assertRaisesRegex(ProtocolError,'requires the measured half-pixel origin'):
             bind()
+
+    def test_focus_readback_uses_only_the_verified_popup_clip_aperture(self):
+        colors = ((158,201,255),(159,201,255))
+        web,native = (bytes(rgb)*25 for rgb in colors)
+        pixels = {}
+        layers = object()
+        _bind_focus_outline_readback(pixels,layers,(web,5,5,2),(native,5,5),4,20,1)
+        self.assertEqual(pixels,{(4,20):[(layers,colors)]})
 
     def test_d3d12_popup_shadow_requires_the_ordered_focus_and_shadow_sources(self):
         point = (15,15)
