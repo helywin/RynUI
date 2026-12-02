@@ -2715,6 +2715,32 @@ def _witnessed_shadowed_ink(prefixes, encode, expected, observed):
     return observed[0], prefixes[1]['active'][-1]['identity'] if exposed else None
 
 
+def _encoded_shadow_over_root_glyph(sides, observed, x, y):
+    if any(len(side['active']) < 2 or side['variable'][:1] != [0] for side in sides):
+        return None
+    glyphs = [side['active'][0] for side in sides]
+    if any(glyph['kind'] != 'glyph' or glyph.get('formal_svg') or glyph['groups'] or
+           glyph['color'] != (0,)*3 or glyph['opacity'] != 1 or
+           struct.pack('<f', glyph['alpha']) != struct.pack('<f', .88) or
+           any(not _covers_pixel(clip, x, y) for clip in glyph['clips']) for glyph in glyphs):
+        return None
+    bound = _shadow_backdrop_sources(sides, x, y)
+    if bound is None:
+        return None
+    prefixes, encode = bound
+    if any(len(prefix['active']) != 1 for prefix in prefixes):
+        return None
+    web, native = glyphs
+    coverage = _paired_ink_coverage(web, native, x, y, 'fontations-skia-a8')
+    if not coverage:
+        return None
+    # The calibrated white canvas supplies the backing for both glyph writes.
+    web_alpha = 224*(coverage+1)//256
+    native_alpha = _vulkan_svg_alpha_code(coverage, native['alpha'])
+    expected = encode(((255-web_alpha,)*3, (255-native_alpha,)*3))
+    return _witnessed_shadowed_ink(prefixes, encode, expected, observed)
+
+
 def _encoded_shadow_over_svg(sides, observed, x, y):
     rows = sides[0]['active']
     if not rows or not rows[-1].get('bound_shadow_pair') or not any(row.get('web_svg_outline') for row in rows):
@@ -3445,6 +3471,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 ink = _encoded_shadow_over_svg(sides,(a,b),x,y)
                 if ink is None:
                     ink = _encoded_shadow_over_leading_text(sides,(a,b),x,y,glyph_priors)
+                if ink is None:
+                    ink = _encoded_shadow_over_root_glyph(sides,(a,b),x,y)
                 if ink is not None:
                     encoded, owner = ink
                     if owner is not None:

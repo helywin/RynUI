@@ -1105,6 +1105,37 @@ class LayeredTests(unittest.TestCase):
         native_shadow['native_shadow_clip_chain'] = [box(12.5, 7, 2, 2)]
         self.assertIsNone(_encoded_shadow_over_svg(sides, observed, 12, 7))
 
+    def test_shadow_over_root_glyph_requires_matching_placed_ink_and_encoded_pixels(self):
+        from demo_differential.comparison import _encoded_shadow_over_root_glyph
+
+        support = GlyphWitness(0, -1, 1, 1, bytes((255,))), 12, 8
+        glyph = dict(kind='glyph', color=(0, 0, 0), alpha=.88, opacity=1, groups=[], clips=[])
+        web = dict(glyph, web_glyph_mask=support, outline_source=dict(content='可', actual_font_sha256='font'))
+        native = dict(glyph, identity='submitted-glyph', native_glyph_mask=support,
+                      glyph_source=(dict(content='可'), dict(byte_begin=0, byte_end=3,
+                                         atlas_source=dict(font=dict(sha256='font')))))
+        group = (object(), 2, (bytes((8,)), 1, 1, (12, 7)))
+        web_shadow = dict(kind='shadow', bound_shadow_pair=group)
+        native_shadow = dict(web_shadow, native_shadow_sources=((bytes((5,)), bytes((10,))), 1, 1, (12, 7)),
+                             native_shadow_clip_chain=[box(11, 6, 3, 3)])
+        sides = [dict(active=[row, dict(shadow), shadow], variable=[0, 1, 2], coverages=[1, .2, .5])
+                 for row, shadow in ((web, web_shadow), (native, native_shadow))]
+        observed = (30,)*3, (29,)*3
+        witness = _encoded_shadow_over_root_glyph
+
+        self.assertEqual(witness(sides, observed, 12, 7), (observed[0], 'submitted-glyph'))
+        self.assertIsNone(witness(sides, ((247,)*3, observed[1]), 12, 7))
+        self.assertIsNone(witness(sides, (observed[0], (240,)*3), 12, 7))
+        self.assertIsNone(witness(sides, observed, 12, 8))
+        native['clips'] = [box(12.25, 7, 1, 1)]
+        self.assertIsNone(witness(sides, observed, 12, 7))
+        native['clips'] = []
+        web['outline_source']['content'] = '前'
+        self.assertIsNone(witness(sides, observed, 12, 7))
+        web['outline_source']['content'] = '可'
+        web['groups'] = [('parent', .5)]
+        self.assertIsNone(witness(sides, observed, 12, 7))
+
     def test_shadow_over_leading_text_requires_the_submitted_text_node_and_baseline(self):
         from demo_differential.comparison import _encoded_shadow_over_leading_text
 
