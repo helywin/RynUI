@@ -147,7 +147,7 @@ void rtl_paragraph_edges_for_ltr_input() {
     const auto& map = f.inputs.caret_map(mounted.component);
     const auto& metrics = f.scene.text_state(f.inputs.text_scene(mounted.component)).shaped().default_metrics;
     check(editor.selection().caret == 11 && map.uses_rtl_editor_edges() &&
-              std::abs(view.caret.x - std::round(view.viewport.x + view.viewport.width - view.text_width)) < .01F &&
+              std::abs(view.caret_x - (view.viewport.x + view.viewport.width - view.text_width)) < .02F &&
               view.caret.y == std::round(view.baseline) - std::round(metrics.ascent) &&
               view.caret.height == std::round(metrics.ascent) - std::round(metrics.descent),
           "typed LTR draft caret did not use the RTL paragraph end and font baseline");
@@ -206,6 +206,38 @@ void fractional_inline_end_alignment() {
     const auto entered = f.inputs.layout_snapshot(mounted.component);
     check(entered.text_width == placeholder.text_width && entered.scroll_offset == placeholder.scroll_offset,
           "entering the same text altered the RTL alignment or shaping width");
+}
+
+void rtl_caret_centers_on_the_measured_edge() {
+    for (const auto scale : {1.0F, 1.5F}) {
+        bool fractional_regression{};
+        for (const auto width : {176.0F, 176.25F, 176.5F, 176.75F}) {
+            Fixture f;
+            f.font_scale = scale;
+            f.inputs.set_display_scale(scale);
+            InputRef ref;
+            f.inputs.mount(Content{[&] {
+                ConfigProvider(
+                    ConfigProviderProps{}.direction(TextDirection::RightToLeft), ConfigProviderContent{[&] {
+                        Input(
+                            InputProps{}.defaultValue(u8"popup draft").ref(ref).layout(LayoutStyle{}.width(dp(width))));
+                    }});
+            }});
+            f.synchronize();
+            check(ref.focus({InputFocusCursor::End}), "fractional RTL draft focus failed");
+            f.synchronize();
+            const auto mounted = f.inputs.mounted_inputs().front();
+            const auto& view = f.inputs.layout_snapshot(mounted.component);
+            const auto inline_stop = view.caret_x - view.viewport.x;
+            const auto centered_left = view.viewport.x + std::floor(inline_stop);
+            check(f.inputs.caret_map(mounted.component).uses_rtl_editor_edges() && inline_stop > 1.0F &&
+                      inline_stop < view.viewport.width - 2.0F && view.caret.width == 1.0F &&
+                      view.caret.x == centered_left,
+                  "RTL caret rounded the insertion stop as the left edge of the bar");
+            fractional_regression |= std::round(view.caret_x) != centered_left;
+        }
+        check(fractional_regression, "RTL draft test did not exercise the fractional caret boundary");
+    }
 }
 
 void wrapped_and_masked() {
@@ -312,6 +344,7 @@ int main() {
         disjoint_selection_and_affinity();
         rtl_paragraph_edges_for_ltr_input();
         fractional_inline_end_alignment();
+        rtl_caret_centers_on_the_measured_edge();
         wrapped_and_masked();
         reactive_direction_and_invalid_configuration();
         std::cout << "Bidi input navigation, selection, session, clipboard and mask contracts passed\n";

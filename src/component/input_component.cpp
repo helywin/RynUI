@@ -2979,8 +2979,13 @@ void InputComponentHost::synchronize_input_geometry(runtime::Size window, runtim
                 const auto stroke_edge = rtl_editor_caret ? state->geometry.caret_x
                                          : right_aligned  ? viewport.x + viewport.width
                                                           : viewport.x;
+                // For typed text, the insertion stop is the center of the bar.
+                // Round in the local line box before applying the viewport's translation.
                 const auto stroke_x =
-                    std::clamp(std::round(stroke_edge), viewport.x, viewport.x + viewport.width - width);
+                    rtl_editor_caret
+                        ? viewport.x + std::clamp(std::round(stroke_edge - viewport.x - width * .5F), 0.0F,
+                                                  std::floor(viewport.width - width))
+                        : std::clamp(std::round(stroke_edge), viewport.x, viewport.x + viewport.width - width);
                 const auto stroke_y =
                     rtl_editor_caret ? std::clamp(std::round(state->geometry.baseline) - std::round(metrics.ascent),
                                                   viewport.y, viewport.y + viewport.height - font_height)
