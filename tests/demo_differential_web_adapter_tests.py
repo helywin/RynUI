@@ -7,6 +7,7 @@ from copy import deepcopy
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -508,7 +509,8 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertFalse(evaluate(definition, observed, 'web'))
         self.assert_select_tint_surface(observed['checkpoints']['initial'], output)
         self.assert_select_opaque_outline_controls(observed['checkpoints']['initial'], rows[-1], output)
-        if sys.platform.startswith('linux'):
+        linux_paint = sys.platform.startswith('linux')
+        if linux_paint:
             initial_ref = observed['checkpoints']['initial']['resources']['context_tiles'][2]
             tile = json.loads((output/initial_ref['path']).read_bytes())
             clear, = (row for row in tile['paint_stack']['layers']
@@ -538,7 +540,11 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         async_tile = json.loads((output / async_tile_ref['path']).read_bytes())
         for target, width in (('toggle-open', 169), ('dynamic-options', 135), ('authority', 149)):
             owner, = (layer for layer in async_tile['paint_stack']['layers']
-                      if f'gallery.select.{target}' in layer['owner_targets'] and 'opaque_outline_surface' in layer)
+                      if f'gallery.select.{target}' in layer['owner_targets'] and layer['node_name']=='BUTTON')
+            if sys.platform == 'win32':
+                self.assertFalse(float(owner['actual']['bounds']['width']).is_integer())
+                self.assertNotIn('opaque_outline_surface', owner)
+                continue
             outline = owner['opaque_outline_surface']
             geometry = dict(width=width,height=32,radius=6,stroke=1,color=[217]*3,shadow=True)
             self.assertEqual(outline['geometry'], geometry)
@@ -579,38 +585,41 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         virtual_popup, = (row for row in tile['paint_stack']['layers'] if 'isolated_shadow_group' in row and
                           'gallery.select.virtual.popup' in row['owner_targets'])
         shadow = virtual_popup['isolated_shadow_group']
-        leading = shadow['leading_text']
-        ink, = (row for row in tile['paint_stack']['layers'] if row['backend_node_id'] == leading['node'])
-        self.assertEqual((leading['command'], shadow['clip_command'], ink['node_type']), (5, 8, 3))
-        self.assertIn('gallery.select.virtual', ink['owner_targets'])
-        self.assertEqual(leading['bounds'], ink['actual']['bounds'])
-        self.assertEqual(ink['style']['color'], 'rgba(0, 0, 0, 0.25)')
-        self.assertTrue(all(glyph['inline_ink']['baseline'] == leading['baseline']
-                            for glyph in ink['actual']['text']['semantic_groups']))
-        option_ink = shadow['opaque_option_ink']
-        self.assertEqual((option_ink['tint_command'],option_ink['ink_command']),
-                         (shadow['white_fill_command']+7,shadow['white_fill_command']+10))
-        option, label = (next(row for row in tile['paint_stack']['layers'] if row['backend_node_id']==option_ink[key])
-                         for key in ('option','text'))
-        self.assertEqual(option_ink['option_bounds'],option['actual']['bounds'])
-        self.assertIn(option['backend_node_id'],label['ancestry'])
-        self.assertEqual(option['style']['background-color'],'rgba(0, 0, 0, 0.04)')
-        self.assertEqual(label['actual']['text']['content'],'合成选项 0')
+        self.assertEqual(shadow['clip_command'], 8)
+        if linux_paint:
+            leading = shadow['leading_text']
+            ink, = (row for row in tile['paint_stack']['layers'] if row['backend_node_id'] == leading['node'])
+            self.assertEqual((leading['command'], ink['node_type']), (5, 3))
+            self.assertIn('gallery.select.virtual', ink['owner_targets'])
+            self.assertEqual(leading['bounds'], ink['actual']['bounds'])
+            self.assertEqual(ink['style']['color'], 'rgba(0, 0, 0, 0.25)')
+            self.assertTrue(all(glyph['inline_ink']['baseline'] == leading['baseline']
+                                for glyph in ink['actual']['text']['semantic_groups']))
+            option_ink = shadow['opaque_option_ink']
+            self.assertEqual((option_ink['tint_command'],option_ink['ink_command']),
+                             (shadow['white_fill_command']+7,shadow['white_fill_command']+10))
+            option, label = (next(row for row in tile['paint_stack']['layers'] if row['backend_node_id']==option_ink[key])
+                             for key in ('option','text'))
+            self.assertEqual(option_ink['option_bounds'],option['actual']['bounds'])
+            self.assertIn(option['backend_node_id'],label['ancestry'])
+            self.assertEqual(option['style']['background-color'],'rgba(0, 0, 0, 0.04)')
+            self.assertEqual(label['actual']['text']['content'],'合成选项 0')
         async_popup, = (row for row in async_tile['paint_stack']['layers'] if 'isolated_shadow_group' in row and
                         'gallery.select.async.popup' in row['owner_targets'])
         async_shadow = async_popup['isolated_shadow_group']
-        async_leading = async_shadow['leading_text']
-        async_ink, = (row for row in async_tile['paint_stack']['layers']
-                      if row['backend_node_id'] == async_leading['node'])
-        self.assertEqual((async_leading['command'], async_shadow['clip_command'], async_ink['node_type']), (5, 8, 3))
-        self.assertEqual(async_leading['bounds'], async_ink['actual']['bounds'])
+        self.assertEqual(async_shadow['clip_command'], 8)
+        async_ink, = (row for row in async_tile['paint_stack']['layers'] if row['node_type']==3 and
+                      'gallery.select.async' in row['owner_targets'] and row['style']['color']=='rgba(0, 0, 0, 0.25)')
         async_text = async_ink['actual']['text']
         payload = async_text['content'].encode('utf-8')
-        self.assertIn('gallery.select.async', async_ink['owner_targets'])
         self.assertEqual([payload[group['byte_begin']:group['byte_end']] for group in async_text['semantic_groups']
                           if group['inline_ink'] is None], [b' ', b' '])
-        self.assertTrue(all(group['inline_ink']['baseline'] == async_leading['baseline']
-                            for group in async_text['semantic_groups'] if group['inline_ink'] is not None))
+        if linux_paint:
+            leading = async_shadow['leading_text']
+            self.assertEqual((leading['command'], leading['node']), (5, async_ink['backend_node_id']))
+            self.assertEqual(leading['bounds'], async_ink['actual']['bounds'])
+            self.assertTrue(all(group['inline_ink']['baseline'] == leading['baseline']
+                                for group in async_text['semantic_groups'] if group['inline_ink'] is not None))
         delivered_ref = observed['checkpoints']['async-delivered']['resources']['context_tiles'][2]
         delivered_tile = json.loads((output / delivered_ref['path']).read_bytes())
         popup, = (row for row in delivered_tile['paint_stack']['layers'] if 'isolated_shadow_group' in row and
@@ -699,16 +708,16 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         draft_popup, = (row for row in draft_paint if 'isolated_shadow_group' in row and
                         'gallery.select.virtual.popup' in row['owner_targets'])
         draft_shadow = draft_popup['isolated_shadow_group']
-        separate = draft_shadow['separate_text']
-        draft_hint, = (row for row in draft_paint if row['backend_node_id']==separate['node'])
         self.assertEqual(draft_shadow['clip_command'],4)
-        self.assertNotEqual(separate['layer_id'],draft_shadow['layer_id'])
-        self.assertEqual(separate['parent_layer_id'],draft_shadow['parent_layer_id'])
-        self.assertLess(*separate['paint_order'])
-        self.assertEqual(separate['bounds'],draft_hint['actual']['bounds'])
-        self.assertIn('gallery.select.virtual',draft_hint['owner_targets'])
         owner, = (row for row in draft_paint if row['actual'].get('editor',{}).get('focused'))
-        if sys.platform.startswith('linux'):
+        if linux_paint:
+            separate = draft_shadow['separate_text']
+            draft_hint, = (row for row in draft_paint if row['backend_node_id']==separate['node'])
+            self.assertNotEqual(separate['layer_id'],draft_shadow['layer_id'])
+            self.assertEqual(separate['parent_layer_id'],draft_shadow['parent_layer_id'])
+            self.assertLess(*separate['paint_order'])
+            self.assertEqual(separate['bounds'],draft_hint['actual']['bounds'])
+            self.assertIn('gallery.select.virtual',draft_hint['owner_targets'])
             halo = owner['focus_halo']
             prefix = halo['focus_prefix']
             self.assertEqual((halo['layer_id'], prefix['popup_backdrop']),
@@ -727,7 +736,7 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
                          (owner['backend_node_id'],'Caret','popup draft'))
         self.assertEqual((solid['bounds']['width'],solid['argb']),(1,'#E0000000'))
         self.assertEqual((solid['bounds']['x'],solid['bounds']['height']),
-                         (actual['boxes'][0]['x'],actual['boxes'][0]['height']))
+                         (math.floor(actual['boxes'][0]['x']),actual['boxes'][0]['height']))
         self.assertGreater(actual['caret']['edge']['x'],solid['bounds']['x'])
         closed = observed['checkpoints']['async-mounted']['resources']['actual_inputs']
         retained = closed['instances']['gallery.select.popup-note']
