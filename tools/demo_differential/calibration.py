@@ -1509,7 +1509,9 @@ def _gaussian_integral(x,y,width,height,blur,radius):
     return total
 
 
-@lru_cache(maxsize=1024)
+# A popup can use three Gaussian blurs over the same physical scanline.
+# Cache their column weights together so the next row can reuse them.
+@lru_cache(maxsize=2048)
 def _gaussian_columns(x,width,blur):
     sigma=blur/2
     dx=width/256
