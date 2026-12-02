@@ -2295,11 +2295,12 @@ def _tinted_raster_ink_codes(sides,priors,point,dpr,rasterizer):
         sides,[sample[0] for sample in samples],point,dpr,rasterizer=rasterizer)
 
 
-def _paired_black_glyph_alpha(sides, priors, point, dpr, *, white_backing=False):
+def _paired_black_glyph_alpha(sides, priors, point, dpr, *, white_backing=False, rasterizer='fontations-skia-a8'):
     from .glyph_witness import encoded_coverage
 
-    if not priors or (priors.get('scenario_masks') or (None,))[0]!='fontations-skia-a8':
+    if not priors or (priors.get('scenario_masks') or (None,))[0]!=rasterizer:
         return None
+    directwrite = rasterizer=='directwrite-3x1'
     sources=[]
     x,y=(math.floor(value*dpr) for value in point)
     for side in sides:
@@ -2322,20 +2323,26 @@ def _paired_black_glyph_alpha(sides, priors, point, dpr, *, white_backing=False)
         mask_byte=mask.at(x-left,y-top)
         if not mask_byte or not 0<alpha<1:
             return None
-        sources.append((backdrop,struct.pack('<f',alpha),face,scalar,mask_byte))
+        if directwrite and (mask_byte!=255 or not opaque_pixel_fill(
+                fill,side['coverages'][-2],x,y,dpr,rounded_core=True) or
+                any(not _covers_pixel(clip,x,y,dpr) for clip in glyph['clips'])):
+            return None
+        sources.append((backdrop,struct.pack('<f',alpha),face,scalar,mask_byte,(left,top) if directwrite else None))
     if sources[0]!=sources[1]:
         return None
-    backdrop,opacity,_,_,mask_byte=sources[0]
+    if directwrite and sides[1]['active'][-1]['source'].get('actual',{}).get('coverage_transfer')!=1:
+        return None
+    backdrop,opacity,_,_,mask_byte,_=sources[0]
     material=math.floor(255*struct.unpack('<f',opacity)[0]+.5)
-    coverage=round(255*encoded_coverage(mask_byte,(0,0,0),'fontations-skia-a8'))
+    coverage=round(255*encoded_coverage(mask_byte,(0,0,0),rasterizer))
     return backdrop, material*(coverage+1)//256
 
 
-def _opaque_backdrop_glyph_codes(sides,priors,point,dpr):
-    paint = _paired_black_glyph_alpha(sides, priors, point, dpr)
+def _opaque_backdrop_glyph_codes(sides,priors,point,dpr,*,rasterizer='fontations-skia-a8'):
+    paint = _paired_black_glyph_alpha(sides, priors, point, dpr, rasterizer=rasterizer)
     if paint is None:
         return None
-    # N32 truncates a 256-denominator product, while Vulkan BGRA8 rounds
+    # N32 truncates a 256-denominator product, while native BGRA8 rounds
     # its UNORM product. Both use the same independently witnessed ink.
     backdrop, alpha = paint
     return (tuple(channel*(256-alpha)//256 for channel in backdrop),
@@ -3535,8 +3542,9 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                          side=side,pixel=point,expected=expected,actual=observed)
             if tinted==(a,b):
                 a=b=tinted[1]
-        solid_backdrop_ink = (tinted is None and software_vulkan_rgb8 and dpr==1 and (a!=b or domain_failures) and
-                              _opaque_backdrop_glyph_codes(sides,glyph_priors,point,dpr)==(a,b))
+        solid_backdrop_ink = (tinted is None and (software_vulkan_rgb8 and dpr==1 or flat_black_rgb8 and dpr==1.5) and
+                              (a!=b or domain_failures) and _opaque_backdrop_glyph_codes(
+                                  sides,glyph_priors,point,dpr,rasterizer=tinted_text_rasterizer)==(a,b))
         if solid_backdrop_ink:
             a=b
         elif (tinted is None and svg_masks and a!=b and (flat_black_rgb8 or software_vulkan_rgb8) and
