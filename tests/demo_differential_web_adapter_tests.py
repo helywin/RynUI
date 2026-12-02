@@ -850,7 +850,7 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
                                                {'spread': -4, 'offset': [0, 3]},
                                                {'spread': 0, 'offset': [0, 6]}])
         if sys.platform == 'win32':
-            for step, identity in (('virtual-mounted', 'virtual'), ('async-mounted', 'async'),
+            for step, identity in (('virtual-mounted', 'virtual'), ('virtual-drafted', 'virtual'), ('async-mounted', 'async'),
                                    ('async-delivered', 'async')):
                 checkpoint = next(row for row in rows if row['type']=='checkpoint' and row['step']==step)
                 ref = checkpoint['resources']['context_tiles'][2]
@@ -863,6 +863,13 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
                 else:
                     bounds = group['bounds']
                     self.assertGreaterEqual(group['clear_prefix_bottom'], bounds['y']+bounds['height'])
+                if step == 'virtual-drafted':
+                    option = group['opaque_option_ink']
+                    white = group['white_fill_command']
+                    self.assertEqual((option['tint_command'],option['ink_command']),(white+7,white+10))
+                    text, = (row for row in tile['paint_stack']['layers']
+                             if row['backend_node_id']==option['text'])
+                    self.assertIn(option['option'],text['ancestry'])
 
     def test_missing_target_fails_real_browser(self):
         req = request()

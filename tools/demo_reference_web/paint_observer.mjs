@@ -990,7 +990,7 @@ async function separateShadowText(cdp,layers,popupLayer,popup,witness,nodes,logB
   return matches.length===1 ? matches[0] : null;
 }
 
-function opaquePopupOptionPaint(log,layer,popup,witness,nodes) {
+function opaquePopupOptionPaint(log,layer,popup,witness,nodes,dpr) {
   const white=witness.white_fill_command;
   const space=paintSpace(log,layer);
   const [body,bodyClip,list,listClip,row,offset,tint,text,textClip,ink,restore]=log.slice(white+1,white+12);
@@ -1014,8 +1014,10 @@ function opaquePopupOptionPaint(log,layer,popup,witness,nodes) {
     bottom:listClip.params.rect.bottom-offset.params.dy});
   const contains=(outer,inner)=>outer.x<=inner.x && outer.y<=inner.y &&
     outer.x+outer.width>=inner.x+inner.width && outer.y+outer.height>=inner.y+inner.height;
-  if (![...Object.values(optionBounds),...Object.values(textBounds),ink.params.x+dx,ink.params.y+dy]
-      .every(Number.isInteger) || !contains(listBounds,optionBounds) || !contains(optionBounds,textBounds)) return null;
+  const drawX=ink.params.x+dx;
+  if (![...Object.values(optionBounds),...Object.values(textBounds),ink.params.y+dy].every(Number.isInteger) ||
+      !Number.isInteger(drawX*(dpr===1.5?64:1)) ||
+      !contains(listBounds,optionBounds) || !contains(optionBounds,textBounds)) return null;
   const options=nodes.filter(node=>node.ancestry.includes(popup.backend_node_id) &&
     node.paint_order>popup.paint_order && node.style['background-color']==='rgba(0, 0, 0, 0.04)' &&
     Object.keys(optionBounds).every(key=>optionBounds[key]===node.actual?.bounds?.[key]));
@@ -1025,7 +1027,7 @@ function opaquePopupOptionPaint(log,layer,popup,witness,nodes) {
     const glyphs=node.actual?.text?.semantic_groups?.map(group=>group.inline_ink).filter(Boolean);
     return node.node_type===3 && node.ancestry.includes(option.backend_node_id) &&
       node.style.color==='rgba(0, 0, 0, 0.88)' && glyphs?.length>0 &&
-      contains(textBounds,node.actual.bounds) && node.actual.bounds.x===ink.params.x+dx &&
+      contains(textBounds,node.actual.bounds) && node.actual.bounds.x===drawX &&
       glyphs.every(glyph=>glyph.baseline===ink.params.y+dy);
   });
   if (texts.length!==1) return null;
@@ -1052,7 +1054,7 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLaye
       const separate=dpr===1 && !text
         ?await separateShadowText(cdp,compositorLayers,layer,node,witness,nodes,logByLayer):null;
       const opaqueText=dpr===1 && !text && !separate?await opaqueLeadingShadowText(cdp,log,layer,node,nodes,witness):null;
-      const option=dpr===1?opaquePopupOptionPaint(log,layer,node,witness,nodes):null;
+      const option=(dpr===1 || dpr===1.5)?opaquePopupOptionPaint(log,layer,node,witness,nodes,dpr):null;
       const clearBottom=dpr===1.5?clearShadowPrefixBottom(log,layer,witness.clip_command):null;
       matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,bounds,...witness,
         ...(text?{leading_text:text}:separate?{separate_text:separate,parent_layer_id:layer.parentLayerId}:{}),

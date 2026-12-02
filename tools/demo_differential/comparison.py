@@ -2318,7 +2318,7 @@ def _witnessed_black_glyph_over_tint(sides,samples,observations,point,dpr):
     return expected[1] if expected==tuple(observations) else None
 
 
-def _observed_opaque_popup_option(fill, tint, ink, x, y):
+def _observed_opaque_popup_option(fill, tint, ink, x, y, dpr):
     root = fill.get('source', {})
     group = root.get('isolated_shadow_group')
     if not isinstance(group, dict) or group.get('source')!='Chromium LayerTree.snapshotCommandLog':
@@ -2343,7 +2343,9 @@ def _observed_opaque_popup_option(fill, tint, ink, x, y):
     if (not isinstance(clip, dict) or set(clip)!={'x','y','width','height'} or
             any(type(value) is not int for value in clip.values())):
         return False
-    return _covers_pixel(clip,x+aperture['x']-fill['bounds']['x'],y+aperture['y']-fill['bounds']['y'])
+    left = (aperture['x']-fill['bounds']['x'])*dpr
+    top = (aperture['y']-fill['bounds']['y'])*dpr
+    return _covers_pixel(clip,x+left,y+top,dpr)
 
 
 def _opaque_popup_ink_sides(sides, point, dpr):
@@ -2358,7 +2360,7 @@ def _opaque_popup_ink_sides(sides, point, dpr):
                 not opaque_pixel_fill(fill,coverage[0],x,y,dpr) or not pixel_inside_fill(tint,x,y,dpr)):
             return None
         if (fill['groups']!=tint['groups'] or tint['groups']!=ink['groups']) and (
-                index!=0 or dpr!=1 or not _observed_opaque_popup_option(fill,tint,ink,x,y)):
+                index!=0 or not _observed_opaque_popup_option(fill,tint,ink,x,y,dpr)):
             return None
         visible.append(dict(active=rows,coverages=coverage,variable=[2]))
     return visible
