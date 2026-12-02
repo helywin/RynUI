@@ -202,7 +202,7 @@ class ShapeWitnesses:
             (self.split_coverage or self.fractional_translucent_outline) else None)
 
     def blend_pixels(self, inventories, dpr):
-        wide_focus = self._native_wide_focus_outline if dpr==1.5 and self.fractional_translucent_outline else None
+        wide_focus = self._native_focus_outline if dpr==1.5 and self.fractional_translucent_outline else None
         pixels = bind_blends(inventories, dpr, self.root, self.binary, self.blend_samples,
                              split_coverage=self.split_coverage, isolated_opacity=self.opacity_surface_rgb8,
                              fractional_outline=self.fractional_translucent_outline,
@@ -211,7 +211,7 @@ class ShapeWitnesses:
             bind_button_outlines(pixels,inventories,self.outline_controls,self._native_button_outline)
         return pixels
 
-    def _native_wide_focus_outline(self, rows):
+    def _native_focus_outline(self, rows, *, popup=()):
         from .native_shadow_witness import capture_wide_focus_outline
 
         source = [row['source'] for row in rows]
@@ -243,10 +243,23 @@ class ShapeWitnesses:
             if clip is not None and (clip['x']>x-2 or clip['y']>y-2 or
                                      clip['x']+clip['width']<x+w+2 or clip['y']+clip['height']<y+h+2):
                 return None
-        key=coords, halo['radius']
+        popup_layers = ()
+        popup_key = ()
+        if popup:
+            caster = popup[0]['source']['actual']['bounds']
+            caster_coords = tuple(caster[axis] for axis in ('x','y','width','height'))
+            if (caster['y'] < y+h+3 or caster['y']+caster['height']>limits['logical_height'] or
+                    caster['x']<0 or caster['x']+caster['width']>limits['logical_width'] or
+                    any(row['source']['actual']['bounds']!=caster for row in popup)):
+                return None
+            radius = popup[0]['radii']
+            shadows = tuple((*row['offset'],row['blur'],row['spread'],row['alpha']) for row in popup)
+            popup_layers = tuple((caster,radius,shadow,(0,)*3) for shadow in shadows)
+            popup_key = caster_coords,radius,shadows
+        key=coords, halo['radius'],popup_key
         if key not in self.native_wide_focus_outlines:
             self.native_wide_focus_outlines[key] = capture_wide_focus_outline(
-                self.manifest,self.root,self.binary,box,halo['radius'])
+                self.manifest,self.root,self.binary,box,halo['radius'],popup=popup_layers)
         return self.native_wide_focus_outlines[key]
 
     def _native_button_outline(self, width, height, radius):

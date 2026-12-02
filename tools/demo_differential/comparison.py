@@ -3265,6 +3265,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         sides=[]
         domain_failures=[];color_domain_failures=[];collinear_domain_failures=[]
         flat_color_failures=[]
+        soft_shadow_failures=[]
         for side,indexed in enumerate(bins):
             active=[];coverages=[];variable=[]
             for row,support in indexed.get(key_bin,()):
@@ -3367,7 +3368,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                              _native_d3d12_white_shadow_matches(active,variable,observed,x,y))):
                     halo = _d3d12_halo_shadow(active,variable,x,y,web=True) if side==0 and flat_black_rgb8 and dpr==1.5 else None
                     if halo is None or halo[1]!=observed:
-                        fail('visual','independent soft-shadow profile/tail differs',side=side,pixel=point)
+                        soft_shadow_failures.append(side)
             if len(variable)==1:
                 position=variable[0];row=active[position]
                 low=coverages.copy();high=coverages.copy();low[position]=0.;high[position]=1.
@@ -3411,12 +3412,14 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                               basis=basis,basis_key=basis_key))
         classification=sides[0]['kind'];counts[classification]+=1
         a,b=[tuple(data[index*4:index*4+3]) for data in crops]
-        if flat_color_failures and (not blend_pixels or verified_blend(blend_pixels,x,y,dpr,sides,(a,b)) is None):
-            # An exact source witness can prove a raster transition at a point
-            # the analytic support classified as flat. Unmatched pixels still
-            # require the independent flat-paint check.
+        if (flat_color_failures or soft_shadow_failures) and (
+                not blend_pixels or verified_blend(blend_pixels,x,y,dpr,sides,(a,b)) is None):
+            # Independently replayed RGB8 can establish a transition or
+            # shadow composition that the continuous paint model cannot.
             for side,error in flat_color_failures:
                 fail('visual','independent flat/material/guard color differs',side=side,pixel=point,actual=error)
+            for side in soft_shadow_failures:
+                fail('visual','independent soft-shadow profile/tail differs',side=side,pixel=point)
         web_paints=sides[0]['active']
         if web_paints and web_paints[-1]['kind']=='border-side':
             if (core:=_observed_opaque_border_core(sides,(a,b))) is not None:

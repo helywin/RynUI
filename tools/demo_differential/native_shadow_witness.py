@@ -45,8 +45,6 @@ def read_opaque_control(output, process_dir, request, request_path, manifest, bi
 
 
 def read_shadow_plane(output, process_dir, request, request_path, manifest, binary, aperture, caster):
-    from .calibration import verify_native_control_geometry
-
     record,raw = read_opaque_control(output,process_dir,request,request_path,manifest,binary)
     capture = record['capture']
     width,height,dpr = (capture[key] for key in ('width','height','dpr'))
@@ -55,18 +53,7 @@ def read_shadow_plane(output, process_dir, request, request_path, manifest, bina
             any(command['instance_count'] != 1 for command in commands)):
         raise ProtocolError('hidden native shadow command sequence changed')
     for index,(cell,row) in enumerate(zip(request['cells'],record['controls'],strict=True)):
-        verify_native_control_geometry(cell,row,commands)
-        source = row['source']
-        shadow = cell['shadow']
-        if (row.get('identity') != cell['identity'] or row.get('rect') != cell['rect'] or
-                source.get('radius') != cell['radius'] or source.get('foreground') != shadow['rgb'] or
-                struct.pack('<f',source['alpha']) != struct.pack('<f',shadow['alpha']) or
-                any(source[key] != shadow[key] for key in ('offset','blur','spread')) or source.get('effect_kind') != 6 or
-                source.get('paint_opacity') != 1 or source.get('packed_index_commands') != [2*index+1] or
-                source.get('caster_knockout') is not True or source.get('caster_inset') != 1 or
-                source.get('caster_filter') != 1 or source.get('translation') != [0,0] or
-                source['occluding_fill'].get('foreground') != [255]*3 or source['occluding_fill'].get('alpha') != 1):
-            raise ProtocolError('hidden native shadow material or order differs')
+        _verify_shadow_control(cell,row,commands,2*index+1)
 
     left,top,span,rows = aperture
     x,y,w,h = (caster[key]*dpr for key in ('x','y','width','height'))
@@ -89,6 +76,30 @@ def read_shadow_plane(output, process_dir, request, request_path, manifest, bina
     return bytes(plane)
 
 
+def _verify_shadow_control(cell, row, commands, command):
+    from .calibration import verify_native_control_geometry
+
+    verify_native_control_geometry(cell,row,commands)
+    source = row['source']
+    shadow = cell['shadow']
+    if (row.get('identity') != cell['identity'] or row.get('rect') != cell['rect'] or
+            source.get('radius') != cell['radius'] or source.get('foreground') != shadow['rgb'] or
+            struct.pack('<f',source['alpha']) != struct.pack('<f',shadow['alpha']) or
+            any(source[key] != shadow[key] for key in ('offset','blur','spread')) or source.get('effect_kind') != 6 or
+            source.get('paint_opacity') != 1 or source.get('packed_index_commands') != [command] or
+            source.get('caster_knockout') is not True or source.get('caster_inset') != 1 or
+            source.get('caster_filter') != 1 or source.get('translation') != [0,0] or
+            source['occluding_fill'].get('foreground') != [255]*3 or source['occluding_fill'].get('alpha') != 1):
+        raise ProtocolError('hidden native shadow material or order differs')
+
+
+def _shadow_cells(layers, backdrop):
+    return [dict(identity=f'shadow-{index}',kind='shadow',alpha=1,background=list(backdrop),foreground=list(rgb),
+                 radius=radius,rect=rect,occluding_fill=dict(alpha=1,rgb=[255]*3),
+                 shadow=dict(alpha=alpha,blur=blur,offset=[ox,oy],rgb=list(rgb),spread=spread))
+            for index,(rect,radius,(ox,oy,blur,spread,alpha),rgb) in enumerate(layers)]
+
+
 def capture_shadow_plane(manifest, root, binary, caster, radius, shadows, aperture, backdrop, *, halo=None):
     from .calibration import KIND, request_bytes
 
@@ -102,10 +113,7 @@ def capture_shadow_plane(manifest, root, binary, caster, radius, shadows, apertu
     layers = [(caster,radius,(ox,oy,blur,spread,alpha),(0,0,0)) for ox,oy,blur,spread,alpha in shadows]
     if halo is not None:
         layers.insert(0,halo)
-    cells = [dict(identity=f'shadow-{index}',kind='shadow',alpha=1,background=list(backdrop),foreground=list(rgb),
-                  radius=r,rect=rect,occluding_fill=dict(alpha=1,rgb=[255]*3),
-                  shadow=dict(alpha=alpha,blur=blur,offset=[ox,oy],rgb=list(rgb),spread=spread))
-             for index,(rect,r,(ox,oy,blur,spread,alpha),rgb) in enumerate(layers)]
+    cells = _shadow_cells(layers,backdrop)
     request = dict(schema_version=1,calibration_kind=KIND,nonce=uuid.uuid4().hex,process_launch_id=launch_id,
                    side='native',partition='train',board='train',fault='none',restart=False,repetitions=1,
                    actual_dpr=metrics['dpr'],font_files=[],binding=manifest['binding'],cells=cells,
@@ -232,7 +240,7 @@ def capture_button_outline(manifest, root, binary, width, height, radius):
     return bytes(result),span,lines
 
 
-def capture_wide_focus_outline(manifest, root, binary, bounds, radius):
+def capture_wide_focus_outline(manifest, root, binary, bounds, radius, *, popup=()):
     from .calibration import KIND, request_bytes, verify_native_control_geometry
 
     work = root/'out/demo-differential/native-wide-focus'/uuid.uuid4().hex
@@ -242,6 +250,7 @@ def capture_wide_focus_outline(manifest, root, binary, bounds, radius):
     cells = [dict(identity='halo',kind='shadow',rect=bounds,radius=radius,foreground=halo['rgb'],
                   background=[255]*3,focus_centerline=True,occluding_fill=dict(alpha=1,rgb=[255]*3),shadow=halo),
              dict(identity='border',kind='border',rect=bounds,radius=radius,rgb=[22,119,255])]
+    cells.extend(_shadow_cells(popup,(255,)*3))
     environment = manifest['environment']
     capture = environment['native_capture']
     request = dict(schema_version=1,calibration_kind=KIND,nonce=uuid.uuid4().hex,process_launch_id=work.name,
@@ -252,11 +261,18 @@ def capture_wide_focus_outline(manifest, root, binary, bounds, radius):
     process([binary,'--request',request_path,'--output',output],work/'process',60,launch_id=work.name)
     record,raw = read_opaque_control(output,work/'process',request,request_path,manifest,binary)
     commands = record['submitted_commands']
-    if (len(record['controls'])!=2 or
-            [(p['kind'],p['first_instance'],p['instance_count']) for p in commands]!=[('rounded_effect',0,3)]):
-        raise ProtocolError('wide focus readback has a different source order')
-    shadow,border = record['controls']
+    order = [('rounded_effect',0,4 if popup else 3)]
+    for index in range(len(popup)):
+        if index:
+            order.append(('rounded_effect',3+index,1))
+        order.append(('quad',index,1))
+    if (len(record['controls'])!=len(cells) or
+            [(p['kind'],p['first_instance'],p['instance_count']) for p in commands]!=order):
+        raise ProtocolError('focus readback has a different source order')
+    shadow,border,*popup_controls = record['controls']
     verify_native_control_geometry(cells[1],border,commands)
+    for i,(cell,row) in enumerate(zip(cells[2:],popup_controls,strict=True)):
+        _verify_shadow_control(cell,row,commands,2*i)
     left,top,w,h = (bounds[key] for key in ('x','y','width','height'))
     inset = dict(x=left+.5,y=top+.5,width=w-1,height=h-1)
     shadow_source = shadow['source']
@@ -275,18 +291,18 @@ def capture_wide_focus_outline(manifest, root, binary, bounds, radius):
                 source.get('effect_kind')!=kind or source.get('foreground')!=rgb
                 for i,(source,kind,rgb) in enumerate(zip((shadow_source,fill,outline), (6,0,2),
                                                        (halo['rgb'],[255]*3,cells[1]['rgb']), strict=True)))):
-        raise ProtocolError('wide focus readback differs from the measured halo, fill or border')
+        raise ProtocolError('focus readback differs from the measured halo, fill or border')
     display = record['capture']
     x,y,width,height = (round(v*1.5) for v in (left-2,top-2,w+4,h+4))
     stride = display['width']
     if not (0<=x and x+width<=stride and 0<=y and y+height<=display['height']):
-        raise ProtocolError('wide focus readback exceeds the viewport')
+        raise ProtocolError('focus readback exceeds the viewport')
     rgb = bytearray()
     for line in range(y,y+height):
         start = 4*(line*stride+x)
         row = raw[start:start+4*width]
         if len(row)!=4*width or any(alpha!=255 for alpha in row[3::4]):
-            raise ProtocolError('wide focus readback omitted opaque pixels')
+            raise ProtocolError('focus readback omitted opaque pixels')
         for i in range(0,len(row),4):
             rgb.extend(row[i:i+3])
     return bytes(rgb),width,height
