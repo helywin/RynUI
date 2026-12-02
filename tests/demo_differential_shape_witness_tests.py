@@ -496,6 +496,22 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         packet['width'] = 263
         with self.assertRaises(ProtocolError):
             bind()
+        packet.update(width=264, popup_backdrop=120,
+                      backdrop_sha256=hashlib.sha256(b'\xff'*(260*32*4)).hexdigest())
+        clip = dict(x=-4,y=90,width=268,height=78)
+        web[0]['source'].update(ancestry=[120], actual=dict(bounds=bounds, tag='INPUT',
+                               editor=dict(focused=True), clips=[dict(bounds=clip)]))
+        for rows in (web,native):
+            for row in rows:
+                row['clips'] = [clip]
+        for key in cache:
+            cache[key][(5,6)] = expected
+        pixels = bind()
+        self.assertEqual(verified_blend(pixels,0,132,1,sides,expected),expected[0])
+        self.assertNotIn((-1,132),pixels)
+        web[0]['source']['ancestry'] = [121]
+        with self.assertRaises(ProtocolError):
+            bind()
 
     def test_translated_outline_needs_observed_source_and_exact_rendered_channels(self):
         web, native = [hard_shadow_stack(side) for side in ('web','native')]

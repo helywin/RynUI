@@ -515,30 +515,38 @@ async function snapshotColorBytes({png,width,height,crop,opaque=true}) {
   return btoa(bytestr);
 }
 
+function popupContainsRect(node,receipt,bounds) {
+  const [clip]=node.actual.clips;
+  if (clip.clip_path!=='none' || clip.transform!=='none' ||
+      Object.keys(bounds).some(key=>clip.bounds[key]!==receipt.bounds[key])) return false;
+  const clipBox=receipt.bounds,radius=receipt.radius;
+  const roundedInside=(xx,yy)=>Math.hypot(Math.max(clipBox.x+radius-xx,xx-(clipBox.x+clipBox.width-radius),0),
+    Math.max(clipBox.y+radius-yy,yy-(clipBox.y+clipBox.height-radius),0))<=radius-.5;
+  return [bounds.x,bounds.x+bounds.width].every(xx=>
+    [bounds.y,bounds.y+bounds.height].every(yy=>roundedInside(xx,yy)));
+}
+
+function popupBodyStart(log,receipt) {
+  const white=receipt.white_fill_command,body=log[white+2];
+  return log[white+1]?.method==='save' && body?.method==='clipRRect' &&
+    body.params['SkRegion::Op']==='kIntersect_Op' && body.params.softClipEdgeStyle===true &&
+    JSON.stringify(body.params.rrect)===JSON.stringify(log[white].params.rrect) ? white+3 : null;
+}
+
 async function observePopupOutline(cdp,node,popup,layer,logByLayer,geometry) {
   const bounds=node.actual.bounds;
   const receipt=popup.isolated_shadow_group;
-  const [clip]=node.actual.clips;
-  if (clip.clip_path!=='none' || clip.transform!=='none' ||
-      Object.keys(bounds).some(key=>clip.bounds[key]!==receipt.bounds[key]) ||
-      layer.width>768 || layer.height>384 || layer.transform?.length!==16) return null;
-  const clipBox=receipt.bounds,radius=receipt.radius;
+  if (layer.width>768 || layer.height>384 || layer.transform?.length!==16) return null;
   const x=bounds.x-layer.transform[12],y=bounds.y-layer.transform[13];
   const crop={x,y,width:bounds.width,height:bounds.height+2};
   if (!Object.values(crop).every(Number.isInteger) || x<0 || y<0 ||
       x+crop.width>layer.width || y+crop.height>layer.height) return null;
   // The parent's AA clip must fully contain the button's source aperture.
-  const roundedInside=(xx,yy)=>Math.hypot(Math.max(clipBox.x+radius-xx,xx-(clipBox.x+clipBox.width-radius),0),
-    Math.max(clipBox.y+radius-yy,yy-(clipBox.y+clipBox.height-radius),0))<=radius-.5;
-  if (![bounds.x,bounds.x+bounds.width].every(xx=>
-      [bounds.y,bounds.y+crop.height].every(yy=>roundedInside(xx,yy)))) return null;
+  if (!popupContainsRect(node,receipt,{...bounds,height:crop.height})) return null;
   const log=await compositorCommands(cdp,layer,logByLayer);
-  const space=paintSpace(log,layer),white=receipt.white_fill_command;
-  const body=log[white+2];
-  if (!space || log[white+1]?.method!=='save' || body?.method!=='clipRRect' ||
-      body.params['SkRegion::Op']!=='kIntersect_Op' || body.params.softClipEdgeStyle!==true ||
-      JSON.stringify(body.params.rrect)!==JSON.stringify(log[white].params.rrect)) return null;
-  const first=white+3,start=first+(log[first]?.method==='drawTextBlob'?1:0);
+  const space=paintSpace(log,layer),first=popupBodyStart(log,receipt);
+  if (!space || first===null) return null;
+  const start=first+(log[first]?.method==='drawTextBlob'?1:0);
   const left=x-space.dx,top=y-space.dy;
   const box={left,top,right:left+bounds.width,bottom:top+bounds.height};
   const command=shadowedOutlineAt(log,start,box,geometry.radius,outlineDrawMatcher(geometry));
@@ -570,19 +578,22 @@ async function observePopupOutline(cdp,node,popup,layer,logByLayer,geometry) {
   }
 }
 
-function focusHaloCommand(log,layer,bounds) {
+function focusHaloCommand(log,layer,bounds,popup) {
   const space=paintSpace(log,layer);
   if (!space) return null;
+  const begin=popup?popupBodyStart(log,popup.isolated_shadow_group):space.start;
+  if (begin===null) return null;
   const left=bounds.x-layer.transform[12]-space.dx;
   const top=bounds.y-layer.transform[13]-space.dy;
   const box={left,top,right:left+bounds.width,bottom:top+bounds.height};
   const roundRect=(rect,inset,radius)=>rect?.type==='Simple' && rectMatches(rect,box,inset) &&
     skCorners.every(corner=>rect[corner]?.xRadius===radius-inset && rect[corner]?.yRadius===radius-inset);
-  let depth=space.depth;
+  const bodyDepth=space.depth+(popup?1:0);
+  let depth=bodyDepth;
   let match=null;
-  for (let index=space.start;index<log.length;index++) {
+  for (let index=begin;index<log.length;index++) {
     const {method}=log[index];
-    if (depth===space.depth) {
+    if (depth===bodyDepth) {
       if (method==='restore') break;
       if (['clipRect','clipRRect','clipPath','translate','setMatrix','scale','concat','concat44','setM44'].includes(method))
         return null;
@@ -608,12 +619,14 @@ function focusHaloCommand(log,layer,bounds) {
   return match;
 }
 
-async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale) {
+async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale,popup=null) {
   const bounds=node.actual.bounds;
+  if (popup && !popupContainsRect(node,popup.isolated_shadow_group,bounds)) return null;
   const aperture={x:bounds.x-2,y:bounds.y-2,width:bounds.width+4,height:bounds.height+4};
   if (!Object.values(aperture).every(value=>Number.isInteger(value*scale)) ||
       aperture.width*scale>544 || aperture.height*scale>80) return null;
-  const layers=scale===1?rootCompositorSurfaces(compositorLayers):compositorLayers;
+  const layers=popup?compositorLayers.filter(layer=>layer.layerId===popup.isolated_shadow_group.layer_id):
+    scale===1?rootCompositorSurfaces(compositorLayers):compositorLayers;
   const matches=[];
   for (const layer of compositingLayersForBounds(layers,aperture)) {
     const width=layer.width*scale,height=layer.height*scale;
@@ -622,7 +635,7 @@ async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale) {
     if ((!layer.rootSurface && (width>768 || height>384)) || ![width,height,...Object.values(crop)].every(Number.isInteger) ||
         crop.x<0 || crop.y<0 || crop.x+crop.width>width || crop.y+crop.height>height) continue;
     const log=await compositorCommands(cdp,layer,logByLayer);
-    const match=focusHaloCommand(log,layer,bounds);
+    const match=focusHaloCommand(log,layer,bounds,popup);
     if (match) matches.push({layer,crop,width,height,log,...match});
   }
   if (matches.length!==1) return null;
@@ -632,7 +645,7 @@ async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale) {
     const {commandLog}=await cdp.send('LayerTree.snapshotCommandLog',{snapshotId});
     if (JSON.stringify(commandLog.slice(0,command+4))!==JSON.stringify(log.slice(0,command+4))) return null;
     // Keep the transforms/knockout clip but no earlier paint in the shared layer.
-    const replay=async (last,{from,opaque=true}={})=>{
+    const replay=async (last,{from,opaque=true,aperture=crop}={})=>{
       const {dataURL}=await cdp.send('LayerTree.replaySnapshot',{snapshotId,scale,toStep:last,
         ...(from===undefined?{}:{fromStep:from})});
       const prefix='data:image/png;base64,';
@@ -640,7 +653,7 @@ async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale) {
       if (from===undefined && (!valid || dataURL.length>1048576)) return null;
       if (!valid || (from!==undefined && dataURL.length>131072))
         throw new Error('bounded Chromium focus snapshot unavailable');
-      const input={png:dataURL.slice(prefix.length),width,height,crop,opaque};
+      const input={png:dataURL.slice(prefix.length),width,height,crop:aperture,opaque};
       const rgb=await cdp.send('Runtime.evaluate',{
         expression:`(${snapshotColorBytes.toString()})(${JSON.stringify(input)})`,awaitPromise:true,returnByValue:true});
       if (rgb.exceptionDetails || typeof rgb.result?.value!=='string')
@@ -654,12 +667,16 @@ async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale) {
       const first=command-1,last=command+3;
       // The shared root surface blends onto its existing white background.
       // Replaying on transparency and flattening later changes RGB8 rounding.
-      const prior=await replay(first,{opaque:false});
+      // A popup may clip the outer halo, so prove the white backing only
+      // across the editor's body in that case.
+      const backing=popup?{x:crop.x+2,y:crop.y+2,width:crop.width-4,height:crop.height-4}:crop;
+      const prior=await replay(first,{opaque:false,aperture:backing});
       const before=prior===null?null:Buffer.from(prior,'base64');
-      if (before?.length===4*crop.width*crop.height && before.every(value=>value===255)) {
+      if (before?.length===4*backing.width*backing.height && before.every(value=>value===255)) {
         const body=await replay(last);
         if (body!==null) result.focus_prefix={source,last_command:last,width:crop.width,height:crop.height,rgb:body,
-          backdrop_command:first,backdrop_sha256:crypto.createHash('sha256').update(before).digest('hex')};
+          backdrop_command:first,backdrop_sha256:crypto.createHash('sha256').update(before).digest('hex'),
+          ...(popup?{popup_backdrop:popup.backend_node_id}:{})};
       }
     }
     return result;
@@ -1128,10 +1145,18 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
   if (liveViewport.dpr===1) {
     const popups=layers.filter(layer=>layer.isolated_shadow_group);
     for (const node of layers) {
-      if (node.opaque_outline_surface || node.actual.clips?.length!==1) continue;
+      if (node.actual.clips?.length!==1) continue;
       const owners=popups.filter(popup=>node.ancestry.includes(popup.backend_node_id) && popup!==node);
       if (owners.length!==1) continue;
       const [popup]=owners;
+      if (!node.focus_halo && node.actual.tag==='INPUT' && node.actual.editor?.focused &&
+          node.style['box-shadow']==='rgba(5, 145, 255, 0.1) 0px 0px 0px 2px' &&
+          node.style.opacity==='1' && node.style.transform==='none' && node.style['mix-blend-mode']==='normal' &&
+          node.composition_group_path.every(group=>group.opacity==='1')) {
+        const witness=await observeFocusHalo(cdp,node,compositorLayers,layerLogs,1,popup);
+        if (witness?.focus_prefix) node.focus_halo=witness;
+      }
+      if (node.opaque_outline_surface) continue;
       const paintLayer=compositorLayers.find(layer=>layer.layerId===popup.isolated_shadow_group.layer_id);
       const geometry=opaqueOutlineGeometry(node,1,true);
       if (!paintLayer || !geometry?.shadow) continue;

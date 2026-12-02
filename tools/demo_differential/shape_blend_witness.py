@@ -582,7 +582,16 @@ def _observed_focus_prefix(spec, row):
     command = evidence.get('command')
     kind = evidence.get('source')
     direct = kind=='Chromium LayerTree.snapshotCommandLog' and type(command) is int and command==5
-    shared = kind=='Chromium LayerTree.replaySnapshot' and observed_focus_halo(row,1) is not None
+    popup = prefix.get('popup_backdrop') if isinstance(prefix,dict) else None
+    source = row['source']
+    actual = source['actual']
+    if popup is not None and (kind!='Chromium LayerTree.replaySnapshot' or type(popup) is not int or
+            popup not in source.get('ancestry',[]) or not _hard_backdrop_source(row) or
+            actual.get('tag')!='INPUT' or actual.get('editor',{}).get('focused') is not True or
+            len(actual.get('clips',[]))!=1 or not row['clips'] or
+            type(command) is not int or command<5):
+        raise ProtocolError('Chromium focus prefix lacks the actual clipped popup owner')
+    shared = kind=='Chromium LayerTree.replaySnapshot' and (popup is not None or observed_focus_halo(row,1) is not None)
     width,height = int(spec[2])+4,int(spec[3])+4
     if (not (direct or shared) or
             evidence.get('bounds')!=row['source']['actual']['bounds'] or evidence.get('radius')!=spec[4] or
@@ -592,8 +601,10 @@ def _observed_focus_prefix(spec, row):
             not 0<width<=512 or not 0<height<=128 or not isinstance(encoded:=prefix.get('rgb'),str) or
             len(encoded)!=4*((3*width*height+2)//3)):
         raise ProtocolError('Chromium focus paint differs from its replay aperture')
+    inset = 2 if popup is not None else 0
+    backing_size = 4*(width-2*inset)*(height-2*inset)
     if shared and (prefix.get('backdrop_command')!=command-1 or
-                   prefix.get('backdrop_sha256')!=hashlib.sha256(b'\xff'*(4*width*height)).hexdigest()):
+                   prefix.get('backdrop_sha256')!=hashlib.sha256(b'\xff'*backing_size).hexdigest()):
         raise ProtocolError('shared Chromium focus paint did not start on opaque white')
     try:
         raw = base64.b64decode(encoded,validate=True)
@@ -601,7 +612,7 @@ def _observed_focus_prefix(spec, row):
         raise ProtocolError('invalid RGB8 Chromium focus replay') from exc
     if len(raw)!=3*width*height:
         raise ProtocolError('Chromium focus replay omitted physical pixels')
-    return raw,width,height
+    return raw,width,height,inset
 
 
 def _observed_opacity_body(spec,fill):
@@ -682,9 +693,9 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
                 at=3*(py*width+px)
                 values=tuple(rgb[at:at+3]),values[1]
             if focus:
-                rgb,width,height = focus
+                rgb,width,height,inset = focus
                 px,py = x-int(spec[0])+2,y-int(spec[1])+2
-                if not (0<=px<width and 0<=py<height):
+                if not (inset<=px<width-inset and inset<=py<height-inset):
                     continue
                 at = 3*(py*width+px)
                 values = tuple(rgb[at:at+3]),values[1]
@@ -752,7 +763,8 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
         web_fill = layers[0][-2] if len(layers[0])==3 else {}
         source = web_fill.get('source',{})
         enclosed = bool(source.get('actual',{}).get('clips') and
-                        (source.get('opaque_outline_surface') or {}).get('popup_backdrop') is not None)
+                        ((source.get('opaque_outline_surface') or {}).get('popup_backdrop') is not None or
+                         ((source.get('focus_halo') or {}).get('focus_prefix') or {}).get('popup_backdrop') is not None))
         if (all(admissible(rows,side,enclosed) for rows,side in zip(layers,sides,strict=True)) and
                 (expected if encode is None else encode(expected))==observed):
             matches += 1

@@ -653,6 +653,17 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertEqual(separate['bounds'],draft_hint['actual']['bounds'])
         self.assertIn('gallery.select.virtual',draft_hint['owner_targets'])
         owner, = (row for row in draft_paint if row['actual'].get('editor',{}).get('focused'))
+        if sys.platform.startswith('linux'):
+            halo = owner['focus_halo']
+            prefix = halo['focus_prefix']
+            self.assertEqual((halo['layer_id'], prefix['popup_backdrop']),
+                             (draft_shadow['layer_id'],draft_popup['backend_node_id']))
+            self.assertEqual((halo['command'],prefix['backdrop_command'],prefix['last_command']),(51,50,54))
+            self.assertEqual((prefix['width'],prefix['height']),(336,36))
+            self.assertEqual(prefix['backdrop_sha256'],hashlib.sha256(b'\xff'*(332*32*4)).hexdigest())
+            body = base64.b64decode(prefix['rgb'],validate=True)
+            offset = 3*(2*336+5)
+            self.assertEqual(tuple(body[offset:offset+3]),(155,200,255))
         fragment, = (row for row in draft_paint if 'rtl_compositor_caret' in row)
         solid = fragment['rtl_compositor_caret']
         actual = fragment['actual']['text']
