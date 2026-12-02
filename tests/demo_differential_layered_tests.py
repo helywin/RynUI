@@ -180,10 +180,14 @@ class LayeredTests(unittest.TestCase):
         web = dict(ink,web_glyph_mask=support,outline_source=dict(actual_font_sha256='face',content='桌'),
                    groups=[('web',.25)])
         native = dict(ink,native_glyph_mask=support,groups=[('native',.25)],
+                      source={'actual': {'coverage_transfer': 2}},
                       glyph_source=(dict(content='桌面'),dict(byte_begin=0,byte_end=3,
                                                            atlas_source=dict(font=dict(sha256='face')))))
         sides = [dict(active=[white,glyph],coverages=[1,1],variable=[1]) for glyph in (web,native)]
         self.assertEqual(_quarter_opacity_black_ink(sides,3,7),((218,)*3,(217,)*3))
+        native['source']['actual']['coverage_transfer'] = 0
+        self.assertIsNone(_quarter_opacity_black_ink(sides,3,7))
+        native['source']['actual']['coverage_transfer'] = 2
         self.assertIsNone(_quarter_opacity_black_ink(sides,4,7))
         native['groups'] = [('native',.5)]
         self.assertIsNone(_quarter_opacity_black_ink(sides,3,7))

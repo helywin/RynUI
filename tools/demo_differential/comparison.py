@@ -2461,13 +2461,16 @@ def _quarter_opacity_black_ink(sides,x,y):
                 [opacity for _,opacity in glyph['groups'] if opacity!=1]!=[.25]):
             return None
     web,native = (side['active'][1] for side in sides)
+    if native['source']['actual'].get('coverage_transfer') != 2:
+        return None
     coverage = _paired_ink_coverage(web,native,x,y,'fontations-skia-a8')
     if not coverage:
         return None
-    # Compose the black glyph in its transparent group first. Chromium uses
-    # N32 integer modulation, while llvmpipe rounds each BGRA8 alpha write.
-    web_alpha = (224*(coverage+1)//256)//4
-    native_alpha = _vulkan_svg_alpha_code(_vulkan_svg_alpha_code(coverage,native['alpha']),.25)
+    # The black A8 glyph writes integer ink into both transparent groups.
+    # Their subsequent opacity writes use the platform's encoding.
+    ink = 224*(coverage+1)//256
+    web_alpha = ink//4
+    native_alpha = _vulkan_svg_alpha_code(ink,.25)
     return (255-web_alpha,)*3,(255-native_alpha,)*3
 
 
