@@ -569,18 +569,38 @@ async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale) {
   try {
     const {commandLog}=await cdp.send('LayerTree.snapshotCommandLog',{snapshotId});
     if (JSON.stringify(commandLog.slice(0,command+4))!==JSON.stringify(log.slice(0,command+4))) return null;
-    // Isolate the one shadow draw. The replay retains its transforms and
-    // knockout clip, and emits no earlier draws from the squashed layer.
-    const {dataURL}=await cdp.send('LayerTree.replaySnapshot',{snapshotId,scale,fromStep:command,toStep:command+1});
-    const prefix='data:image/png;base64,';
-    if (typeof dataURL!=='string' || !dataURL.startsWith(prefix) || dataURL.length>131072)
-      throw new Error('bounded Chromium halo snapshot unavailable');
-    const input={png:dataURL.slice(prefix.length),width,height,crop};
-    const rgb=await cdp.send('Runtime.evaluate',{
-      expression:`(${snapshotColorBytes.toString()})(${JSON.stringify(input)})`,awaitPromise:true,returnByValue:true});
-    if (rgb.exceptionDetails || typeof rgb.result?.value!=='string') throw new Error('Chromium halo replay could not be decoded');
-    return {source:'Chromium LayerTree.replaySnapshot',layer_id:layer.layerId,
-      command,bounds,radius,width:crop.width,height:crop.height,rgb:rgb.result.value};
+    // Keep the transforms/knockout clip but no earlier paint in the shared layer.
+    const replay=async (last,{from,opaque=true}={})=>{
+      const {dataURL}=await cdp.send('LayerTree.replaySnapshot',{snapshotId,scale,toStep:last,
+        ...(from===undefined?{}:{fromStep:from})});
+      const prefix='data:image/png;base64,';
+      const valid=typeof dataURL==='string' && dataURL.startsWith(prefix);
+      if (from===undefined && (!valid || dataURL.length>1048576)) return null;
+      if (!valid || (from!==undefined && dataURL.length>131072))
+        throw new Error('bounded Chromium focus snapshot unavailable');
+      const input={png:dataURL.slice(prefix.length),width,height,crop,opaque};
+      const rgb=await cdp.send('Runtime.evaluate',{
+        expression:`(${snapshotColorBytes.toString()})(${JSON.stringify(input)})`,awaitPromise:true,returnByValue:true});
+      if (rgb.exceptionDetails || typeof rgb.result?.value!=='string')
+        throw new Error('Chromium focus replay could not be decoded');
+      return rgb.result.value;
+    };
+    const source='Chromium LayerTree.replaySnapshot';
+    const result={source,layer_id:layer.layerId,command,bounds,radius,width:crop.width,height:crop.height,
+      rgb:await replay(command+1,{from:command})};
+    if (scale===1 && width<=1280 && height<=2048) {
+      const first=command-1,last=command+3;
+      // The shared root surface blends onto its existing white background.
+      // Replaying on transparency and flattening later changes RGB8 rounding.
+      const prior=await replay(first,{opaque:false});
+      const before=prior===null?null:Buffer.from(prior,'base64');
+      if (before?.length===4*crop.width*crop.height && before.every(value=>value===255)) {
+        const body=await replay(last);
+        if (body!==null) result.focus_prefix={source,last_command:last,width:crop.width,height:crop.height,rgb:body,
+          backdrop_command:first,backdrop_sha256:crypto.createHash('sha256').update(before).digest('hex')};
+      }
+    }
+    return result;
   } finally {
     await cdp.send('LayerTree.releaseSnapshot',{snapshotId});
   }

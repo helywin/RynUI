@@ -569,6 +569,16 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
             self.assertEqual(len(body),264*36*3)
             offset = 3*(35*264+132)
             self.assertEqual(tuple(body[offset:offset+3]),(230,244,255))
+            focus = halo['focus_prefix']
+            self.assertEqual((focus['source'],focus['last_command']),
+                             ('Chromium LayerTree.replaySnapshot',halo['command']+3))
+            self.assertEqual((focus['width'],focus['height']),(264,36))
+            self.assertEqual(focus['backdrop_command'],halo['command']-1)
+            self.assertEqual(focus['backdrop_sha256'],hashlib.sha256(b'\xff'*(264*36*4)).hexdigest())
+            focus_rgb = base64.b64decode(focus['rgb'],validate=True)
+            self.assertEqual(len(focus_rgb),264*36*3)
+            offset = 3*(4*264+260)
+            self.assertEqual(tuple(focus_rgb[offset:offset+3]),(112,173,255))
         dimmed_text = [row for row in opened if row['node_type'] == 3 and
                        'gallery.select.controlled-search' in row['owner_targets'] and
                        any(group['opacity'] == '0.25' for group in row['composition_group_path'])]

@@ -153,6 +153,15 @@ def _button_outline_stacks(rows, side, controls):
         yield (geometry,round(x*1.5),round(y*1.5)),stack
 
 
+def _focus_prefix_source(row):
+    source = row['source']
+    for key in ('hard_shadow_backdrop', 'focus_halo'):
+        evidence = source.get(key)
+        if isinstance(evidence, dict) and evidence.get('focus_prefix') is not None:
+            return evidence
+    return None
+
+
 def bind_button_outlines(pixels, inventories, controls, read_native):
     possible = {}
     for side,rows in zip(('web','native'),inventories,strict=True):
@@ -282,11 +291,10 @@ def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False, out
         spec = (x - dx, y - dy, w, h, radius, width, inset, spread, alpha, shadow_color, border_color,
                 (255, 255, 255), ox, oy, 0, split_border, False)
         yield (spec, dx, dy), layers
-        receipt = shadow['source'].get('hard_shadow_backdrop',{})
         if (dpr==1 and split_border and not translated and spread==2 and inset==1
                 and shadow_color==(5,145,255) and border_color==(22,119,255)
                 and alpha==struct.unpack('<f',struct.pack('<f',.1))[0]
-                and (side=='native' or isinstance(receipt,dict) and receipt.get('focus_prefix') is not None)):
+                and (side=='native' or _focus_prefix_source(shadow) is not None)):
             yield (spec + (0,1,False,False,False,False,True), dx, dy), layers
         geometry = (w,h,radius,True)
         if (translated and (ox,oy) == (0,2) and shadow_color == (0,)*3 and border_color == (217,)*3 and
@@ -556,18 +564,24 @@ def bind_hard_shadow_backdrops(web,native,root,binary,cache):
 
 
 def _observed_focus_prefix(spec, row):
-    source = row['source']
-    evidence = source['hard_shadow_backdrop']
-    prefix = evidence.get('focus_prefix')
+    evidence = _focus_prefix_source(row)
+    prefix = evidence['focus_prefix']
+    command = evidence.get('command')
+    kind = evidence.get('source')
+    direct = kind=='Chromium LayerTree.snapshotCommandLog' and type(command) is int and command==5
+    shared = kind=='Chromium LayerTree.replaySnapshot' and observed_focus_halo(row,1) is not None
     width,height = int(spec[2])+4,int(spec[3])+4
-    if (evidence.get('source')!='Chromium LayerTree.snapshotCommandLog' or evidence.get('command')!=5 or
-            evidence.get('bounds')!=source['actual']['bounds'] or evidence.get('radius')!=spec[4] or
+    if (not (direct or shared) or
+            evidence.get('bounds')!=row['source']['actual']['bounds'] or evidence.get('radius')!=spec[4] or
             not isinstance(evidence.get('layer_id'),str) or not evidence['layer_id'].isdigit() or
             not isinstance(prefix,dict) or prefix.get('source')!='Chromium LayerTree.replaySnapshot' or
-            prefix.get('last_command')!=8 or (prefix.get('width'),prefix.get('height'))!=(width,height) or
+            prefix.get('last_command')!=command+3 or (prefix.get('width'),prefix.get('height'))!=(width,height) or
             not 0<width<=512 or not 0<height<=128 or not isinstance(encoded:=prefix.get('rgb'),str) or
             len(encoded)!=4*((3*width*height+2)//3)):
         raise ProtocolError('Chromium focus paint differs from its replay aperture')
+    if shared and (prefix.get('backdrop_command')!=command-1 or
+                   prefix.get('backdrop_sha256')!=hashlib.sha256(b'\xff'*(4*width*height)).hexdigest()):
+        raise ProtocolError('shared Chromium focus paint did not start on opaque white')
     try:
         raw = base64.b64decode(encoded,validate=True)
     except ValueError as exc:

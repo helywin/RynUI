@@ -1,5 +1,6 @@
 """Controls for source-bound rounded edges outside the analytic diagonal."""
 import base64
+import hashlib
 from copy import deepcopy
 from pathlib import Path
 import struct
@@ -474,6 +475,24 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         sides = [dict(active=list(rows)) for rows in (web,native)]
         self.assertEqual(verified_blend(bind(),0,132,1,sides,expected),expected[0])
         self.assertIsNone(verified_blend(bind(),0,132,1,sides,((157,201,255),expected[1])))
+        evidence = web[0]['source'].pop('hard_shadow_backdrop')
+        halo = bytearray(b'\xff'*(264*36*3))
+        halo[:3] = bytes((230,244,255))
+        evidence.update(source='Chromium LayerTree.replaySnapshot', command=25, width=264, height=36,
+                        rgb=base64.b64encode(halo).decode('ascii'))
+        web[0]['source']['focus_halo'] = evidence
+        web[0]['clips'] = []
+        white_hash = hashlib.sha256(b'\xff'*(264*36*4)).hexdigest()
+        packet.update(last_command=28,backdrop_command=24,backdrop_sha256=white_hash)
+        self.assertEqual(verified_blend(bind(),0,132,1,sides,expected),expected[0])
+        packet['backdrop_sha256'] = '0'*64
+        with self.assertRaises(ProtocolError):
+            bind()
+        packet['backdrop_sha256'] = white_hash
+        packet['last_command'] = 27
+        with self.assertRaises(ProtocolError):
+            bind()
+        packet['last_command'] = 28
         packet['width'] = 263
         with self.assertRaises(ProtocolError):
             bind()
