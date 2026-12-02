@@ -282,6 +282,17 @@ def coverage_metrics(reference, native, size, *, full_contrast_rgb8=False, thin_
            for plane in (reference, native) for v in plane):
         raise ProtocolError('coverage must be validated before integration; no implicit clamp')
     mass = [sum(plane) for plane in (reference, native)]
+    if reference == native:
+        # The marching-squares grid is padded with zero, so an identical
+        # plane has a contour exactly when a sample reaches the active level.
+        peak = max(reference)
+        has_contour = (peak >= .5 or (full_contrast_rgb8 and 127/255 in reference) or
+                       (thin_ink and peak >= .25))
+        return {'required_ink_present': all(v > 0 for v in mass),
+                'coverage_mass_relative_error': 0.0 if mass[0] else None,
+                'contour_distance_px': 0.0 if has_contour else None,
+                'projection_relative_error': 0.0, 'coverage_local_relative_error': 0.0,
+                'reference_mass': mass[0], 'native_mass': mass[1]}
     local = ([yy*width+xx for yy in range(y, min(y+2,height)) for xx in range(x,min(x+2,width))]
              for y in range(0,height,2) for x in range(0,width,2))
     contours = [_coverage_segments(plane,size,full_contrast_rgb8,.5) for plane in (reference,native)]

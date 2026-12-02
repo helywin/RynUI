@@ -21,6 +21,21 @@ def pixels(width, height, points):
 
 
 class RegionTests(unittest.TestCase):
+    def test_equal_coverage_uses_the_same_contour_and_presence_contract(self):
+        for sample,contrast,thin,contour in ((0,False,False,None),(.249,False,True,None),
+                                             (.25,False,True,0),(.4985,True,False,None),
+                                             (127/255,True,False,0),(.5,False,False,0)):
+            with self.subTest(sample=sample,contrast=contrast,thin=thin):
+                # Mixed sequence types take the general contour calculation.
+                plane = [0,sample,0,sample]
+                kwargs = dict(full_contrast_rgb8=contrast,thin_ink=thin)
+                same = coverage_metrics(plane,plane.copy(),(2,2),**kwargs)
+                self.assertEqual(same,coverage_metrics(plane,tuple(plane),(2,2),**kwargs))
+                self.assertEqual(same['contour_distance_px'],contour)
+                self.assertEqual(same['required_ink_present'],sample>0)
+        with self.assertRaises(ProtocolError):
+            coverage_metrics([1.01],[1.01],(1,1))
+
     def test_culled_native_run_preserves_measured_groups_without_fabricating_ink(self):
         group = dict(byte_begin=0, byte_end=3, advance=14, line=0, boxes=[])
         text = dict(content='眀', bounds=rectangle(y=30), content_clip=rectangle(height=30),
