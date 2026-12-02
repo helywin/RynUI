@@ -1318,29 +1318,31 @@ def _encoded_white_popup(sides, observed, x, y, blend_pixels=None):
             return None
         variable_backdrop |= variable[0]<first
         prefixes.append(dict(active=rows[:first],coverages=coverages[:first]))
-    white = (255,)*3
+    white = ((255,)*3,)*2
+    chip = ((240,)*3,)*2
     if variable_backdrop:
-        chip = all(_solid_chip_backdrop(side['active'],x,y) for side in prefixes)
-        if not chip and not blend_pixels:
+        if all(_solid_chip_backdrop(side['active'],x,y) for side in prefixes):
+            expected = _encoded_popup_edge(sides,group,x,y,chip)
+            return observed[0] if expected==observed else None
+        if not blend_pixels or (x,y) not in blend_pixels:
             return None
     else:
-        backdrops = [_isolated_shadow_backdrop(side['active'],side['coverages']) for side in prefixes]
-        chip = backdrops == [(240,)*3]*2
-        if not chip and backdrops != [white]*2:
+        backdrops = tuple(_isolated_shadow_backdrop(side['active'],side['coverages']) for side in prefixes)
+        if backdrops==chip:
+            expected = _encoded_popup_edge(sides,group,x,y,backdrops)
+            return observed[0] if expected==observed else None
+        if backdrops!=white:
             return None
-    if chip:
-        expected = _encoded_popup_over_chip(sides, group, x, y)
-        return observed[0] if expected == observed else None
-    for rgb,witness in zip(observed,witnesses,strict=True):
-        contrast = _shadow_alpha_at(witness, x, y)
-        if contrast is None or rgb != (255-contrast,)*3:
-            return None
-    if variable_backdrop:
-        # A rounded outline can provisionally intersect this aperture even
-        # though both independent source rasters leave the backdrop white.
-        return verified_blend(blend_pixels,x,y,1,prefixes,observed,
-                              encode=lambda colors: observed if colors==(white,white) else None)
-    return observed[0]
+    contrasts = tuple(_shadow_alpha_at(witness,x,y) for witness in witnesses)
+    on_white = tuple((255-code,)*3 for code in contrasts) if None not in contrasts else None
+    if not variable_backdrop:
+        return observed[0] if on_white==observed else None
+
+    # Compose over the independent raster of the exact lower source order.
+    def encode(backdrops):
+        return on_white if backdrops==white else _encoded_popup_edge(sides,group,x,y,backdrops)
+
+    return verified_blend(blend_pixels,x,y,1,prefixes,observed,encode=encode)
 
 
 def _solid_chip_backdrop(rows, x, y):
@@ -1353,7 +1355,7 @@ def _solid_chip_backdrop(rows, x, y):
             all(row['kind']=='fill' and row['color']==(1,)*3 for row in rows[:-1]))
 
 
-def _encoded_popup_over_chip(sides, group, x, y):
+def _encoded_popup_edge(sides, group, x, y, backdrops):
     web, native = (side['active'] for side in sides)
     edges = web[-1].get('locked_edge_witness')
     native_edges = native[-1].get('locked_edge_witness')
@@ -1371,15 +1373,14 @@ def _encoded_popup_over_chip(sides, group, x, y):
     fill = round(255 * coverage)
     if contrast is None or contrast+fill > 255:
         return None
-    backdrop = (240,)*3
-    shadowed = _replay_native_black_shadows(backdrop, *sources, x, y)
+    shadowed = _replay_native_black_shadows(backdrops[1], *sources, x, y)
     if shadowed is None:
         return None
     # On white the stored contrast is (group alpha minus its premultiplied
     # white fill). Recover that alpha using the independently witnessed edge.
-    web_code = fill + 240*(256-contrast-fill)//256
-    native_code = (255*fill + shadowed[0]*(255-fill) + 127)//255
-    return (web_code,)*3,(native_code,)*3
+    web_codes = tuple(fill + code*(256-contrast-fill)//256 for code in backdrops[0])
+    native_codes = tuple((255*fill + code*(255-fill) + 127)//255 for code in shadowed)
+    return web_codes,native_codes
 
 
 def _covers_pixel(clip, x, y, dpr=1):
