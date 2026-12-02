@@ -1452,8 +1452,9 @@ def _encoded_plain_tint_edge(sides,observed,x,y,*,dpr=1):
     if observed[0]==observed[1] or any(not side['active'] or side['variable']!=[len(side['active'])-1] for side in sides):
         return None
     alpha = sides[0]['active'][-1]['alpha']
-    admits_tag = dpr==1.5 and struct.pack('<f',alpha)==struct.pack('<f',.06)
-    return observed[0] if _locked_black_tint_edge_codes(sides,x,y,.06 if admits_tag else .04,dpr=dpr)==observed else None
+    if struct.pack('<f',alpha) not in (struct.pack('<f',.04),struct.pack('<f',.06)):
+        return None
+    return observed[0] if _locked_black_tint_edge_codes(sides,x,y,alpha,dpr=dpr)==observed else None
 
 
 def _straight_border_aperture(row, x, y, *, web, dpr, partial=False):

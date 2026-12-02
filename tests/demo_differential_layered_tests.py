@@ -847,6 +847,17 @@ class LayeredTests(unittest.TestCase):
             (side,dict(side,active=[white,dict(tint,alpha=.06)])),expected,3,4))
         self.assertIsNone(_encoded_plain_tint_edge((side,dict(side,variable=[0,1])),expected,3,4))
 
+    def test_select_tag_tint_edge_uses_shared_mask_at_integral_dpr(self):
+        white = dict(color=(1.,)*3)
+        tint = dict(alpha=.06, clips=[], locked_tint_edge_witness=({(3,4):201/255},(0,0)))
+        sides = tuple(dict(active=[white,dict(tint)], variable=[1]) for _ in range(2))
+        observed = ((244,)*3,(243,)*3)
+        self.assertEqual(_encoded_plain_tint_edge(sides,observed,3,4),observed[0])
+        for i in range(2):
+            erased = list(observed)
+            erased[i] = (255,)*3
+            self.assertIsNone(_encoded_plain_tint_edge(sides,tuple(erased),3,4))
+
     def test_glyph_rounding_requires_identical_witnesses_and_exposed_ink(self):
         source=dict(font=dict(sha256='font',face_index=0,logical_pixel_size=14),display_scale=1,
                     phase=0,padding=0,bearing_x=0,bearing_y=0,coverage_width=1,coverage_height=1)
