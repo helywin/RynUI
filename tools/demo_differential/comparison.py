@@ -2483,6 +2483,33 @@ def _encoded_shadow_over_quarter_opacity_ink(sides,observed,x,y):
     return None
 
 
+def _placeholder_caret_rgb8(sides, x, y):
+    web, native = (side['active'] for side in sides)
+    if (tuple(row['kind'] for row in web)!=('fill','caret','glyph') or
+            tuple(row['kind'] for row in native)!=('fill','glyph','caret')):
+        return None
+    web_fill, web_caret, web_glyph = web
+    native_fill, native_glyph, native_caret = native
+    if (web_caret['bounds']!=native_caret['bounds'] or web_caret['bounds']['width']!=1 or
+            web_caret['alpha']!=224/255 or struct.pack('<f', native_caret['alpha'])!=struct.pack('<f', .88)):
+        return None
+    for side, fill, caret, glyph in ((sides[0], web_fill, web_caret, web_glyph),
+                                     (sides[1], native_fill, native_caret, native_glyph)):
+        if (fill['color']!=(1,)*3 or not opaque_pixel_fill(fill,side['coverages'][0],x,y,1,rounded_core=True) or
+                glyph.get('formal_svg') or glyph['alpha']!=.25 or not caret.get('caret_paint_bounds') or
+                not _covers_pixel(caret['bounds'], x, y) or any(
+                    row['color']!=(0,)*3 or row['opacity']!=1 or any(opacity!=1 for _,opacity in row['groups']) or
+                    any(not _covers_pixel(clip,x,y) for clip in row['clips']) for row in (caret,glyph))):
+            return None
+    coverage = _paired_ink_coverage(web_glyph, native_glyph, x, y, 'fontations-skia-a8')
+    if not coverage:
+        return None
+    # The black A8 glyph shader uses the same integral ink as Chromium.
+    # The caret and glyph are written in opposite orders on the two sides.
+    ink = 64*(coverage+1)//256
+    return (31*(256-ink)//256,)*3, ((31*(255-ink)+127)//255,)*3
+
+
 def _witnessed_glyph_rounding(sides,basis,observations,priors,point,dpr):
     """Resolve RGB8 rounding only where both captured glyph sources agree."""
     if basis.get('rank')!=1 or not priors or not priors.get('scenario_masks'):
@@ -3506,6 +3533,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         if software_vulkan_rgb8 and a!=b and _white_backing_svg_codes(sides,x,y)==(a,b):
             b=a
         if software_vulkan_rgb8 and dpr==1 and a!=b and _quarter_opacity_black_ink(sides,x,y)==(a,b):
+            b=a
+        if software_vulkan_rgb8 and dpr==1 and a!=b and _placeholder_caret_rgb8(sides,x,y)==(a,b):
             b=a
         if opacity_surfaces and (split_shape_rgb8 or d3d12_opacity_ink) and sides[0]['variable']:
             web_ink=sides[0]['active'][-1]

@@ -1105,6 +1105,30 @@ class LayeredTests(unittest.TestCase):
         native_shadow['native_shadow_clip_chain'] = [box(12.5, 7, 2, 2)]
         self.assertIsNone(_encoded_shadow_over_svg(sides, observed, 12, 7))
 
+    def test_placeholder_caret_compares_the_two_actual_source_orders(self):
+        from demo_differential.comparison import _placeholder_caret_rgb8
+
+        support = GlyphWitness(0, -1, 1, 1, bytes((6,))), 12, 8
+        common = dict(opacity=1, groups=[], clips=[])
+        fill = dict(common, kind='fill', color=(1,)*3, alpha=1, bounds=box(8, 4, 14, 16), radii=0)
+        caret = dict(common, kind='caret', color=(0,)*3, bounds=box(12, 4, 1, 10), caret_paint_bounds=True)
+        web_caret = dict(caret, alpha=224/255)
+        native_caret = dict(caret, alpha=.88)
+        glyph = dict(common, kind='glyph', color=(0,)*3, alpha=.25)
+        web_ink = dict(glyph, web_glyph_mask=support, outline_source=dict(content='输', actual_font_sha256='font'))
+        native_ink = dict(glyph, native_glyph_mask=support,
+                          glyph_source=(dict(content='输'), dict(byte_begin=0, byte_end=3,
+                                             atlas_source=dict(font=dict(sha256='font')))))
+        sides = [dict(active=[fill, web_caret, web_ink], coverages=[1, 1, 1]),
+                 dict(active=[fill, native_ink, native_caret], coverages=[1, 1, 1])]
+        self.assertEqual(_placeholder_caret_rgb8(sides, 12, 7), ((30,)*3, (31,)*3))
+        self.assertIsNone(_placeholder_caret_rgb8(sides, 13, 7))
+        native_caret['clips'] = [box(12.5, 4, 2, 10)]
+        self.assertIsNone(_placeholder_caret_rgb8(sides, 12, 7))
+        native_caret['clips'] = []
+        sides[1]['active'][1:] = [native_caret, native_ink]
+        self.assertIsNone(_placeholder_caret_rgb8(sides, 12, 7))
+
     def test_shadow_over_root_glyph_requires_matching_placed_ink_and_encoded_pixels(self):
         from demo_differential.comparison import _encoded_shadow_over_root_glyph
 
