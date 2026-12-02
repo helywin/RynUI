@@ -2491,7 +2491,8 @@ def _placeholder_caret_rgb8(sides, x, y):
     web_fill, web_caret, web_glyph = web
     native_fill, native_glyph, native_caret = native
     if (web_caret['bounds']!=native_caret['bounds'] or web_caret['bounds']['width']!=1 or
-            web_caret['alpha']!=224/255 or struct.pack('<f', native_caret['alpha'])!=struct.pack('<f', .88)):
+            web_caret['alpha']!=224/255 or struct.pack('<f', native_caret['alpha'])!=struct.pack('<f', .88) or
+            native_glyph['source']['actual'].get('coverage_transfer')!=2):
         return None
     for side, fill, caret, glyph in ((sides[0], web_fill, web_caret, web_glyph),
                                      (sides[1], native_fill, native_caret, native_glyph)):
@@ -2758,13 +2759,15 @@ def _encoded_shadow_over_root_glyph(sides, observed, x, y):
     if any(len(prefix['active']) != 1 for prefix in prefixes):
         return None
     web, native = glyphs
+    if native['source']['actual'].get('coverage_transfer') != 2:
+        return None
     coverage = _paired_ink_coverage(web, native, x, y, 'fontations-skia-a8')
     if not coverage:
         return None
-    # The calibrated white canvas supplies the backing for both glyph writes.
-    web_alpha = 224*(coverage+1)//256
-    native_alpha = _vulkan_svg_alpha_code(coverage, native['alpha'])
-    expected = encode(((255-web_alpha,)*3, (255-native_alpha,)*3))
+    # The Fontations gamma-transfer path writes the same integer black ink as
+    # Chromium. The calibrated white canvas supplies the backing on both sides.
+    ink = 224*(coverage+1)//256
+    expected = encode(((255-ink,)*3,)*2)
     return _witnessed_shadowed_ink(prefixes, encode, expected, observed)
 
 

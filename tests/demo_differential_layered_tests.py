@@ -1117,12 +1117,16 @@ class LayeredTests(unittest.TestCase):
         glyph = dict(common, kind='glyph', color=(0,)*3, alpha=.25)
         web_ink = dict(glyph, web_glyph_mask=support, outline_source=dict(content='输', actual_font_sha256='font'))
         native_ink = dict(glyph, native_glyph_mask=support,
+                          source=dict(actual=dict(coverage_transfer=2)),
                           glyph_source=(dict(content='输'), dict(byte_begin=0, byte_end=3,
                                              atlas_source=dict(font=dict(sha256='font')))))
         sides = [dict(active=[fill, web_caret, web_ink], coverages=[1, 1, 1]),
                  dict(active=[fill, native_ink, native_caret], coverages=[1, 1, 1])]
         self.assertEqual(_placeholder_caret_rgb8(sides, 12, 7), ((30,)*3, (31,)*3))
         self.assertIsNone(_placeholder_caret_rgb8(sides, 13, 7))
+        native_ink['source']['actual']['coverage_transfer'] = 0
+        self.assertIsNone(_placeholder_caret_rgb8(sides, 12, 7))
+        native_ink['source']['actual']['coverage_transfer'] = 2
         native_caret['clips'] = [box(12.5, 4, 2, 10)]
         self.assertIsNone(_placeholder_caret_rgb8(sides, 12, 7))
         native_caret['clips'] = []
@@ -1136,6 +1140,7 @@ class LayeredTests(unittest.TestCase):
         glyph = dict(kind='glyph', color=(0, 0, 0), alpha=.88, opacity=1, groups=[], clips=[])
         web = dict(glyph, web_glyph_mask=support, outline_source=dict(content='可', actual_font_sha256='font'))
         native = dict(glyph, identity='submitted-glyph', native_glyph_mask=support,
+                      source=dict(actual=dict(coverage_transfer=2)),
                       glyph_source=(dict(content='可'), dict(byte_begin=0, byte_end=3,
                                          atlas_source=dict(font=dict(sha256='font')))))
         group = (object(), 2, (bytes((8,)), 1, 1, (12, 7)))
@@ -1148,6 +1153,9 @@ class LayeredTests(unittest.TestCase):
         witness = _encoded_shadow_over_root_glyph
 
         self.assertEqual(witness(sides, observed, 12, 7), (observed[0], 'submitted-glyph'))
+        native['source']['actual']['coverage_transfer'] = 0
+        self.assertIsNone(witness(sides, observed, 12, 7))
+        native['source']['actual']['coverage_transfer'] = 2
         self.assertIsNone(witness(sides, ((247,)*3, observed[1]), 12, 7))
         self.assertIsNone(witness(sides, (observed[0], (240,)*3), 12, 7))
         self.assertIsNone(witness(sides, observed, 12, 8))
