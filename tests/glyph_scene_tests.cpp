@@ -231,6 +231,33 @@ void test_physical_phase_midpoints() {
     }
 }
 
+void test_physical_phase_preserves_fraction_after_origin_offset() {
+    using ryn::font::GlyphRasterPhase;
+
+    Fixture fixture(1.5F);
+    const String content = u8"o";
+    const auto shaped = fixture.text_engine.shape(content.view(), fixture.chain);
+    require(shaped && shaped.text.glyphs.size() == 1, "phase offset fixture did not shape a glyph");
+    const auto measured = fixture.text_engine.measure(shaped.text, {1280.0F, std::numeric_limits<float>::infinity()});
+    require(static_cast<bool>(measured), "phase offset fixture did not measure its glyph");
+
+    const float before_midpoint = std::nextafter(110.25F, 0.0F);
+    for (const float origin : {12.0F, 356.0F}) {
+        ryn::graphics::GlyphAtlas atlas;
+        ryn::graphics::GlyphScene scene;
+        ryn::graphics::GlyphPlacement placement{
+            {origin - shaped.text.glyphs.front().offset_x, 20.0F},
+            {1280.0F, 180.0F},
+            {0.0F, 0.0F, 1280.0F, 180.0F},
+        };
+        placement.translation_pixels.x = before_midpoint;
+        const auto result = scene.append_text(*fixture.fonts, atlas, shaped.text, measured.measurement, placement);
+        require(result && result.primitive.instances.count == 1, "phase offset fixture did not retain its glyph");
+        require(atlas.entries().front().key.phase == GlyphRasterPhase::quarter,
+                "an integral physical origin shift changed the glyph phase before its midpoint");
+    }
+}
+
 void test_instance_layout_and_text_positioning() {
     constexpr std::array expected_bindings{
         ryn::detail::GlyphAttributeBinding{0, ryn::detail::GlyphAttributeFormat::float4, 0},
@@ -461,6 +488,7 @@ int main() {
         test_physical_phase_scale_and_size_matrix();
         test_stationary_svg_snaps_layout_before_density();
         test_physical_phase_midpoints();
+        test_physical_phase_preserves_fraction_after_origin_offset();
         test_dirty_ranges_remain_layered_and_sparse();
         test_out_of_order_glyph_ranges_and_shifted_suffix();
         test_full_retry_after_batch_submit_failure();

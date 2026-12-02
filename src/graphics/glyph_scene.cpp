@@ -32,12 +32,12 @@ struct QuantizedPhysicalOrigin final {
     font::GlyphRasterPhase phase{font::GlyphRasterPhase::zero};
 };
 
-[[nodiscard]] QuantizedPhysicalOrigin quantize_physical_origin(float value, bool round_to_pixel) noexcept {
+[[nodiscard]] QuantizedPhysicalOrigin quantize_physical_origin(double value, bool round_to_pixel) noexcept {
     if (round_to_pixel) {
-        return {std::round(value), font::GlyphRasterPhase::zero};
+        return {static_cast<float>(std::round(value)), font::GlyphRasterPhase::zero};
     }
     // Select the physical phase after adding a half-sample to the position.
-    const auto position = static_cast<float>(std::floor(static_cast<double>(value) * 4.0 + 0.5) * 0.25);
+    const auto position = static_cast<float>(std::floor(value * 4.0 + 0.5) * 0.25);
     const float integer_position = std::floor(position);
     auto phase_index = static_cast<std::uint8_t>(std::lround((position - integer_position) * 4.0F));
     if (phase_index == 4) {
@@ -118,8 +118,9 @@ void validate_placement(const GlyphPlacement& placement) {
                 return pending;
             }
             const float display_scale = metrics.metrics.display_scale;
-            const float baseline_x =
-                placement.origin_pixels.x + pen_x + glyph.offset_x + placement.translation_pixels.x;
+            // Retain the fractional advance through the physical phase selection.
+            const double baseline_x = static_cast<double>(placement.origin_pixels.x) + pen_x + glyph.offset_x +
+                                      placement.translation_pixels.x;
             const float baseline_y =
                 placement.origin_pixels.y + line.baseline - glyph.offset_y + placement.translation_pixels.y;
             const bool svg = fonts.uses_svg_glyph(glyph.font, glyph.glyph_id);
@@ -129,8 +130,7 @@ void validate_placement(const GlyphPlacement& placement) {
             const bool static_svg = svg && placement.snap_static_svg;
             // Snap in layout coordinates before applying density; a stationary
             // viewBox can still have a fractional position in physical pixels.
-            const float x =
-                static_svg ? static_cast<float>(std::floor(static_cast<double>(baseline_x) + .5)) : baseline_x;
+            const double x = static_svg ? std::floor(baseline_x + .5) : baseline_x;
             const float y = static_svg ? static_cast<float>(std::floor(static_cast<double>(origin_y) + .5)) : origin_y;
             const auto physical_x = quantize_physical_origin(x * display_scale, metrics.metrics.snaps_horizontal);
             const auto physical_y = quantize_physical_origin(y * display_scale, !svg);
