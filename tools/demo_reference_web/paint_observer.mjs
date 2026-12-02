@@ -377,7 +377,7 @@ const sides=['top','right','bottom','left'];
 const corners=['top-left','top-right','bottom-right','bottom-left'];
 const skCorners=['upperLeftRadius','upperRightRadius','lowerRightRadius','lowerLeftRadius'];
 
-function opaqueOutlineGeometry(node, dpr) {
+function opaqueOutlineGeometry(node, dpr, enclosed=false) {
   const style=node.style;
   const bounds=node.actual.bounds;
   const borderColor=style['border-left-color'];
@@ -385,7 +385,7 @@ function opaqueOutlineGeometry(node, dpr) {
   const shadow=style['box-shadow']==='rgba(0, 0, 0, 0.02) 0px 2px 0px 0px' && (dpr===1 || blue);
   if (node.node_type!==1 || style['background-color']!=='rgb(255, 255, 255)' || style['background-image']!=='none' ||
       (!shadow && style['box-shadow']!=='none') || style.opacity!=='1' || style.transform!=='none' ||
-      style['mix-blend-mode']!=='normal' || style.filter!=='none' || node.actual.clips.length ||
+      style['mix-blend-mode']!=='normal' || style.filter!=='none' || (!enclosed && node.actual.clips.length) ||
       node.composition_group_path.some(group=>group.opacity!=='1')) return null;
   if ((blue && (!shadow || ![bounds.x,bounds.y,bounds.width,bounds.height].every(v=>Number.isInteger(v*dpr)))) ||
       (!blue && borderColor!=='rgb(217, 217, 217)')) return null;
@@ -417,6 +417,18 @@ function paintSpace(log,layer) {
     [translate.params.dx,translate.params.dy].every(Number.isInteger))?{start:3,depth:1,...translate.params}:null;
 }
 
+function shadowedOutlineAt(log,index,box,radius,matchOutline) {
+  const [start,clip,saved,shift,draw,restored,end]=log.slice(index,index+7);
+  const roundRect=(rect,inset)=>rectMatches(rect,box,inset) && rect.type==='Simple' &&
+    skCorners.every(corner=>rect[corner]?.xRadius===radius-inset && rect[corner]?.yRadius===radius-inset);
+  return start?.method==='save' && clip?.method==='clipRRect' && clip.params['SkRegion::Op']==='kDifference_Op' &&
+    clip.params.softClipEdgeStyle===true && roundRect(clip.params.rrect,1) &&
+    saved?.method==='save' && shift?.method==='translate' && shift.params.dx===0 && shift.params.dy===2 &&
+    draw?.method==='drawRRect' && roundRect(draw.params.rrect,0) &&
+    draw.params.paint?.color==='#FF000000' && draw.params.paint.styleName==='Fill' &&
+    restored?.method==='restore' && end?.method==='restore' ? matchOutline(log,index+7,box) : null;
+}
+
 function shadowedOutlineCommand(log, layer, bounds, radius, matchOutline) {
   const space=paintSpace(log,layer);
   if (!space) return null;
@@ -424,8 +436,6 @@ function shadowedOutlineCommand(log, layer, bounds, radius, matchOutline) {
   const left=bounds.x-layer.transform[12]-space.dx;
   const top=bounds.y-layer.transform[13]-space.dy;
   const box={left,top,right:left+bounds.width,bottom:top+bounds.height};
-  const roundRect=(rect,inset)=>rectMatches(rect,box,inset) && rect.type==='Simple' &&
-    skCorners.every(corner=>rect[corner]?.xRadius===radius-inset && rect[corner]?.yRadius===radius-inset);
   let depth=space.depth;
   let match=null;
   for (let index=space.start;index<log.length;index++) {
@@ -435,18 +445,10 @@ function shadowedOutlineCommand(log, layer, bounds, radius, matchOutline) {
       if (['clipRect','clipRRect','clipPath','translate','setMatrix','scale','concat','concat44','setM44'].includes(method))
         return null;
       if (method==='save') {
-        const [clip,saved,shift,draw,restored,end]=log.slice(index+1,index+7);
-        if (clip?.method==='clipRRect' && clip.params['SkRegion::Op']==='kDifference_Op' &&
-            clip.params.softClipEdgeStyle===true && roundRect(clip.params.rrect,1) &&
-            saved?.method==='save' && shift?.method==='translate' && shift.params.dx===0 && shift.params.dy===2 &&
-            draw?.method==='drawRRect' && roundRect(draw.params.rrect,0) &&
-            draw.params.paint?.color==='#FF000000' && draw.params.paint.styleName==='Fill' &&
-            restored?.method==='restore' && end?.method==='restore') {
-          const command=matchOutline(log,index+7,box);
-          if (command!==null) {
-            if (match!==null) return null;
-            match=command;
-          }
+        const command=shadowedOutlineAt(log,index,box,radius,matchOutline);
+        if (command!==null) {
+          if (match!==null) return null;
+          match=command;
         }
       }
     }
@@ -456,10 +458,9 @@ function shadowedOutlineCommand(log, layer, bounds, radius, matchOutline) {
   return match;
 }
 
-async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometry) {
-  const bounds=node.actual.bounds;
+function outlineDrawMatcher(geometry) {
   const blue=geometry.color[0]===64;
-  function matchShape(log,index,expected) {
+  return (log,index,expected)=>{
     const centered=geometry.radius-.5;
     const equalRoundRect=(command,color,style,width)=>command?.method==='drawRRect' &&
       rectMatches(command.params.rrect,expected,.5) && command.params.rrect.type==='Simple' &&
@@ -469,7 +470,13 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
       normalSourceOver(command.params.paint);
     return equalRoundRect(log[index],'#FFFFFFFF','Fill',0) &&
       equalRoundRect(log[index+1],blue?'#FF4096FF':'#FFD9D9D9','Stroke',1) ? index+1 : null;
-  }
+  };
+}
+
+async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometry) {
+  const bounds=node.actual.bounds;
+  const blue=geometry.color[0]===64;
+  const matchShape=outlineDrawMatcher(geometry);
   const matches=[];
   const aperture={...bounds,height:bounds.height+(geometry.shadow?2:0)};
   const layers=blue?rootCompositorSurfaces(compositorLayers).filter(layer=>layer.rootSurface):compositorLayers;
@@ -506,6 +513,61 @@ async function snapshotColorBytes({png,width,height,crop,opaque=true}) {
   for (let i=0;i<rgba.length;i+=4) bytestr+=opaque?String.fromCharCode(rgba[i],rgba[i+1],rgba[i+2]):
     String.fromCharCode(rgba[i],rgba[i+1],rgba[i+2],rgba[i+3]);
   return btoa(bytestr);
+}
+
+async function observePopupOutline(cdp,node,popup,layer,logByLayer,geometry) {
+  const bounds=node.actual.bounds;
+  const receipt=popup.isolated_shadow_group;
+  const [clip]=node.actual.clips;
+  if (clip.clip_path!=='none' || clip.transform!=='none' ||
+      Object.keys(bounds).some(key=>clip.bounds[key]!==receipt.bounds[key]) ||
+      layer.width>768 || layer.height>384 || layer.transform?.length!==16) return null;
+  const clipBox=receipt.bounds,radius=receipt.radius;
+  const x=bounds.x-layer.transform[12],y=bounds.y-layer.transform[13];
+  const crop={x,y,width:bounds.width,height:bounds.height+2};
+  if (!Object.values(crop).every(Number.isInteger) || x<0 || y<0 ||
+      x+crop.width>layer.width || y+crop.height>layer.height) return null;
+  // The parent's AA clip must fully contain the button's source aperture.
+  const roundedInside=(xx,yy)=>Math.hypot(Math.max(clipBox.x+radius-xx,xx-(clipBox.x+clipBox.width-radius),0),
+    Math.max(clipBox.y+radius-yy,yy-(clipBox.y+clipBox.height-radius),0))<=radius-.5;
+  if (![bounds.x,bounds.x+bounds.width].every(xx=>
+      [bounds.y,bounds.y+crop.height].every(yy=>roundedInside(xx,yy)))) return null;
+  const log=await compositorCommands(cdp,layer,logByLayer);
+  const space=paintSpace(log,layer),white=receipt.white_fill_command;
+  const body=log[white+2];
+  if (!space || log[white+1]?.method!=='save' || body?.method!=='clipRRect' ||
+      body.params['SkRegion::Op']!=='kIntersect_Op' || body.params.softClipEdgeStyle!==true ||
+      JSON.stringify(body.params.rrect)!==JSON.stringify(log[white].params.rrect)) return null;
+  const first=white+3,start=first+(log[first]?.method==='drawTextBlob'?1:0);
+  const left=x-space.dx,top=y-space.dy;
+  const box={left,top,right:left+bounds.width,bottom:top+bounds.height};
+  const command=shadowedOutlineAt(log,start,box,geometry.radius,outlineDrawMatcher(geometry));
+  if (command===null) return null;
+  const {snapshotId}=await cdp.send('LayerTree.makeSnapshot',{layerId:layer.layerId});
+  try {
+    const {commandLog}=await cdp.send('LayerTree.snapshotCommandLog',{snapshotId});
+    if (JSON.stringify(commandLog.slice(0,command+1))!==JSON.stringify(log.slice(0,command+1))) return null;
+    const replay=async (last,opaque)=>{
+      const {dataURL}=await cdp.send('LayerTree.replaySnapshot',{snapshotId,scale:1,toStep:last});
+      const prefix='data:image/png;base64,';
+      if (typeof dataURL!=='string' || !dataURL.startsWith(prefix) || dataURL.length>131072) return null;
+      const input={png:dataURL.slice(prefix.length),width:layer.width,height:layer.height,crop,opaque};
+      const sample=await cdp.send('Runtime.evaluate',{
+        expression:`(${snapshotColorBytes.toString()})(${JSON.stringify(input)})`,awaitPromise:true,returnByValue:true});
+      return !sample.exceptionDetails && typeof sample.result?.value==='string' ? sample.result.value : null;
+    };
+    const prior=await replay(start-1,false);
+    if (prior===null) return null;
+    const before=Buffer.from(prior,'base64');
+    if (before.length!==4*crop.width*crop.height || !before.every(value=>value===255)) return null;
+    const rgb=await replay(command,true);
+    if (rgb===null) return null;
+    return {source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,command,bounds,geometry,
+      popup_backdrop:{node:popup.backend_node_id,last_command:start-1,
+        sha256:crypto.createHash('sha256').update(before).digest('hex'),rgb}};
+  } finally {
+    await cdp.send('LayerTree.releaseSnapshot',{snapshotId});
+  }
 }
 
 function focusHaloCommand(log,layer,bounds) {
@@ -1062,6 +1124,20 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
         layer.style.transform!=='none' || layer.composition_group_path.some(group=>group.opacity!=='1')) continue;
     const witness=await observeIsolatedShadowGroup(cdp,layer,compositorLayers,layerLogs,layers,liveViewport.dpr);
     if (witness) layer.isolated_shadow_group=witness;
+  }
+  if (liveViewport.dpr===1) {
+    const popups=layers.filter(layer=>layer.isolated_shadow_group);
+    for (const node of layers) {
+      if (node.opaque_outline_surface || node.actual.clips?.length!==1) continue;
+      const owners=popups.filter(popup=>node.ancestry.includes(popup.backend_node_id) && popup!==node);
+      if (owners.length!==1) continue;
+      const [popup]=owners;
+      const paintLayer=compositorLayers.find(layer=>layer.layerId===popup.isolated_shadow_group.layer_id);
+      const geometry=opaqueOutlineGeometry(node,1,true);
+      if (!paintLayer || !geometry?.shadow) continue;
+      const witness=await observePopupOutline(cdp,node,popup,paintLayer,layerLogs,geometry);
+      if (witness) node.opaque_outline_surface=witness;
+    }
   }
   const focused=layers.find(layer=>layer.actual.editor?.focused);
   if(focused) {

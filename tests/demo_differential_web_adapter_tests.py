@@ -504,6 +504,19 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
             png = base64.b64decode(control['png'],validate=True)
             self.assertEqual(hashlib.sha256(png).hexdigest(), control['sha256'])
             self.assertEqual((int.from_bytes(png[16:20]), int.from_bytes(png[20:24])), (width, 34))
+        deliver, = (row for row in async_tile['paint_stack']['layers']
+                    if 'gallery.select.deliver' in row['owner_targets'] and 'opaque_outline_surface' in row)
+        enclosed = deliver['opaque_outline_surface']
+        backdrop = enclosed['popup_backdrop']
+        self.assertIn(backdrop['node'],deliver['ancestry'])
+        self.assertEqual(backdrop['last_command'],enclosed['command']-9)
+        self.assertEqual(backdrop['sha256'],hashlib.sha256(b'\xff'*(4*332*34)).hexdigest())
+        body = base64.b64decode(backdrop['rgb'],validate=True)
+        self.assertEqual(len(body),3*332*34)
+        at = 3*(28*332+331)
+        self.assertEqual(tuple(body[at:at+3]),(239,)*3)
+        self.assertTrue(any(row['geometry']==enclosed['geometry']
+                            for row in rows[-1]['resources']['opaque_outline_controls']))
         mounted = observed['checkpoints']['virtual-mounted']
         tile_ref = mounted['resources']['context_tiles'][2]
         tile = json.loads((output / tile_ref['path']).read_bytes())

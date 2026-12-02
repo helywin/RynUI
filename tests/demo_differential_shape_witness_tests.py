@@ -524,6 +524,23 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         proof['geometry']['radius'] = 7
         unbound = bind_blends((web,native),1,Path.cwd(),mock,cache,split_coverage=True,outline_controls=ctrl)
         self.assertIsNone(verified_blend(unbound,2,163,1,sides,((239,)*3,(241,)*3)))
+        proof['geometry']['radius'] = 6
+        white = hashlib.sha256(b'\xff'*(4*260*34)).hexdigest()
+        proof['popup_backdrop'] = dict(node=81,last_command=3,sha256=white,
+                                       rgb=base64.b64encode(bytes([239])*(3*260*34)).decode('ascii'))
+        web[1]['source'].update(ancestry=[82,81])
+        web[1]['source']['actual']['clips'] = [dict(bounds=box)]
+        bound = bind_blends((web,native),1,Path.cwd(),mock,cache,split_coverage=True,outline_controls=ctrl)
+        self.assertEqual(verified_blend(bound,2,163,1,sides,((239,)*3,(241,)*3)),(239,)*3)
+        rounded = [dict(active=[dict(kind='fill',groups=rows[0]['groups'],color=(1,)*3,alpha=1,opacity=1,
+                                    bounds=dict(x=-4,y=129,width=268,height=37),radii=8,clips=[]),*rows],
+                        coverages=[1]*4) for rows in (web,native)]
+        self.assertEqual(verified_blend(bound,2,163,1,rounded,((239,)*3,(241,)*3)),(239,)*3)
+        rounded[1]['active'][0]['bounds']['height'] -= 2
+        self.assertIsNone(verified_blend(bound,2,163,1,rounded,((239,)*3,(241,)*3)))
+        proof['popup_backdrop']['sha256'] = '0'*64
+        unbound = bind_blends((web,native),1,Path.cwd(),mock,cache,split_coverage=True,outline_controls=ctrl)
+        self.assertIsNone(verified_blend(unbound,2,163,1,sides,((239,)*3,(241,)*3)))
 
     def test_soft_shadow_replays_the_independently_matched_hard_edge_below_it(self):
         from demo_differential.comparison import _encoded_shadow_pair

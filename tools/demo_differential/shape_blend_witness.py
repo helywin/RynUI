@@ -76,14 +76,27 @@ def opaque_outline_controls(rows, dpr, image_module):
 
 
 def _observed_outline(fill, geometry, color=(217,217,217)):
-    receipt = fill['source'].get('opaque_outline_surface')
+    source = fill['source']
+    receipt = source.get('opaque_outline_surface')
     expected = dict(zip(('width','height','radius'),geometry[:3]),stroke=1,color=list(color))
     if len(geometry) == 4:
         expected['shadow'] = True
-    return (isinstance(receipt, dict) and receipt.get('source') == 'Chromium LayerTree.snapshotCommandLog' and
-            receipt.get('bounds') == fill['source'].get('actual', {}).get('bounds') and
+    if not (isinstance(receipt, dict) and receipt.get('source') == 'Chromium LayerTree.snapshotCommandLog' and
+            receipt.get('bounds') == source.get('actual', {}).get('bounds') and
             isinstance(receipt.get('layer_id'),str) and receipt['layer_id'].isdigit() and
-            type(receipt.get('command')) is int and receipt['command'] > 0 and receipt.get('geometry') == expected)
+            type(receipt.get('command')) is int and receipt['command'] > 0 and receipt.get('geometry') == expected):
+        return False
+    clips = source.get('actual',{}).get('clips',())
+    if not clips:
+        return True
+    backdrop = receipt.get('popup_backdrop')
+    width,height = int(geometry[0]),int(geometry[1])+2
+    return (len(clips)==1 and len(geometry)==4 and isinstance(backdrop, dict) and
+            type(backdrop.get('node')) is int and backdrop['node'] in source.get('ancestry',()) and
+            type(backdrop.get('last_command')) is int and backdrop['last_command']==receipt['command']-9 and
+            backdrop['last_command']>0 and 0<width<=332 and 0<height<=384 and
+            isinstance(rgb:=backdrop.get('rgb'), str) and len(rgb)==4*width*height and
+            backdrop.get('sha256')==hashlib.sha256(b'\xff'*(4*width*height)).hexdigest())
 
 
 def _flat_black_stack(side):
@@ -646,6 +659,18 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
     for (spec, dx, dy), layers in valid.items():
         geometry = (spec[2]/dpr,spec[3]/dpr,spec[4]/dpr) + ((True,) if spec[8]>0 else ())
         control = outline_controls[geometry] if len(spec)>21 and spec[21] else None
+        if control and dpr==1:
+            fill = layers[0][-2]['source']
+            if fill.get('actual',{}).get('clips'):
+                width,height = control[1:]
+                encoded = fill['opaque_outline_surface']['popup_backdrop']['rgb']
+                try:
+                    raw = base64.b64decode(encoded,validate=True)
+                except ValueError as error:
+                    raise ProtocolError('invalid shared Chromium popup outline bytes') from error
+                if len(raw)!=3*width*height:
+                    raise ProtocolError('Chromium popup outline replay differs from its aperture')
+                control = raw,width,height
         focus = _observed_focus_prefix(spec,layers[0][0]) if len(spec)>23 and spec[23] else None
         opacity_body = (_observed_opacity_body(spec,layers[0][1]) if dpr==1.5 and len(spec)>20 and spec[20] else None)
         for (x, y), values in cache[spec].items():
@@ -676,7 +701,7 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
     return pixels
 
 
-def pixel_inside_fill(row, x, y, dpr):
+def pixel_inside_fill(row, x, y, dpr, *, rounded_core=False):
     px,py,right,bottom = x/dpr,y/dpr,(x+1)/dpr,(y+1)/dpr
 
     def contains_pixel(bounds):
@@ -688,26 +713,31 @@ def pixel_inside_fill(row, x, y, dpr):
     radius = max(radii) if isinstance(radii,(tuple,list)) else radii
     if not contains_pixel(bounds) or not all(contains_pixel(clip) for clip in row['clips']):
         return False
-    # Require the whole physical pixel inside a central strip of the fill.
-    # A corner center with unit analytic coverage cannot prove opaque backing.
-    return (bounds['x']+radius <= px and right <= bounds['x']+bounds['width']-radius or
-            bounds['y']+radius <= py and bottom <= bounds['y']+bounds['height']-radius)
+    # The central strips are provably covered. A bound rounded popup uses
+    # the furthest point of the whole pixel with half a physical pixel of AA.
+    dx = max(bounds['x']+radius-px,right-(bounds['x']+bounds['width']-radius),0)
+    dy = max(bounds['y']+radius-py,bottom-(bounds['y']+bounds['height']-radius),0)
+    if dx==0 or dy==0:
+        return True
+    return rounded_core and math.hypot(dx,dy)<=radius-.5/dpr
 
 
-def opaque_pixel_fill(row, coverage, x, y, dpr):
+def opaque_pixel_fill(row, coverage, x, y, dpr, *, rounded_core=False):
     return (coverage == 1 and row['kind'] == 'fill' and row['alpha'] == 1 and row['opacity'] == 1 and
-            all(opacity == 1 for _,opacity in row['groups']) and pixel_inside_fill(row,x,y,dpr))
+            all(opacity == 1 for _,opacity in row['groups']) and
+            pixel_inside_fill(row,x,y,dpr,rounded_core=rounded_core))
 
 
 def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
     if observed[0] == observed[1]:
         return None
     px, py = (x + .5) / dpr, (y + .5) / dpr
-    def admissible(allowed, side):
+    def admissible(allowed, side, rounded_core):
         active = side['active']
         if (dpr == 1 and len(active) > 1 and not any(active[0] is row for row in allowed) and
                 (coverage := side.get('coverages')) is not None and
-                opaque_pixel_fill(active[0],coverage[0],x,y,dpr) and active[0]['color'] == (1,)*3 and
+                opaque_pixel_fill(active[0],coverage[0],x,y,dpr,rounded_core=rounded_core) and
+                active[0]['color'] == (1,)*3 and
                 all(row['groups'] == active[0]['groups'] for row in allowed)):
             # The independent control uses this same opaque white backing.
             active = active[1:]
@@ -717,7 +747,13 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
                 all(clip['x'] <= px < clip['x'] + clip['width'] and clip['y'] <= py < clip['y'] + clip['height']
                     for row in allowed for clip in row.get('clips', ())))
 
-    matches = [layers for layers, expected in pixels.get((x, y), ())
-               if all(admissible(rows, side) for rows, side in zip(layers, sides, strict=True))
-               and (expected if encode is None else encode(expected)) == observed]
-    return observed[0] if len(matches) == 1 else None
+    matches = 0
+    for layers, expected in pixels.get((x, y), ()):
+        web_fill = layers[0][-2] if len(layers[0])==3 else {}
+        source = web_fill.get('source',{})
+        enclosed = bool(source.get('actual',{}).get('clips') and
+                        (source.get('opaque_outline_surface') or {}).get('popup_backdrop') is not None)
+        if (all(admissible(rows,side,enclosed) for rows,side in zip(layers,sides,strict=True)) and
+                (expected if encode is None else encode(expected))==observed):
+            matches += 1
+    return observed[0] if matches == 1 else None
