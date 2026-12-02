@@ -640,13 +640,14 @@ async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale,popup
   if (!Object.values(aperture).every(value=>Number.isInteger(value*scale)) ||
       aperture.width*scale>544 || aperture.height*scale>80) return null;
   const layers=popup?compositorLayers.filter(layer=>layer.layerId===popup.isolated_shadow_group.layer_id):
-    scale===1?rootCompositorSurfaces(compositorLayers):compositorLayers;
+    rootCompositorSurfaces(compositorLayers);
   const matches=[];
   for (const layer of compositingLayersForBounds(layers,aperture)) {
     const width=layer.width*scale,height=layer.height*scale;
     const crop={x:(aperture.x-layer.transform[12])*scale,y:(aperture.y-layer.transform[13])*scale,
       width:aperture.width*scale,height:aperture.height*scale};
-    if ((!layer.rootSurface && (width>768 || height>384)) || ![width,height,...Object.values(crop)].every(Number.isInteger) ||
+    const bounded=scale===1 ? (layer.rootSurface || (width<=768 && height<=384)) : width<=1920 && height<=3072;
+    if (!bounded || ![width,height,...Object.values(crop)].every(Number.isInteger) ||
         crop.x<0 || crop.y<0 || crop.x+crop.width>width || crop.y+crop.height>height) continue;
     const log=await compositorCommands(cdp,layer,logByLayer);
     const match=focusHaloCommand(log,layer,bounds,popup);
@@ -664,9 +665,8 @@ async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale,popup
         ...(from===undefined?{}:{fromStep:from})});
       const prefix='data:image/png;base64,';
       const valid=typeof dataURL==='string' && dataURL.startsWith(prefix);
-      if (from===undefined && (!valid || dataURL.length>1048576)) return null;
-      if (!valid || (from!==undefined && dataURL.length>131072))
-        throw new Error('bounded Chromium focus snapshot unavailable');
+      const limit=from!==undefined && scale===1?131072:1048576;
+      if (!valid || dataURL.length>limit) return null;
       const input={png:dataURL.slice(prefix.length),width,height,crop:aperture,opaque};
       const rgb=await cdp.send('Runtime.evaluate',{
         expression:`(${snapshotColorBytes.toString()})(${JSON.stringify(input)})`,awaitPromise:true,returnByValue:true});
@@ -675,22 +675,27 @@ async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale,popup
       return rgb.result.value;
     };
     const source='Chromium LayerTree.replaySnapshot';
+    const rgb=await replay(command+1,{from:command});
+    if (rgb===null) return null;
     const result={source,layer_id:layer.layerId,command,bounds,radius,width:crop.width,height:crop.height,
-      rgb:await replay(command+1,{from:command})};
-    if (scale===1 && width<=1280 && height<=2048) {
+      rgb};
+    if (width<=1920 && height<=3072) {
       const first=command-1,last=command+3;
-      // The shared root surface blends onto its existing white background.
-      // Replaying on transparency and flattening later changes RGB8 rounding.
-      // A popup may clip the outer halo, so prove the white backing only
-      // across the editor's body in that case.
-      const backing=popup?{x:crop.x+2,y:crop.y+2,width:crop.width-4,height:crop.height-4}:crop;
+      // The actual layer starts on white or, on a separate compositor layer,
+      // is transparent before drawing this control. Popup clipping can touch
+      // the outer halo, so only prove the editor's body in that case.
+      const inset=2*scale;
+      const backing=popup?{x:crop.x+inset,y:crop.y+inset,width:crop.width-2*inset,height:crop.height-2*inset}:crop;
       const prior=await replay(first,{opaque:false,aperture:backing});
       const before=prior===null?null:Buffer.from(prior,'base64');
-      if (before?.length===4*backing.width*backing.height && before.every(value=>value===255)) {
+      const opaque=before?.length===4*backing.width*backing.height && before.every(value=>value===255);
+      const transparent=scale===1.5 && !popup && !layer.rootSurface &&
+        before?.length===4*backing.width*backing.height && before.every(value=>value===0);
+      if (opaque || transparent) {
         const body=await replay(last);
         if (body!==null) result.focus_prefix={source,last_command:last,width:crop.width,height:crop.height,rgb:body,
           backdrop_command:first,backdrop_sha256:crypto.createHash('sha256').update(before).digest('hex'),
-          ...(popup?{popup_backdrop:popup.backend_node_id}:{})};
+          ...(popup?{popup_backdrop:popup.backend_node_id}:transparent?{transparent_backdrop:true}:{})};
       }
     }
     return result;

@@ -340,6 +340,7 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
         const bool hard_backdrop = probe.object().contains("hard_backdrop") && probe.at("hard_backdrop").boolean();
         const bool independent_focus_prefix =
             probe.object().contains("independent_focus_prefix") && probe.at("independent_focus_prefix").boolean();
+        const float extent_limit = independent_focus_prefix ? 544.0F : 512.0F;
         const bool isolated = isolated_opacity > 0;
         const bool bordered = width > 0;
         const bool focus = outline_gap > 0;
@@ -374,7 +375,7 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
         const bool isolated_extent = integer_body && bounds.x == 0 && bounds.y == 0 && width == 0 && offset.x == 0 &&
                                      offset.y > 0 && !split_border && !focus && translucent_caster;
         const bool combined_group = isolated_opacity == .65F && caster_inset == 1.5F;
-        require(extent_x <= 512 && extent_y <= 512 && width >= 0 &&
+        require(extent_x <= extent_limit && extent_y <= extent_limit && width >= 0 &&
                     (isolated ? isolated_extent : bounds.x >= guard && bounds.y >= guard) && isolated_opacity >= 0 &&
                     isolated_opacity < 1 && width <= 16 && radius > width &&
                     radius <= 0.5F * std::min(bounds.width, bounds.height) &&
@@ -420,13 +421,15 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
                 "independent translated outline requires a black shadow source");
         require(!hard_backdrop || shadow_color == std::array<std::uint8_t, 3>{5, 145, 255},
                 "hard backdrop requires its admitted RGB8 source");
+        const bool fractional_focus = integer_body && width == 1.5F && !split_border && !split_fill &&
+                                      std::max(bounds.width, bounds.height) + 2 * (std::ceil(spread) + 1) <= 512;
         require(!independent_focus_prefix ||
-                    (integer_stroke && !focus && !isolated && !hard_backdrop && !independent_outline &&
-                     fill_alpha == 1 && caster_inset == 1 && spread == 2 && max_offset == 0 && alpha == .1F &&
-                     shadow_color == std::array<std::uint8_t, 3>{5, 145, 255} &&
+                    ((integer_stroke || fractional_focus) && !focus && !isolated && !hard_backdrop &&
+                     !independent_outline && fill_alpha == 1 && caster_inset == width && spread == 2 * width &&
+                     max_offset == 0 && alpha == .1F && shadow_color == std::array<std::uint8_t, 3>{5, 145, 255} &&
                      fill_color == std::array<std::uint8_t, 3>{255, 255, 255} &&
                      border_color == std::array<std::uint8_t, 3>{22, 119, 255}),
-                "focus prefix requires the actual integer-stroke RGB8 source");
+                "focus prefix requires the bounded RGB8 focus source");
         Json::Array samples;
         for (const auto& sample : shape_blend_samples(
                  {outer, fill, bordered ? std::optional{border} : std::nullopt, shadow_color, fill_color, border_color,

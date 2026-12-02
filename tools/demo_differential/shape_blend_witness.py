@@ -287,7 +287,7 @@ def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False, out
             1 if translated else shadow.get('caster_inset', 0), shadow['spread'], *shadow['offset']))
         guard = 4 + math.ceil(max(spread, abs(ox), abs(oy)))
         if (not 0 < width <= 16 or not width < radius <= .5 * min(w, h)
-                or not 0 < inset <= radius or max(w, h) + 2 * guard + 1 > 512
+                or not 0 < inset <= radius or max(w, h) + 2 * guard + 1 > 544
                 or any(value * 4 != round(value * 4) for value in (x, y, w, h, radius, width, inset, spread))):
             continue
         split_border = (split_coverage and width == 1 and
@@ -304,8 +304,12 @@ def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False, out
         alpha = struct.unpack('<f', struct.pack('<f', shadow['alpha']))[0]
         spec = (x - dx, y - dy, w, h, radius, width, inset, spread, alpha, shadow_color, border_color,
                 (255, 255, 255), ox, oy, 0, split_border, False)
-        yield (spec, dx, dy), layers
-        if (dpr==1 and split_border and not translated and spread==2 and inset==1
+        if max(w, h) + 2 * guard + 1 <= 512:
+            yield (spec, dx, dy), layers
+        fractional_focus = (fractional_outline and dpr==1.5 and width==1.5 and
+                            max(w,h)+2*(math.ceil(spread)+1)<=512 and
+                            all(value == int(value) for value in (x,y,w,h,radius)))
+        if ((dpr==1 and split_border or fractional_focus) and not translated and spread==2*dpr and inset==dpr
                 and shadow_color==(5,145,255) and border_color==(22,119,255)
                 and alpha==struct.unpack('<f',struct.pack('<f',.1))[0]
                 and (side=='native' or _focus_prefix_source(shadow) is not None)):
@@ -432,13 +436,13 @@ def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False, out
             yield (spec + (True,), dx, dy), layers
 
 
-def _samples(samples, *, allow_equal=False):
-    if not isinstance(samples, list) or len(samples) > 512 * 512:
+def _samples(samples, *, allow_equal=False, limit=512):
+    if not isinstance(samples, list) or len(samples) > limit * limit:
         raise ProtocolError('invalid rounded blend witness extent')
     result = {}
     for row in samples:
         if (not isinstance(row, list) or len(row) != 8 or any(type(v) is not int for v in row)
-                or any(not 0 <= coordinate < 512 for coordinate in row[:2])
+                or any(not 0 <= coordinate < limit for coordinate in row[:2])
                 or any(not 0 <= channel <= 255 for channel in row[2:]) or (not allow_equal and row[2:5] == row[5:])
                 or tuple(row[:2]) in result):
             raise ProtocolError('malformed rounded blend witness sample')
@@ -478,7 +482,8 @@ def _batch(root, binary, needed, cache):
             or receipt['rasterizer'] != 'skia-and-sdl-rgb8-source-over'
             or not isinstance(receipt['stacks'], list) or len(receipt['stacks']) != len(needed)):
         raise ProtocolError('rounded blend witness set differs from requested sources')
-    cache.update({spec: _samples(item,allow_equal=any(spec[21:24]) or (len(spec)>20 and spec[20] and not spec[16]))
+    cache.update({spec: _samples(item,allow_equal=any(spec[21:24]) or (len(spec)>20 and spec[20] and not spec[16]),
+                                 limit=544 if spec[23:] == (True,) else 512)
                   for spec, item in zip(needed, receipt['stacks'], strict=True)})
 
 
@@ -577,36 +582,40 @@ def bind_hard_shadow_backdrops(web,native,root,binary,cache):
             native_row['hard_shadow_backdrop']=pair
 
 
-def _observed_focus_prefix(spec, row):
+def _observed_focus_prefix(spec, row, dpr):
     evidence = _focus_prefix_source(row)
     prefix = evidence['focus_prefix']
     command = evidence.get('command')
     kind = evidence.get('source')
-    direct = kind=='Chromium LayerTree.snapshotCommandLog' and type(command) is int and command==5
+    radius = evidence.get('radius')
+    direct = dpr==1 and kind=='Chromium LayerTree.snapshotCommandLog' and type(command) is int and command==5
     popup = prefix.get('popup_backdrop') if isinstance(prefix,dict) else None
+    transparent = prefix.get('transparent_backdrop') if isinstance(prefix,dict) else None
     source = row['source']
     actual = source['actual']
-    if popup is not None and (kind!='Chromium LayerTree.replaySnapshot' or type(popup) is not int or
+    if popup is not None and (dpr!=1 or kind!='Chromium LayerTree.replaySnapshot' or type(popup) is not int or
             popup not in source.get('ancestry',[]) or not _hard_backdrop_source(row) or
             actual.get('tag')!='INPUT' or actual.get('editor',{}).get('focused') is not True or
             len(actual.get('clips',[]))!=1 or not row['clips'] or
             type(command) is not int or command<5):
         raise ProtocolError('Chromium focus prefix lacks the actual clipped popup owner')
-    shared = kind=='Chromium LayerTree.replaySnapshot' and (popup is not None or observed_focus_halo(row,1) is not None)
-    width,height = int(spec[2])+4,int(spec[3])+4
+    if transparent is not None and (transparent is not True or dpr!=1.5 or popup is not None or row['clips']):
+        raise ProtocolError('Chromium transparent focus backdrop is not a standalone layer')
+    shared = kind=='Chromium LayerTree.replaySnapshot' and (popup is not None or observed_focus_halo(row,dpr) is not None)
+    width,height = int(spec[2]+4*dpr),int(spec[3]+4*dpr)
     if (not (direct or shared) or
-            evidence.get('bounds')!=row['source']['actual']['bounds'] or evidence.get('radius')!=spec[4] or
+            evidence.get('bounds')!=row['source']['actual']['bounds'] or type(radius) not in (int,float) or radius*dpr!=spec[4] or
             not isinstance(evidence.get('layer_id'),str) or not evidence['layer_id'].isdigit() or
             not isinstance(prefix,dict) or prefix.get('source')!='Chromium LayerTree.replaySnapshot' or
             prefix.get('last_command')!=command+3 or (prefix.get('width'),prefix.get('height'))!=(width,height) or
-            not 0<width<=512 or not 0<height<=128 or not isinstance(encoded:=prefix.get('rgb'),str) or
+            not 0<width<=544 or not 0<height<=80 or not isinstance(encoded:=prefix.get('rgb'),str) or
             len(encoded)!=4*((3*width*height+2)//3)):
         raise ProtocolError('Chromium focus paint differs from its replay aperture')
-    inset = 2 if popup is not None else 0
+    inset = int(2*dpr) if popup is not None else 0
     backing_size = 4*(width-2*inset)*(height-2*inset)
     if shared and (prefix.get('backdrop_command')!=command-1 or
-                   prefix.get('backdrop_sha256')!=hashlib.sha256(b'\xff'*backing_size).hexdigest()):
-        raise ProtocolError('shared Chromium focus paint did not start on opaque white')
+                   prefix.get('backdrop_sha256')!=hashlib.sha256((b'\x00' if transparent else b'\xff')*backing_size).hexdigest()):
+        raise ProtocolError('shared Chromium focus paint has a different backdrop')
     try:
         raw = base64.b64decode(encoded,validate=True)
     except ValueError as exc:
@@ -685,7 +694,7 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
                 if len(raw)!=3*width*height:
                     raise ProtocolError('Chromium popup outline replay differs from its aperture')
                 control = raw,width,height
-        focus = _observed_focus_prefix(spec,layers[0][0]) if len(spec)>23 and spec[23] else None
+        focus = _observed_focus_prefix(spec,layers[0][0],dpr) if len(spec)>23 and spec[23] else None
         opacity_body = (_observed_opacity_body(spec,layers[0][1]) if dpr==1.5 and len(spec)>20 and spec[20] else None)
         for (x, y), values in cache[spec].items():
             if control:
@@ -697,7 +706,7 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
                 values=tuple(rgb[at:at+3]),values[1]
             if focus:
                 rgb,width,height,inset = focus
-                px,py = x-int(spec[0])+2,y-int(spec[1])+2
+                px,py = x-int(spec[0])+int(2*dpr),y-int(spec[1])+int(2*dpr)
                 if not (inset<=px<width-inset and inset<=py<height-inset):
                     continue
                 at = 3*(py*width+px)

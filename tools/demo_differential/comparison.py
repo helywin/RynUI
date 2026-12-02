@@ -3167,6 +3167,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         point=((x+.5)/dpr,(y+.5)/dpr)
         sides=[]
         domain_failures=[];color_domain_failures=[];collinear_domain_failures=[]
+        flat_color_failures=[]
         for side,indexed in enumerate(bins):
             active=[];coverages=[];variable=[]
             for row,support in indexed.get(key_bin,()):
@@ -3198,7 +3199,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 deferred_black=flat_black_rgb8 and bool(active) and active[-1]['alpha']==.5 and opacity_fill is None
                 if opacity_fill is None and not deferred_black:
                     error=rgb8_delta_e00(observed,flat);max_color=max(max_color,error)
-                    if error>thresholds['color.flat_delta_e00']:fail('visual','independent flat/material/guard color differs',side=side,pixel=point,actual=error)
+                    if error>thresholds['color.flat_delta_e00']:
+                        flat_color_failures.append((side,error))
                 sides.append(dict(active=active,coverages=coverages,variable=variable,
                                   kind='flat' if active else 'guard',values=(),flat=flat,opacity_fill=opacity_fill,
                                   deferred_black=deferred_black))
@@ -3312,6 +3314,12 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                               basis=basis,basis_key=basis_key))
         classification=sides[0]['kind'];counts[classification]+=1
         a,b=[tuple(data[index*4:index*4+3]) for data in crops]
+        if flat_color_failures and (not blend_pixels or verified_blend(blend_pixels,x,y,dpr,sides,(a,b)) is None):
+            # An exact source witness can prove a raster transition at a point
+            # the analytic support classified as flat. Unmatched pixels still
+            # require the independent flat-paint check.
+            for side,error in flat_color_failures:
+                fail('visual','independent flat/material/guard color differs',side=side,pixel=point,actual=error)
         web_paints=sides[0]['active']
         if web_paints and web_paints[-1]['kind']=='border-side':
             if (core:=_observed_opaque_border_core(sides,(a,b))) is not None:

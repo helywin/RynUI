@@ -569,6 +569,21 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         rounded[0]['active'][0]['source']['backend_node_id'] = 80
         self.assertIsNone(verified_blend(bound,2,163,1,rounded,((236,)*3,(241,)*3)))
 
+    def test_fractional_focus_requires_the_same_bounded_native_coverage_mask(self):
+        for logical_width in (332,340):
+            web, native = [hard_shadow_stack(side) for side in ('web','native')]
+            for rows in (web,native):
+                rows[0]['color'] = (5/255,145/255,1)
+                rows[2]['color'] = (22/255,119/255,1)
+                for row in rows:
+                    row['bounds'] = dict(row['bounds'],width=row['bounds']['width']+logical_width-260)
+            web[0]['source']['focus_halo'] = {'focus_prefix': {}}
+            for side, rows in (('web',web),('native',native)):
+                with self.subTest(width=logical_width,side=side):
+                    requests = [key[0] for key,_ in _stacks(rows,side,1.5,fractional_outline=True)]
+                    self.assertEqual([spec[2] for spec in requests if spec[23:]==(True,)],
+                                     [498] if logical_width==332 else [])
+
     def test_soft_shadow_replays_the_independently_matched_hard_edge_below_it(self):
         from demo_differential.comparison import _encoded_shadow_pair
         from demo_differential.shape_blend_witness import bind_hard_shadow_backdrops

@@ -462,6 +462,19 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         inside = center+3*18*516
         self.assertEqual(tuple(rgb[center:center+3]),(230,244,255))
         self.assertEqual(tuple(rgb[inside:inside+3]),(255,255,255))
+        rejected = next(row for row in rows if row['type']=='checkpoint' and row['step']=='rejected')
+        reference = rejected['resources']['context_tiles'][0]
+        tile = json.loads((output/reference['path']).read_bytes())
+        owner, = (row for row in tile['paint_stack']['layers'] if 'focus_halo' in row and
+                  'gallery.select.controlled-open' in row['owner_targets'])
+        prefix = owner['focus_halo']['focus_prefix']
+        self.assertEqual((prefix['width'],prefix['height']),(396,54))
+        self.assertTrue(prefix['transparent_backdrop'])
+        self.assertEqual(prefix['backdrop_sha256'], hashlib.sha256(bytes(4*396*54)).hexdigest())
+        body = base64.b64decode(prefix['rgb'],validate=True)
+        self.assertEqual(len(body),396*54*3)
+        point = 3*(3*396+10)
+        self.assertEqual(tuple(body[point:point+3]),(88,158,255))
 
     def test_full_select_deferred_children_have_real_portal_instances_and_input_receipts(self):
         from demo_differential import pilots
