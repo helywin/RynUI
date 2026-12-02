@@ -595,9 +595,10 @@ def _observed_focus_prefix(spec, row, dpr):
     direct = dpr==1 and kind=='Chromium LayerTree.snapshotCommandLog' and type(command) is int and command==5
     popup = prefix.get('popup_backdrop') if isinstance(prefix,dict) else None
     transparent = prefix.get('transparent_backdrop') if isinstance(prefix,dict) else None
+    fractional = dpr==1.5 and popup is not None
     source = row['source']
     actual = source['actual']
-    if popup is not None and (dpr!=1 or kind!='Chromium LayerTree.replaySnapshot' or type(popup) is not int or
+    if popup is not None and (dpr not in (1,1.5) or kind!='Chromium LayerTree.replaySnapshot' or type(popup) is not int or
             popup not in source.get('ancestry',[]) or not _hard_backdrop_source(row) or
             actual.get('tag')!='INPUT' or actual.get('editor',{}).get('focused') is not True or
             len(actual.get('clips',[]))!=1 or not row['clips'] or
@@ -605,18 +606,30 @@ def _observed_focus_prefix(spec, row, dpr):
         raise ProtocolError('Chromium focus prefix lacks the actual clipped popup owner')
     if transparent is not None and (transparent is not True or dpr!=1.5 or popup is not None or row['clips']):
         raise ProtocolError('Chromium transparent focus backdrop is not a standalone layer')
+    phase = (0,0)
+    if fractional:
+        origin,clip = prefix.get('layer_origin'),prefix.get('popup_clip')
+        if (not isinstance(origin,list) or len(origin)!=2 or
+                any(type(value) not in (int,float) or not math.isfinite(value) for value in origin) or
+                not isinstance(clip,dict) or clip.get('bounds')!=actual['clips'][0]['bounds'] or
+                type(clip.get('radius')) is not int or clip['radius']<=1):
+            raise ProtocolError('Chromium fractional focus phase or clip differs')
+        phase = tuple(((actual['bounds'][axis]-value)*dpr)%1 for axis,value in zip(('x','y'),origin,strict=True))
+        if .5 not in phase or any(value not in (0,.5) for value in phase):
+            raise ProtocolError('Chromium focus control requires the measured half-pixel origin')
     shared = kind=='Chromium LayerTree.replaySnapshot' and (popup is not None or observed_focus_halo(row,dpr) is not None)
     width,height = int(spec[2]+4*dpr),int(spec[3]+4*dpr)
+    prefix_source = 'independent Chromium clipped focus control' if fractional else 'Chromium LayerTree.replaySnapshot'
     if (not (direct or shared) or
             evidence.get('bounds')!=row['source']['actual']['bounds'] or type(radius) not in (int,float) or radius*dpr!=spec[4] or
             not isinstance(evidence.get('layer_id'),str) or not evidence['layer_id'].isdigit() or
-            not isinstance(prefix,dict) or prefix.get('source')!='Chromium LayerTree.replaySnapshot' or
+            not isinstance(prefix,dict) or prefix.get('source')!=prefix_source or
             prefix.get('last_command')!=command+3 or (prefix.get('width'),prefix.get('height'))!=(width,height) or
             not 0<width<=544 or not 0<height<=80 or not isinstance(encoded:=prefix.get('rgb'),str) or
             len(encoded)!=4*((3*width*height+2)//3)):
         raise ProtocolError('Chromium focus paint differs from its replay aperture')
     inset = int(2*dpr) if popup is not None else 0
-    backing_size = 4*(width-2*inset)*(height-2*inset)
+    backing_size = 4*(width-2*inset+int(bool(phase[0])))*(height-2*inset+int(bool(phase[1])))
     if shared and (prefix.get('backdrop_command')!=command-1 or
                    prefix.get('backdrop_sha256')!=hashlib.sha256((b'\x00' if transparent else b'\xff')*backing_size).hexdigest()):
         raise ProtocolError('shared Chromium focus paint has a different backdrop')
@@ -687,6 +700,8 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
     for (spec, dx, dy), layers in valid.items():
         focus = _observed_focus_prefix(spec,layers[0][0],dpr) if len(spec)>23 and spec[23] else None
         if (spec,dx,dy) in wide:
+            if focus[-1]:
+                continue
             native = read_wide_focus(layers[1])
             if native is None:
                 continue
@@ -777,12 +792,13 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
     if observed[0] == observed[1]:
         return None
     px, py = (x + .5) / dpr, (y + .5) / dpr
-    def admissible(allowed, side, rounded_core):
+    def admissible(allowed, side, rounded_core, popup=None):
         active = side['active']
-        if (dpr == 1 and len(active) > 1 and not any(active[0] is row for row in allowed) and
+        if ((dpr == 1 or popup is not None) and len(active) > 1 and not any(active[0] is row for row in allowed) and
                 (coverage := side.get('coverages')) is not None and
                 opaque_pixel_fill(active[0],coverage[0],x,y,dpr,rounded_core=rounded_core) and
                 active[0]['color'] == (1,)*3 and
+                (popup is None or (active[0]['bounds'],_radius(active[0]))==popup) and
                 all(row['groups'] == active[0]['groups'] for row in allowed)):
             # The independent control uses this same opaque white backing.
             active = active[1:]
@@ -801,10 +817,20 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
         if (shared is not None and (not sides[0]['active'] or
                 sides[0]['active'][0]['source'].get('backend_node_id')!=shared.get('node'))):
             continue
+        focus = (source.get('focus_halo') or {}).get('focus_prefix') or {}
         enclosed = bool(source.get('actual',{}).get('clips') and
-                        (outline.get('popup_backdrop') is not None or
-                         ((source.get('focus_halo') or {}).get('focus_prefix') or {}).get('popup_backdrop') is not None))
-        if (all(admissible(rows,side,enclosed) for rows,side in zip(layers,sides,strict=True)) and
+                        (outline.get('popup_backdrop') is not None or focus.get('popup_backdrop') is not None))
+        popup = None
+        if dpr==1.5 and focus.get('source')=='independent Chromium clipped focus control':
+            if not sides[0]['active']:
+                continue
+            base = sides[0]['active'][0]
+            clip = focus['popup_clip']
+            if (base['source'].get('backend_node_id')!=focus['popup_backdrop'] or
+                    base['source'].get('actual',{}).get('bounds')!=clip['bounds'] or _radius(base)!=clip['radius']):
+                continue
+            popup = base['bounds'],clip['radius']
+        if (all(admissible(rows,side,enclosed,popup) for rows,side in zip(layers,sides,strict=True)) and
                 (expected if encode is None else encode(expected))==observed):
             matches += 1
     return observed[0] if matches == 1 else None

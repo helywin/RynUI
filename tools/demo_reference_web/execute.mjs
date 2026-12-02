@@ -11,13 +11,14 @@ const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 // Keep copied fault-control workers bound to this frozen font helper closure.
 const { fontStyle, platformFontRuns } = await import(config.font_worker);
 const { observePaintStack } = await import(new URL('paint_observer.mjs',config.font_worker));
-const { renderOpaqueOutlineControls, collectInlineSearchSources, renderInlineSearchControls } =
+const { renderOpaqueOutlineControls, collectInlineSearchSources, renderInlineSearchControls, renderClippedFocusControl } =
   await import(new URL('opaque_outline_controls.mjs',config.font_worker));
 const { prepared, request, output, build, provenance } = config;
 const { definition, nonce, font_files: fonts } = request;
 const fixture = definition.fixture;
 const outlineSources = new Map();
 const searchSources=new Map();
+const clippedFocusControls=new Map();
 const require = createRequire(path.join(prepared.install, 'package.json'));
 const { chromium } = require('playwright');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -645,8 +646,16 @@ try {
         return [window.__request.definition.native.sample_id,...controls,...controls.map(id=>id+'.popup')];
       });
       async function captureCurrent(revision, pngPath, captureNonce, captureSequence) {
+        const clippedFocusControl=async geometry=>{
+          const key=JSON.stringify(geometry);
+          if (!clippedFocusControls.has(key)) {
+            if (clippedFocusControls.size>=8) return null;
+            clippedFocusControls.set(key,await renderClippedFocusControl(browser,fixture.viewport,geometry));
+          }
+          return clippedFocusControls.get(key);
+        };
         const observePaint = () => observePaintStack(cdp,paintIdentities,{nonce,step:action.step,
-          revision,viewport:realRAF,compositorLayers});
+          revision,viewport:realRAF,compositorLayers,clippedFocusControl});
         const paintStack=await observePaint();
         if (fixture.viewport.dpr===1.5 && searchSources.size<2) collectInlineSearchSources(paintStack.layers,searchSources);
         const screenshot = await page.screenshot({ path: path.join(output, pngPath), animations: 'allow', caret: 'initial',

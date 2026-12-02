@@ -475,6 +475,21 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertEqual(len(body),396*54*3)
         point = 3*(3*396+10)
         self.assertEqual(tuple(body[point:point+3]),(88,158,255))
+        drafted = next(row for row in rows if row['type']=='checkpoint' and row['step']=='virtual-drafted')
+        reference = drafted['resources']['context_tiles'][2]
+        tile = json.loads((output/reference['path']).read_bytes())
+        owner, = (row for row in tile['paint_stack']['layers'] if row['actual'].get('tag')=='INPUT' and
+                  row['actual'].get('editor',{}).get('focused') and row['actual'].get('clips'))
+        prefix = owner['focus_halo']['focus_prefix']
+        self.assertEqual(prefix['source'],'independent Chromium clipped focus control')
+        self.assertEqual((prefix['width'],prefix['height']),(504,54))
+        self.assertIn(prefix['popup_backdrop'],owner['ancestry'])
+        self.assertEqual(prefix['popup_clip']['bounds'],owner['actual']['clips'][0]['bounds'])
+        self.assertEqual(prefix['backdrop_sha256'],hashlib.sha256(b'\xff'*(4*498*49)).hexdigest())
+        body = base64.b64decode(prefix['rgb'],validate=True)
+        self.assertEqual(len(body),504*54*3)
+        point = 3*(3*504+9)
+        self.assertEqual(tuple(body[point:point+3]),(133,186,255))
 
     def test_full_select_deferred_children_have_real_portal_instances_and_input_receipts(self):
         from demo_differential import pilots

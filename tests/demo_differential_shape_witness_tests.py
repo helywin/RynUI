@@ -625,6 +625,45 @@ class RoundedBlendWitnessTests(unittest.TestCase):
             bind_blends((web,native),1.5,root,mock,{},fractional_outline=True,
                         read_wide_focus=lambda _: (white,width-1,height))
 
+    def test_half_pixel_popup_focus_requires_the_actual_opaque_clipped_owner(self):
+        web, native = [hard_shadow_stack(side) for side in ('web','native')]
+        for rows in (web,native):
+            rows[0]['color'] = (5/255,145/255,1)
+            rows[2]['color'] = (22/255,119/255,1)
+        bounds = web[0]['bounds']
+        clip = dict(x=-4,y=124,width=340,height=44)
+        for row in (*web,*native):
+            row['clips'] = [clip]
+        point, expected = (7,199), ((133,186,255),(134,186,255))
+        width,height = 396,54
+        index = 3*(4*width+10)
+        raw = b'\xff'*index+bytes(expected[0])+b'\xff'*(3*width*height-index-3)
+        packet = dict(source='independent Chromium clipped focus control',last_command=54,width=width,height=height,
+                      popup_backdrop=31,popup_clip=dict(bounds=clip,radius=8),layer_origin=[-4,123],backdrop_command=50,
+                      backdrop_sha256=hashlib.sha256(b'\xff'*(4*390*49)).hexdigest(),
+                      rgb=base64.b64encode(raw).decode('ascii'))
+        web[0]['source'].update(ancestry=[31],actual=dict(bounds=bounds,tag='INPUT',editor=dict(focused=True),
+                                                        clips=[dict(bounds=clip)]),
+                               focus_halo=dict(source='Chromium LayerTree.replaySnapshot',layer_id='34',command=51,
+                                               bounds=bounds,radius=6,focus_prefix=packet))
+        cache = {}
+        for (spec,dx,dy),_ in _stacks(web,'web',1.5,fractional_outline=True):
+            cache[spec] = {(point[0]-dx,point[1]-dy):expected} if spec[23:]==(True,) else {}
+        bind = lambda: bind_blends((web,native),1.5,Path.cwd(),Path('out/mock'),cache,fractional_outline=True)
+        base = dict(kind='fill',bounds=clip,radii=8,clips=[],color=(1,)*3,alpha=1,opacity=1,groups=web[0]['groups'],
+                    source=dict(backend_node_id=31,actual=dict(bounds=clip)))
+        sides = [dict(active=[base,*web],coverages=[1]*4),
+                 dict(active=[dict(base,groups=[]),*native],coverages=[1]*4)]
+        pixels = bind()
+        self.assertEqual(verified_blend(pixels,*point,1.5,sides,expected),expected[0])
+        self.assertIsNone(verified_blend(pixels,*point,1.5,sides,((255,)*3,expected[1])))
+        self.assertIsNone(verified_blend(pixels,*point,1.5,sides,(expected[0],(255,)*3)))
+        base['source']['backend_node_id'] = 32
+        self.assertIsNone(verified_blend(pixels,*point,1.5,sides,expected))
+        packet['layer_origin'] = [-4,124]
+        with self.assertRaisesRegex(ProtocolError,'requires the measured half-pixel origin'):
+            bind()
+
     def test_soft_shadow_replays_the_independently_matched_hard_edge_below_it(self):
         from demo_differential.comparison import _encoded_shadow_pair
         from demo_differential.shape_blend_witness import bind_hard_shadow_backdrops

@@ -54,6 +54,42 @@ export async function renderInlineSearchControls(browser, viewport, sources) {
   }
 }
 
+export async function renderClippedFocusControl(browser,viewport,{bounds,radius,popup}) {
+  const {x,y,width,height}=bounds;
+  const clip=popup.bounds;
+  const aperture={x:x-2,y:y-2,width:width+4,height:height+4};
+  const {dpr}=viewport;
+  if (dpr!==1.5 || ![...Object.values(bounds),...Object.values(clip),radius,popup.radius].every(Number.isInteger) ||
+      !Object.values(aperture).every(value=>Number.isInteger(value*dpr)) ||
+      aperture.x<0 || aperture.y<0 || aperture.x+aperture.width>viewport.width ||
+      aperture.y+aperture.height>viewport.height || aperture.width*dpr>544 || aperture.height*dpr>80 ||
+      radius<=1 || popup.radius<=1 || x<clip.x || y<clip.y || x+width>clip.x+clip.width ||
+      y+height>clip.y+clip.height) return null;
+  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},deviceScaleFactor:dpr,
+    serviceWorkers:'block',acceptDownloads:false,colorScheme:'light'});
+  try {
+    await context.route('**/*',route=>route.abort());
+    const page=await context.newPage();
+    await page.setContent(`<style>html,body{margin:0;background:white}#popup,#editor{position:absolute;background:white;box-sizing:border-box}
+      #popup{left:${clip.x}px;top:${clip.y}px;width:${clip.width}px;height:${clip.height}px;
+        overflow:hidden;border-radius:${popup.radius}px}
+      #editor{left:${x-clip.x}px;top:${y-clip.y}px;width:${width}px;height:${height}px;
+        border:1px solid #1677ff;border-radius:${radius}px;box-shadow:rgba(5,145,255,.1) 0 0 0 2px}
+      </style><div id="popup"><div id="editor"></div></div>`);
+    const [popupBox,editorBox]=await Promise.all([page.locator('#popup').boundingBox(),page.locator('#editor').boundingBox()]);
+    const same=(actual,expected)=>actual && Object.keys(expected).every(key=>actual[key]===expected[key]);
+    if (!same(popupBox,clip) || !same(editorBox,bounds)) throw new Error('independent focus control geometry differs');
+    const png=await page.screenshot({clip:aperture,scale:'device',animations:'disabled',caret:'hide',timeout:5000});
+    if (png[24]!==8 || png[25]!==2 || png.readUInt32BE(16)!==aperture.width*dpr ||
+        png.readUInt32BE(20)!==aperture.height*dpr || png.length>65536) {
+      throw new Error('independent clipped focus RGB8 aperture differs');
+    }
+    return png.toString('base64');
+  } finally {
+    await context.close();
+  }
+}
+
 // Run after the official action stream, in an empty browser context. The only
 // inputs are the independently observed solid colors and scalar geometry.
 export async function renderOpaqueOutlineControls(browser,viewport,sources) {
