@@ -344,6 +344,13 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         sides[1]['active'][-1]['locked_edge_witness'] = (mask,(2,1))
         native_shadow['native_shadow_clip_chain'] = [dict(x=2.5,y=1,width=2,height=1)]
         self.assertIsNone(_encoded_white_popup(sides,pair,2,1))
+        native_shadow['native_shadow_clip_chain'] = []
+        tint.update(bounds=dict(x=0,y=0,width=8,height=8),radii=0,clips=[])
+        for side in sides:
+            side['variable'] = [1,2,3,4]
+        self.assertEqual(_encoded_white_popup(sides,pair,2,1),pair[0])
+        tint['clips'] = [dict(x=2.5,y=0,width=4,height=8)]
+        self.assertIsNone(_encoded_white_popup(sides,pair,2,1))
 
     def test_popup_over_outline_uses_only_a_witnessed_white_backdrop(self):
         from demo_differential.comparison import _encoded_white_popup

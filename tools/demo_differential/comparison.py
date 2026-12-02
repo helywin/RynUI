@@ -1319,15 +1319,18 @@ def _encoded_white_popup(sides, observed, x, y, blend_pixels=None):
         variable_backdrop |= variable[0]<first
         prefixes.append(dict(active=rows[:first],coverages=coverages[:first]))
     white = (255,)*3
-    if not variable_backdrop:
-        backdrops = [_isolated_shadow_backdrop(side['active'],side['coverages']) for side in prefixes]
-        if backdrops == [(240,)*3]*2:
-            expected = _encoded_popup_over_chip(sides, group, x, y)
-            return observed[0] if expected == observed else None
-        if backdrops != [white]*2:
+    if variable_backdrop:
+        chip = all(_solid_chip_backdrop(side['active'],x,y) for side in prefixes)
+        if not chip and not blend_pixels:
             return None
-    elif not blend_pixels:
-        return None
+    else:
+        backdrops = [_isolated_shadow_backdrop(side['active'],side['coverages']) for side in prefixes]
+        chip = backdrops == [(240,)*3]*2
+        if not chip and backdrops != [white]*2:
+            return None
+    if chip:
+        expected = _encoded_popup_over_chip(sides, group, x, y)
+        return observed[0] if expected == observed else None
     for rgb,witness in zip(observed,witnesses,strict=True):
         contrast = _shadow_alpha_at(witness, x, y)
         if contrast is None or rgb != (255-contrast,)*3:
@@ -1338,6 +1341,16 @@ def _encoded_white_popup(sides, observed, x, y, blend_pixels=None):
         return verified_blend(blend_pixels,x,y,1,prefixes,observed,
                               encode=lambda colors: observed if colors==(white,white) else None)
     return observed[0]
+
+
+def _solid_chip_backdrop(rows, x, y):
+    if not rows:
+        return False
+    tint = rows[-1]
+    return (tint['kind']=='fill' and tint['color']==(0,)*3 and
+            struct.pack('<f',tint['alpha'])==struct.pack('<f',.06) and tint['opacity']==1 and
+            all(opacity==1 for _,opacity in tint['groups']) and pixel_inside_fill(tint,x,y,1,rounded_core=True) and
+            all(row['kind']=='fill' and row['color']==(1,)*3 for row in rows[:-1]))
 
 
 def _encoded_popup_over_chip(sides, group, x, y):
