@@ -1,5 +1,7 @@
 """Synthetic CPU stratum controls; these are not GPU calibration evidence."""
 from copy import deepcopy
+import base64
+import hashlib
 import math
 import struct
 from pathlib import Path
@@ -1113,6 +1115,30 @@ class LayeredTests(unittest.TestCase):
         text['content'] = '合 '
         text['semantic_groups'].pop(0)
         self.assertIsNone(_encoded_shadow_over_leading_text(sides, observed, 12, 7, priors))
+
+        from demo_differential.glyph_witness import encoded_coverage
+
+        text['semantic_groups'].insert(0,dict(inline_ink=dict(baseline=208)))
+        glyph['source']['ancestry'] = [44]
+        white['source'] = dict(backend_node_id=44)
+        for side in sides:
+            side['active'][1]['alpha'] = .88
+        coverage = round(255*encoded_coverage(42,(0,0,0),'fontations-skia-a8'))
+        before = 255 - 224*(coverage+1)//256
+        native = ((before*252+127)//255*249+127)//255
+        to_plane = lambda value: base64.b64encode(bytes((value,)*3+(255,)*3)).decode('ascii')
+        opaque = dict(leading,trigger=44,command=15,body_command=31,ink_rgb=to_plane(before),
+                      shadowed_rgb=to_plane(native-1),backdrop_sha256=hashlib.sha256(b'\xff'*8).hexdigest())
+        fact.update(source='Chromium LayerTree.snapshotCommandLog',clip_command=18,white_fill_command=32,
+                    opaque_leading_text=opaque)
+        colors = (native-1,)*3,(native,)*3
+        self.assertEqual(_encoded_shadow_over_leading_text(sides,colors,12,7,priors),(colors[0],'submitted-text'))
+        self.assertIsNone(_encoded_shadow_over_leading_text(sides,((255,)*3,colors[1]),12,7,priors))
+        self.assertIsNone(_encoded_shadow_over_leading_text(sides,(colors[0],(255,)*3),12,7,priors))
+        opaque['ink_rgb'] = to_plane(before+1)
+        self.assertIsNone(_encoded_shadow_over_leading_text(sides,colors,12,7,priors))
+        opaque.update(ink_rgb=to_plane(before),trigger=45)
+        self.assertIsNone(_encoded_shadow_over_leading_text(sides,colors,12,7,priors))
 
     def test_svg_tie_requires_matching_official_path_white_backdrop_and_exact_codes(self):
         from demo_differential.comparison import _tinted_svg_ink_codes,_witnessed_svg_rounding

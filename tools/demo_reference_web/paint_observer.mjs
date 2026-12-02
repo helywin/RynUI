@@ -739,12 +739,14 @@ async function observeHardShadowBackdrop(cdp,node,compositorLayers,logByLayer,dp
   }
 }
 
-function shadowTextCommand(log,index,layer,space,popup,nodes) {
+function shadowTextCommand(log,index,layer,space,popup,nodes,opacity=.25) {
   const [save,clip,draw,restore]=log.slice(index-2,index+2);
   const rect=clip.params?.rect;
   const paint=draw.params?.paint;
+  const color=`rgba(0, 0, 0, ${opacity})`;
   if (save.method!=='save' || clip.method!=='clipRect' || clip.params['SkRegion::Op']!=='kIntersect_Op' ||
-      clip.params.softClipEdgeStyle!==true || draw.method!=='drawTextBlob' || paint?.color!=='#40000000' ||
+      clip.params.softClipEdgeStyle!==true || draw.method!=='drawTextBlob' ||
+      paint?.color!==(opacity===.25?'#40000000':'#E0000000') ||
       paint.styleName!=='Fill' || paint.flags!=='AntiAlias' || !normalSourceOver(paint) ||
       restore.method!=='restore' || !rect || draw.params.x!==rect.left) return null;
   const dx=layer.transform[12]+space.dx,dy=layer.transform[13]+space.dy;
@@ -754,13 +756,13 @@ function shadowTextCommand(log,index,layer,space,popup,nodes) {
   const matches=nodes.filter(node=>{
     const actual=node.actual?.bounds,text=node.actual?.text;
     if (node.node_type!==3 || !actual || !Object.keys(bounds).every(key=>bounds[key]===actual[key]) ||
-        node.paint_order>=popup.paint_order || node.style.color!=='rgba(0, 0, 0, 0.25)' ||
+        node.paint_order>=popup.paint_order || node.style.color!==color ||
         !node.composition_group_path.every(group=>group.opacity==='1') ||
         typeof text?.content!=='string' || !text.semantic_groups?.length) return false;
     const bytes=new TextEncoder().encode(text.content);
     // A real space has an advance but no outline or baseline receipt.
     return text.semantic_groups.some(group=>group.inline_ink?.baseline===baseline) &&
-      text.semantic_groups.every(group=>group.color==='rgba(0, 0, 0, 0.25)' && group.opacity===1 &&
+      text.semantic_groups.every(group=>group.color===color && group.opacity===1 &&
         (group.inline_ink?.baseline===baseline || (group.inline_ink===null &&
           Number.isInteger(group.byte_begin) && group.byte_end===group.byte_begin+1 &&
           bytes[group.byte_begin]===0x20)));
@@ -772,6 +774,48 @@ function leadingShadowText(log,layer,popup,nodes,witness) {
   if (witness.clip_command!==8 || log[7]?.method!=='save') return null;
   const space=paintSpace(log,layer);
   return space?.start===3 ? shadowTextCommand(log,5,layer,space,popup,nodes) : null;
+}
+
+async function opaqueLeadingShadowText(cdp,log,layer,popup,nodes,witness) {
+  const clip=witness.clip_command, command=clip-3, shadowsEnd=witness.white_fill_command-1;
+  if (command<9 || log[clip-1]?.method!=='save' || log[shadowsEnd]?.method!=='restore' ||
+      layer.width>768 || layer.height>384) return null;
+  const space=paintSpace(log,layer);
+  if (!space) return null;
+  const text=shadowTextCommand(log,command,layer,space,popup,nodes,.88);
+  if (!text) return null;
+  const ink=nodes.find(node=>node.backend_node_id===text.node);
+  const trigger=nodes.find(node=>node.backend_node_id===layer.backendNodeId &&
+    node.style['background-color']==='rgb(255, 255, 255)' && ink.ancestry.includes(node.backend_node_id));
+  if (!trigger || ink.ancestry.includes(popup.backend_node_id) ||
+      !nodes.some(node=>node.actual?.tag==='INPUT' && node.actual.editor?.value===ink.actual.text.content &&
+                          ink.ancestry.includes(node.backend_node_id))) return null;
+  const crop={...text.bounds,x:text.bounds.x-layer.transform[12],y:text.bounds.y-layer.transform[13]};
+  if (crop.x<0 || crop.y<0 || crop.width>512 || crop.height>40 ||
+      crop.x+crop.width>layer.width || crop.y+crop.height>layer.height) return null;
+  const {snapshotId}=await cdp.send('LayerTree.makeSnapshot',{layerId:layer.layerId});
+  try {
+    const {commandLog}=await cdp.send('LayerTree.snapshotCommandLog',{snapshotId});
+    if (JSON.stringify(commandLog.slice(0,shadowsEnd+1))!==JSON.stringify(log.slice(0,shadowsEnd+1))) return null;
+    const replay=async (last,opaque)=>{
+      const {dataURL}=await cdp.send('LayerTree.replaySnapshot',{snapshotId,scale:1,toStep:last});
+      const prefix='data:image/png;base64,';
+      if (typeof dataURL!=='string' || !dataURL.startsWith(prefix) || dataURL.length>131072) return null;
+      const input={png:dataURL.slice(prefix.length),width:layer.width,height:layer.height,crop,opaque};
+      const item=await cdp.send('Runtime.evaluate',{
+        expression:`(${snapshotColorBytes.toString()})(${JSON.stringify(input)})`,awaitPromise:true,returnByValue:true});
+      return !item.exceptionDetails && typeof item.result?.value==='string'?item.result.value:null;
+    };
+    const white=await replay(command-1,false);
+    const backdrop=white===null?null:Buffer.from(white,'base64');
+    if (backdrop?.length!==4*crop.width*crop.height || !backdrop.every(value=>value===255)) return null;
+    const inkRgb=await replay(command,true),shadowedRgb=await replay(shadowsEnd,true);
+    if (inkRgb===null || shadowedRgb===null) return null;
+    return {...text,trigger:trigger.backend_node_id,body_command:shadowsEnd,
+      backdrop_sha256:crypto.createHash('sha256').update(backdrop).digest('hex'),ink_rgb:inkRgb,shadowed_rgb:shadowedRgb};
+  } finally {
+    await cdp.send('LayerTree.releaseSnapshot',{snapshotId});
+  }
 }
 
 async function separateShadowText(cdp,layers,popupLayer,popup,witness,nodes,logByLayer) {
@@ -871,9 +915,11 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLaye
       const text=dpr===1?leadingShadowText(log,layer,node,nodes,witness):null;
       const separate=dpr===1 && !text
         ?await separateShadowText(cdp,compositorLayers,layer,node,witness,nodes,logByLayer):null;
+      const opaqueText=dpr===1 && !text && !separate?await opaqueLeadingShadowText(cdp,log,layer,node,nodes,witness):null;
       const option=dpr===1?opaquePopupOptionPaint(log,layer,node,witness,nodes):null;
       matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,bounds,...witness,
         ...(text?{leading_text:text}:separate?{separate_text:separate,parent_layer_id:layer.parentLayerId}:{}),
+        ...(opaqueText?{opaque_leading_text:opaqueText}:{}),
         ...(option?{opaque_option_ink:option}:{})});
     }
   }

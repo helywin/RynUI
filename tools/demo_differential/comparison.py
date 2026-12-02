@@ -2694,6 +2694,26 @@ def _encoded_shadow_over_svg(sides, observed, x, y):
     return _witnessed_shadowed_ink(prefixes, encode, encode(ink), observed) if ink is not None else None
 
 
+@lru_cache(maxsize=12)
+def _shadowed_text_gray_planes(width, height, ink_rgb, shadowed_rgb):
+    extent = width*height*3
+    planes = []
+    for text in (ink_rgb,shadowed_rgb):
+        if not isinstance(text,str) or len(text)!=4*((extent+2)//3):
+            raise ProtocolError('Chromium shadowed text replay differs from its aperture')
+        try:
+            rgb = base64.b64decode(text,validate=True)
+        except ValueError as error:
+            raise ProtocolError('invalid Chromium shadowed text replay') from error
+        gray = rgb[::3]
+        if len(rgb)!=extent or gray!=rgb[1::3] or gray!=rgb[2::3]:
+            raise ProtocolError('Chromium black text replay has unexpected color')
+        planes.append(gray)
+    if any(after>before for before,after in zip(*planes,strict=True)):
+        raise ProtocolError('Chromium black shadow replay brightened its underlying text')
+    return tuple(planes)
+
+
 def _encoded_shadow_over_leading_text(sides, observed, x, y, priors):
     if not sides[0]['active']:
         return None
@@ -2702,10 +2722,18 @@ def _encoded_shadow_over_leading_text(sides, observed, x, y, priors):
     if not isinstance(fact, dict):
         return None
     separate = fact.get('clip_command') == 4
-    receipt = fact.get('separate_text' if separate else 'leading_text')
+    opaque = 'opaque_leading_text' in fact
+    receipt = fact.get('opaque_leading_text' if opaque else 'separate_text' if separate else 'leading_text')
     if not isinstance(receipt, dict):
         return None
-    if separate:
+    if opaque:
+        command, white, clip_command = receipt.get('command'),fact.get('white_fill_command'),fact.get('clip_command')
+        if (fact.get('source')!='Chromium LayerTree.snapshotCommandLog' or
+                not isinstance(fact.get('layer_id'),str) or not fact['layer_id'].isdigit() or
+                any(type(value) is not int for value in (command,white,clip_command)) or command<9 or
+                command+3!=clip_command or white<=clip_command or receipt.get('body_command')!=white-1):
+            return None
+    elif separate:
         layer, parent = receipt.get('layer_id'), receipt.get('parent_layer_id')
         order = receipt.get('paint_order')
         command = receipt.get('command')
@@ -2721,7 +2749,7 @@ def _encoded_shadow_over_leading_text(sides, observed, x, y, priors):
         return None
     prefixes, encode = bound
     web = prefixes[0]['active'][-1]
-    if web['kind'] != 'glyph' or web['alpha'] * web['opacity'] != .25:
+    if web['kind'] != 'glyph' or web['alpha'] * web['opacity'] != (.88 if opaque else .25):
         return None
     source = web['source']
     actual = source.get('actual', {})
@@ -2758,6 +2786,25 @@ def _encoded_shadow_over_leading_text(sides, observed, x, y, priors):
     if paint is None:
         return None
     _, ink = paint
+    if opaque:
+        backdrop, _ = prefixes[0]['active'][-2:]
+        trigger = receipt.get('trigger')
+        width,height = clip.get('width'),clip.get('height')
+        if (type(trigger) is not int or trigger not in source.get('ancestry',()) or
+                trigger!=backdrop['source'].get('backend_node_id') or
+                any(type(clip.get(field)) is not int for field in ('x','y','width','height')) or
+                not 0<width<=512 or not 0<height<=40 or
+                receipt.get('backdrop_sha256')!=hashlib.sha256(b'\xff'*(4*width*height)).hexdigest()):
+            return None
+        before,after = _shadowed_text_gray_planes(width,height,receipt.get('ink_rgb'),receipt.get('shadowed_rgb'))
+        dx,dy = x+origin_x-clip['x'],y+origin_y-clip['y']
+        if dx!=round(dx) or dy!=round(dy):
+            return None
+        index = round(dy)*width+round(dx)
+        if before[index]!=255-ink:
+            return None
+        _,native = encode(((255,)*3,(255-ink,)*3))
+        return _witnessed_shadowed_ink(prefixes,encode,((after[index],)*3,native),observed)
     if separate:
         backing = (255-ink,)*3
         return _witnessed_shadowed_ink(prefixes, encode, encode((backing,backing)), observed)

@@ -576,6 +576,18 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertEqual(popup_paint['bounds'], popup['actual']['bounds'])
         self.assertEqual(len(popup_paint['shadows']), 3)
         self.assertGreater(popup_paint['white_fill_command'], 0)
+        if sys.platform.startswith('linux'):
+            proof = popup_paint['opaque_leading_text']
+            ink, = (row for row in delivered_tile['paint_stack']['layers'] if row['backend_node_id']==proof['node'])
+            self.assertEqual((proof['command'],popup_paint['clip_command'],proof['body_command']),(15,18,31))
+            self.assertEqual(ink['actual']['text']['content'],'query')
+            self.assertIn(proof['trigger'],ink['ancestry'])
+            self.assertEqual(proof['bounds'],ink['actual']['bounds'])
+            width,height = (proof['bounds'][name] for name in ('width','height'))
+            self.assertEqual(proof['backdrop_sha256'],hashlib.sha256(b'\xff'*(4*width*height)).hexdigest())
+            plain,shaded = [base64.b64decode(proof[key],validate=True) for key in ('ink_rgb','shadowed_rgb')]
+            self.assertEqual(len(plain),3*width*height)
+            self.assertTrue(any(after<before<255 for before,after in zip(plain,shaded,strict=True)))
         self.assertEqual(rows[0]['provenance']['clock_canary']['caret_control'],
                          {'mode': 'manual', 'screenshot': 'initial', 'hidden': False})
         opened = observed['checkpoints']['opened']['resources']['paint_stack']['layers']
