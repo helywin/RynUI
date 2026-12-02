@@ -280,10 +280,10 @@ class ShapeWitnesses:
                 self.manifest,self.root,self.binary,box,radius,focus=focus,popup=popup_layers)
         return self.native_outline_readbacks[key]
 
-    def _native_button_outline(self, width, height, radius):
+    def _native_button_outline(self, width, height, radius, color):
         from .native_shadow_witness import capture_button_outline
 
-        key = width,height,radius
+        key = width,height,radius,color
         if key not in self.native_button_outlines:
             self.native_button_outlines[key] = capture_button_outline(self.manifest,self.root,self.binary,*key)
         return self.native_button_outlines[key]

@@ -1042,11 +1042,15 @@ struct Board final {
                 const auto radius = cell.contains("radius") ? static_cast<float>(cell.at("radius").number()) : 0.0F;
                 if (kind == "alpha") {
                     // Actual single Effect material opacity; no group-opacity ABI exists.
+                    LogicalOffset offset{};
+                    if (cell.contains("shadow_offset")) {
+                        const auto& shift = cell.at("shadow_offset").array();
+                        require(shift.size() == 2 && shift[0].number() == 0 && shift[1].number() == 2,
+                                "hard shadow control requires its observed button offset");
+                        offset = {0, 2};
+                    }
                     auto material = make_shadow_effect(
-                        {area, radius}, {ShadowKind::outer,
-                                         {},
-                                         0,
-                                         0,
+                        {area, radius}, {ShadowKind::outer, offset, 0, 0,
                                          Color{rgba(rgb, alpha)[0], rgba(rgb, alpha)[1], rgba(rgb, alpha)[2], alpha}});
                     material.material.opacity = opacity;
                     const auto effect = effects.add(material);

@@ -400,23 +400,30 @@ const skCorners=['upperLeftRadius','upperRightRadius','lowerRightRadius','lowerL
 function opaqueOutlineGeometry(node, dpr, enclosed=false) {
   const style=node.style;
   const bounds=node.actual.bounds;
+  if (!bounds) return null;
   const borderColor=style['border-left-color'];
   const blue=(dpr===1.5 || dpr===1 && enclosed) && borderColor==='rgb(64, 150, 255)';
-  const shadow=style['box-shadow']==='rgba(0, 0, 0, 0.02) 0px 2px 0px 0px' && (dpr===1 || blue);
+  const hardShadow=style['box-shadow']==='rgba(0, 0, 0, 0.02) 0px 2px 0px 0px';
+  const grayShadow=dpr===1.5 && node.node_name==='BUTTON' && borderColor==='rgb(217, 217, 217)' && hardShadow;
+  // A Blink button can have fractional layout width and an integral paint box.
+  // The width candidate must match the actual shadow, fill and stroke commands.
+  const width=grayShadow?Math.round(bounds.width):bounds.width;
+  const shadow=hardShadow && (dpr===1 || blue || grayShadow);
   if (node.node_type!==1 || style['background-color']!=='rgb(255, 255, 255)' || style['background-image']!=='none' ||
       (!shadow && style['box-shadow']!=='none') || style.opacity!=='1' || style.transform!=='none' ||
       style['mix-blend-mode']!=='normal' || style.filter!=='none' || (!enclosed && node.actual.clips.length) ||
       node.composition_group_path.some(group=>group.opacity!=='1')) return null;
-  if ((blue && (!shadow || ![bounds.x,bounds.y,bounds.width,bounds.height].every(v=>Number.isInteger(v*dpr)))) ||
+  if ((blue && !shadow) || ((blue || grayShadow) &&
+      ![bounds.x,bounds.y,width,bounds.height].every(v=>Number.isInteger(v*dpr))) ||
       (!blue && borderColor!=='rgb(217, 217, 217)')) return null;
   if (!sides.every(side=>style['border-'+side+'-width']==='1px' && style['border-'+side+'-style']==='solid' &&
     style['border-'+side+'-color']===borderColor)) return null;
   const radiusText=style['border-top-left-radius'];
   if (!/^\d+px$/.test(radiusText) || !corners.every(corner=>style['border-'+corner+'-radius']===radiusText)) return null;
   const radius=Number.parseInt(radiusText,10);
-  if (!Number.isInteger(radius) || radius<=1 || radius>16 || ![bounds.x,bounds.y,bounds.width,bounds.height].every(Number.isInteger) ||
-      radius*2>Math.min(bounds.width,bounds.height) || Math.max(bounds.width,bounds.height)>(dpr===1?340:332)) return null;
-  return {width:bounds.width,height:bounds.height,radius,stroke:1,color:blue?[64,150,255]:[217,217,217],...(shadow?{shadow}:{})};
+  if (!Number.isInteger(radius) || radius<=1 || radius>16 || ![bounds.x,bounds.y,width,bounds.height].every(Number.isInteger) ||
+      radius*2>Math.min(width,bounds.height) || Math.max(width,bounds.height)>(dpr===1?340:332)) return null;
+  return {width,height:bounds.height,radius,stroke:1,color:blue?[64,150,255]:[217,217,217],...(shadow?{shadow}:{})};
 }
 
 function rootCompositorSurfaces(layers) {
@@ -497,14 +504,15 @@ function outlineDrawMatcher(geometry) {
 
 async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometry) {
   const bounds=node.actual.bounds;
+  const paintBounds={...bounds,width:geometry.width};
   const blue=geometry.color[0]===64;
   const matchShape=outlineDrawMatcher(geometry);
   const matches=[];
-  const aperture={...bounds,height:bounds.height+(geometry.shadow?2:0)};
+  const aperture={...paintBounds,height:bounds.height+(geometry.shadow?2:0)};
   const layers=blue?rootCompositorSurfaces(compositorLayers).filter(layer=>layer.rootSurface):compositorLayers;
   for (const layer of compositingLayersForBounds(layers,aperture)) {
     const log=await compositorCommands(cdp,layer,logByLayer);
-    const command=geometry.shadow?outlineCommandInPaintSpace(log,layer,bounds,geometry,matchShape):
+    const command=geometry.shadow?outlineCommandInPaintSpace(log,layer,paintBounds,geometry,matchShape):
       firstPaintOnClearSurface(log,bounds,layer,matchShape);
     if (command) matches.push({layer,log,command});
   }

@@ -219,17 +219,20 @@ def capture_svg_alpha_codes(manifest, root, binary, *, backdrop=255, opacity=.88
     return bytes(codes)
 
 
-def capture_button_outline(manifest, root, binary, width, height, radius):
+def capture_button_outline(manifest, root, binary, width, height, radius, color=(64,150,255)):
     from .calibration import KIND, request_bytes, verify_native_control_geometry
 
     work = root/'out/demo-differential/native-button-outlines'/uuid.uuid4().hex
     work.mkdir(parents=True)
     request_path,output = work/'request.json',work/'output'
     geometry = dict(x=80,y=40,width=width,height=height)
-    shadow = dict(geometry,y=geometry['y']+2)
-    cells = [dict(identity='shadow',kind='alpha',rgb=[0]*3,source_alpha=.02,radius=radius,rect=shadow),
+    displaced = color == (217,)*3
+    offset = [0,2] if displaced else [0,0]
+    shadow = geometry if displaced else dict(geometry,y=geometry['y']+2)
+    shadow_args = dict(shadow_offset=offset) if displaced else {}
+    cells = [dict(identity='shadow',kind='alpha',rgb=[0]*3,source_alpha=.02,radius=radius,rect=shadow,**shadow_args),
              dict(identity='fill',kind='round',rgb=[255]*3,radius=radius,rect=geometry),
-             dict(identity='border',kind='border',rgb=[64,150,255],radius=radius,rect=geometry)]
+             dict(identity='border',kind='border',rgb=list(color),radius=radius,rect=geometry)]
     launch_id = work.name
     capture = manifest['environment']['native_capture']
     request = dict(schema_version=1,calibration_kind=KIND,nonce=uuid.uuid4().hex,process_launch_id=launch_id,
@@ -252,7 +255,7 @@ def capture_button_outline(manifest, root, binary, width, height, radius):
                 source.get('radius')!=radius or source.get('translation')!=[0,0] or
                 struct.pack('<f',source['source_alpha'])!=struct.pack('<f',cell.get('source_alpha',1)) or
                 source.get(key+'_commands')!=[index] or source.get('paint_opacity')!=1 or
-                (index==0 and (source.get('effect_kind')!=0 or source.get('offset')!=[0,0])) or
+                (index==0 and (source.get('effect_kind')!=0 or source.get('offset')!=offset)) or
                 (index==1 and source.get('clip_kind')!='viewport')):
             raise ProtocolError('native button outline differs from its independent source')
     pixel_width = record['capture']['width']

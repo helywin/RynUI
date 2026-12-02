@@ -850,6 +850,17 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
                                                {'spread': -4, 'offset': [0, 3]},
                                                {'spread': 0, 'offset': [0, 6]}])
         if sys.platform == 'win32':
+            ref = initial['resources']['context_tiles'][1]
+            tile = json.loads((output/ref['path']).read_bytes())
+            focus, = (row for row in tile['paint_stack']['layers']
+                      if row['node_name']=='BUTTON' and 'gallery.select.focus' in row['owner_targets'])
+            outline = focus['opaque_outline_surface']
+            geometry = dict(width=112,height=32,radius=6,stroke=1,color=[217]*3,shadow=True)
+            self.assertEqual(outline['geometry'],geometry)
+            self.assertEqual(outline['bounds'],focus['actual']['bounds'])
+            self.assertNotEqual(outline['bounds']['width'],geometry['width'])
+            self.assertEqual(sum(control['geometry']==geometry
+                                 for control in rows[-1]['resources']['opaque_outline_controls']),1)
             for step, identity in (('virtual-mounted', 'virtual'), ('virtual-drafted', 'virtual'), ('async-mounted', 'async'),
                                    ('async-delivered', 'async')):
                 checkpoint = next(row for row in rows if row['type']=='checkpoint' and row['step']==step)
