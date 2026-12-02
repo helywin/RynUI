@@ -180,6 +180,7 @@ class ShapeWitnesses:
         self.native_shadow_apertures = {}
         self.native_halo_apertures = {}
         self.native_button_outlines = {}
+        self.native_wide_focus_outlines = {}
         self.d3d12_opacity_codes = None
         environment = manifest.get('environment', {})
         native = environment.get('native', {})
@@ -201,13 +202,52 @@ class ShapeWitnesses:
             (self.split_coverage or self.fractional_translucent_outline) else None)
 
     def blend_pixels(self, inventories, dpr):
+        wide_focus = self._native_wide_focus_outline if dpr==1.5 and self.fractional_translucent_outline else None
         pixels = bind_blends(inventories, dpr, self.root, self.binary, self.blend_samples,
                              split_coverage=self.split_coverage, isolated_opacity=self.opacity_surface_rgb8,
                              fractional_outline=self.fractional_translucent_outline,
-                             outline_controls=self.outline_controls)
+                             outline_controls=self.outline_controls, read_wide_focus=wide_focus)
         if dpr==1.5 and self.fractional_translucent_outline and self.outline_controls:
             bind_button_outlines(pixels,inventories,self.outline_controls,self._native_button_outline)
         return pixels
+
+    def _native_wide_focus_outline(self, rows):
+        from .native_shadow_witness import capture_wide_focus_outline
+
+        source = [row['source'] for row in rows]
+        effects = [p['actual'] for p in source]
+        halo,fill,border = effects
+        owners = [p.get('owner') for p in source]
+        members = [p.get('submitted_membership',[]) for p in source]
+        if (owners[0] is None or any(owner!=owners[0] for owner in owners) or
+                any(len(m)!=1 or m[0].get('composition_group_path') for m in members) or
+                [p.get('effect_kind') for p in effects]!=[6,0,2] or
+                halo.get('shadow_filter')!=1 or halo.get('shadow_caster_inset')!=1 or
+                any(p.get('translation')!=[0,0] or p.get('paint_present') or p.get('path_present') for p in effects)):
+            return None
+        order = [(m[0]['command'],m[0]['instance']) for m in members]
+        if order!=sorted(set(order)):
+            return None
+        box=halo['bounds']
+        coords = tuple(box[axis] for axis in ('x','y','width','height'))
+        if any(v*1.5!=round(v*1.5) for v in coords):
+            return None
+        x,y,w,h=coords
+        limits = self.manifest['environment']['metrics']
+        if x<2 or y<2 or x+w+2>limits['logical_width'] or y+h+2>limits['logical_height']:
+            return None
+        for p in (halo,fill,border):
+            if 'clip' not in p:
+                return None
+            clip=p['clip']
+            if clip is not None and (clip['x']>x-2 or clip['y']>y-2 or
+                                     clip['x']+clip['width']<x+w+2 or clip['y']+clip['height']<y+h+2):
+                return None
+        key=coords, halo['radius']
+        if key not in self.native_wide_focus_outlines:
+            self.native_wide_focus_outlines[key] = capture_wide_focus_outline(
+                self.manifest,self.root,self.binary,box,halo['radius'])
+        return self.native_wide_focus_outlines[key]
 
     def _native_button_outline(self, width, height, radius):
         from .native_shadow_witness import capture_button_outline

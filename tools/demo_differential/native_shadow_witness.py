@@ -232,6 +232,66 @@ def capture_button_outline(manifest, root, binary, width, height, radius):
     return bytes(result),span,lines
 
 
+def capture_wide_focus_outline(manifest, root, binary, bounds, radius):
+    from .calibration import KIND, request_bytes, verify_native_control_geometry
+
+    work = root/'out/demo-differential/native-wide-focus'/uuid.uuid4().hex
+    work.mkdir(parents=True)
+    request_path,output = work/'request.json',work/'output'
+    halo = dict(alpha=.1,blur=0,offset=[0,0],rgb=[5,145,255],spread=2)
+    cells = [dict(identity='halo',kind='shadow',rect=bounds,radius=radius,foreground=halo['rgb'],
+                  background=[255]*3,focus_centerline=True,occluding_fill=dict(alpha=1,rgb=[255]*3),shadow=halo),
+             dict(identity='border',kind='border',rect=bounds,radius=radius,rgb=[22,119,255])]
+    environment = manifest['environment']
+    capture = environment['native_capture']
+    request = dict(schema_version=1,calibration_kind=KIND,nonce=uuid.uuid4().hex,process_launch_id=work.name,
+                   side='native',partition='train',board='train',fault='none',restart=False,repetitions=1,
+                   actual_dpr=1.5,font_files=[],binding=manifest['binding'],cells=cells,panels=[],clear_rgba=[1]*4,
+                   raster_policy=capture['font_raster_policies'][0],shape_rasterizer='skia-rounded-coverage')
+    request_path.write_bytes(request_bytes(request))
+    process([binary,'--request',request_path,'--output',output],work/'process',60,launch_id=work.name)
+    record,raw = read_opaque_control(output,work/'process',request,request_path,manifest,binary)
+    commands = record['submitted_commands']
+    if (len(record['controls'])!=2 or
+            [(p['kind'],p['first_instance'],p['instance_count']) for p in commands]!=[('rounded_effect',0,3)]):
+        raise ProtocolError('wide focus readback has a different source order')
+    shadow,border = record['controls']
+    verify_native_control_geometry(cells[1],border,commands)
+    left,top,w,h = (bounds[key] for key in ('x','y','width','height'))
+    inset = dict(x=left+.5,y=top+.5,width=w-1,height=h-1)
+    shadow_source = shadow['source']
+    fill = shadow_source['occluding_fill']
+    outline = border['source']
+    if (shadow['identity']!='halo' or shadow['kind']!='shadow' or shadow['rect']!=bounds or
+            shadow_source.get('radius')!=radius or shadow_source.get('caster_inset')!=1 or
+            shadow_source.get('caster_filter')!=1 or shadow_source.get('caster_knockout') is not True or
+            shadow_source.get('offset')!=[0,0] or shadow_source.get('blur')!=0 or shadow_source.get('spread')!=2 or
+            struct.pack('<f',shadow_source['source_alpha'])!=struct.pack('<f',.1) or
+            fill.get('actual_shape')!=inset or fill.get('radius')!=radius-.5 or fill.get('source_alpha')!=1 or
+            border['identity']!='border' or border['kind']!='border' or border['rect']!=bounds or
+            outline.get('source_alpha')!=1 or
+            any(source.get('packed_index')!=i or source.get('packed_index_commands')!=[0] or
+                source.get('paint_opacity')!=1 or source.get('translation')!=[0,0] or
+                source.get('effect_kind')!=kind or source.get('foreground')!=rgb
+                for i,(source,kind,rgb) in enumerate(zip((shadow_source,fill,outline), (6,0,2),
+                                                       (halo['rgb'],[255]*3,cells[1]['rgb']), strict=True)))):
+        raise ProtocolError('wide focus readback differs from the measured halo, fill or border')
+    display = record['capture']
+    x,y,width,height = (round(v*1.5) for v in (left-2,top-2,w+4,h+4))
+    stride = display['width']
+    if not (0<=x and x+width<=stride and 0<=y and y+height<=display['height']):
+        raise ProtocolError('wide focus readback exceeds the viewport')
+    rgb = bytearray()
+    for line in range(y,y+height):
+        start = 4*(line*stride+x)
+        row = raw[start:start+4*width]
+        if len(row)!=4*width or any(alpha!=255 for alpha in row[3::4]):
+            raise ProtocolError('wide focus readback omitted opaque pixels')
+        for i in range(0,len(row),4):
+            rgb.extend(row[i:i+3])
+    return bytes(rgb),width,height
+
+
 def opacity_codes(request, record, raw):
     capture = record['capture']
     comp = record.get('opacity_palette',{})

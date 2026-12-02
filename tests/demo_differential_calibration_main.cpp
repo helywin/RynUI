@@ -968,8 +968,21 @@ struct Board final {
                 pending.push_back({{}, effect});
                 observed_area = actual_effect(source, effect);
                 Json::Object fill_source;
-                static_cast<void>(actual_quad(fill_source, fill(area, rgba(occlusion.at("rgb"), fill_alpha),
-                                                                static_cast<float>(cell.at("radius").number()))));
+                const auto radius = static_cast<float>(cell.at("radius").number());
+                if (cell.contains("focus_centerline") && cell.at("focus_centerline").boolean()) {
+                    const auto c = rgba(occlusion.at("rgb"), fill_alpha);
+                    require(radius > 1 && area.width > 1 && area.height > 1 && c == std::array{1.F, 1.F, 1.F, 1.F} &&
+                                shadow.at("blur").number() == 0 && shadow.at("spread").number() == 2,
+                            "focus centerline requires the known exterior halo and white fill");
+                    const auto face = effects.add(make_shadow_effect(
+                        {{area.x + .5F, area.y + .5F, area.width - 1, area.height - 1}, radius - .5F},
+                        {ShadowKind::outer, {}, 0, 0, Color{1, 1, 1, 1}}));
+                    pending.push_back({{}, face});
+                    fill_source.emplace("actual_shape", rectangle(actual_effect(fill_source, face)));
+                } else {
+                    static_cast<void>(
+                        actual_quad(fill_source, fill(area, rgba(occlusion.at("rgb"), fill_alpha), radius)));
+                }
                 source.emplace("occluding_fill", std::move(fill_source));
                 if (cell.contains("reverse_shadow_order")) {
                     std::iter_swap(pending.end() - 1, pending.end() - 2);

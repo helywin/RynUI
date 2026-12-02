@@ -250,7 +250,11 @@ def _isolated_opacity_stacks(rows, side, dpr, split_coverage=False, d3d12_rounde
             yield (solid,round(x),round(y)),(shadow,fill)
 
 
-def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False, outline_controls=()):
+def _focus_mask_fits(width,height,spread):
+    return max(width,height)+2*(math.ceil(spread)+1)<=512
+
+
+def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False, outline_controls=(), *, wide_focus=False):
     translated_borders = set()
     for shadow, fill, border in zip(rows, rows[1:], rows[2:]):
         layers = (shadow, fill, border)
@@ -307,7 +311,7 @@ def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False, out
         if max(w, h) + 2 * guard + 1 <= 512:
             yield (spec, dx, dy), layers
         fractional_focus = (fractional_outline and dpr==1.5 and width==1.5 and
-                            max(w,h)+2*(math.ceil(spread)+1)<=512 and
+                            (wide_focus or _focus_mask_fits(w,h,spread)) and
                             all(value == int(value) for value in (x,y,w,h,radius)))
         if ((dpr==1 and split_border or fractional_focus) and not translated and spread==2*dpr and inset==dpr
                 and shadow_color==(5,145,255) and border_color==(22,119,255)
@@ -648,11 +652,12 @@ def _observed_opacity_body(spec,fill):
 
 
 def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
-                isolated_opacity=False, fractional_outline=False, outline_controls=None):
+                isolated_opacity=False, fractional_outline=False, outline_controls=None, read_wide_focus=None):
     outline_controls = outline_controls or {}
     paired = {}
     for side, rows in zip(('web', 'native'), inventories, strict=True):
-        for key, layers in _stacks(rows, side, dpr, split_coverage, fractional_outline, outline_controls):
+        for key, layers in _stacks(rows,side,dpr,split_coverage,fractional_outline,outline_controls,
+                                   wide_focus=read_wide_focus is not None):
             paired.setdefault(key, {}).setdefault(side, []).append(layers)
         if isolated_opacity:
             for key,layers in _isolated_opacity_stacks(rows,side,dpr,split_coverage,d3d12_rounded_rgb8=fractional_outline):
@@ -673,11 +678,29 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
              if (key[0][5] or fill_pair(layers) not in outlined)
              and (len(key[0]) != 18 or fill_pair(layers) not in isolated_solid)
              and (len(key[0])>21 or tuple(tuple(map(id,side)) for side in layers) not in independent_outlines)}
-    needed = list(dict.fromkeys(spec for spec, _, _ in valid if spec not in cache))
+    wide = {key for key in valid if dpr==1.5 and key[0][23:]==(True,) and
+            not _focus_mask_fits(key[0][2],key[0][3],key[0][7])}
+    needed = list(dict.fromkeys(key[0] for key in valid if key not in wide and key[0] not in cache))
     for start in range(0, len(needed), 32):
         _batch(root, binary, needed[start:start+32], cache)
     pixels = {}
     for (spec, dx, dy), layers in valid.items():
+        focus = _observed_focus_prefix(spec,layers[0][0],dpr) if len(spec)>23 and spec[23] else None
+        if (spec,dx,dy) in wide:
+            native = read_wide_focus(layers[1])
+            if native is None:
+                continue
+            rgb,width,height = native
+            web,web_width,web_height,inset = focus
+            if (web_width,web_height,inset)!=(width,height,0) or len(rgb)!=3*width*height:
+                raise ProtocolError('wide focus readback and Chromium replay apertures differ')
+            left,top = dx+int(spec[0])-3,dy+int(spec[1])-3
+            for i in range(width*height):
+                at = 3*i
+                values = tuple(web[at:at+3]),tuple(rgb[at:at+3])
+                if values[0]!=values[1]:
+                    pixels.setdefault((left+i%width,top+i//width),[]).append((layers,values))
+            continue
         geometry = (spec[2]/dpr,spec[3]/dpr,spec[4]/dpr) + ((True,) if spec[8]>0 else ())
         control = outline_controls[geometry] if len(spec)>21 and spec[21] else None
         if control and dpr==1:
@@ -694,7 +717,6 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
                 if len(raw)!=3*width*height:
                     raise ProtocolError('Chromium popup outline replay differs from its aperture')
                 control = raw,width,height
-        focus = _observed_focus_prefix(spec,layers[0][0],dpr) if len(spec)>23 and spec[23] else None
         opacity_body = (_observed_opacity_body(spec,layers[0][1]) if dpr==1.5 and len(spec)>20 and spec[20] else None)
         for (x, y), values in cache[spec].items():
             if control:

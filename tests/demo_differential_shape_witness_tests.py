@@ -584,6 +584,47 @@ class RoundedBlendWitnessTests(unittest.TestCase):
                     self.assertEqual([spec[2] for spec in requests if spec[23:]==(True,)],
                                      [498] if logical_width==332 else [])
 
+    def test_wide_fractional_focus_requires_native_gpu_readback(self):
+        web, native = [hard_shadow_stack(side) for side in ('web','native')]
+        for rows in (web,native):
+            rows[0]['color'] = (5/255,145/255,1)
+            rows[2]['color'] = (22/255,119/255,1)
+            for row in rows:
+                row['bounds'] = dict(row['bounds'],width=row['bounds']['width']+80)
+                row['clips'] = []
+        bounds = web[0]['bounds']
+        width, height = 516, 54
+        white = bytes((255,))*(3*width*height)
+        expected = ((133,186,255),(134,186,255))
+        halo = bytes((234,245,255))+white[3:]
+        packet = dict(source='Chromium LayerTree.replaySnapshot',last_command=28,width=width,height=height,
+                      transparent_backdrop=True,backdrop_command=24,
+                      backdrop_sha256=hashlib.sha256(bytes(4*width*height)).hexdigest(),
+                      rgb=base64.b64encode(bytes(expected[0])+white[3:]).decode('ascii'))
+        web[0]['source'].update(actual=dict(bounds=bounds),focus_halo=dict(
+            source='Chromium LayerTree.replaySnapshot',layer_id='9',command=25,bounds=bounds,radius=6,
+            width=width,height=height,rgb=base64.b64encode(halo).decode('ascii'),focus_prefix=packet))
+        root, mock = Path.cwd(), Path('out/mock')
+
+        def readback(rows):
+            self.assertEqual(rows,native)
+            return bytes(expected[1])+white[3:],width,height
+
+        with patch('demo_differential.shape_blend_witness._batch') as cpu:
+            self.assertFalse(bind_blends((web,native),1.5,root,mock,{},fractional_outline=True))
+            self.assertFalse(bind_blends((web,native),1.5,root,mock,{},fractional_outline=True,
+                                         read_wide_focus=lambda _: None))
+            pixels = bind_blends((web,native),1.5,root,mock,{},fractional_outline=True,read_wide_focus=readback)
+            cpu.assert_not_called()
+        point = (-3,195)
+        sides = tuple(dict(active=rows) for rows in (web,native))
+        self.assertEqual(verified_blend(pixels,*point,1.5,sides,expected),expected[0])
+        self.assertIsNone(verified_blend(pixels,*point,1.5,sides,((255,)*3,expected[1])))
+        self.assertIsNone(verified_blend(pixels,*point,1.5,sides,(expected[0],(255,)*3)))
+        with self.assertRaisesRegex(ProtocolError,'apertures differ'):
+            bind_blends((web,native),1.5,root,mock,{},fractional_outline=True,
+                        read_wide_focus=lambda _: (white,width-1,height))
+
     def test_soft_shadow_replays_the_independently_matched_hard_edge_below_it(self):
         from demo_differential.comparison import _encoded_shadow_pair
         from demo_differential.shape_blend_witness import bind_hard_shadow_backdrops
