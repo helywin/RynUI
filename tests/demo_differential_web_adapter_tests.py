@@ -773,6 +773,14 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
                'font_files': json.loads(FONT_FILE.read_text(encoding='utf-8'))}
         _, rows, output = self.execute(req)
         opened = next(row for row in rows if row['type']=='checkpoint' and row['step']=='opened')
+        initial = next(row for row in rows if row['type']=='checkpoint' and row['step']=='initial')
+        scrolled_reference = initial['resources']['context_tiles'][2]
+        scrolled = json.loads((output/scrolled_reference['path']).read_bytes())
+        wide, = (row for row in scrolled['paint_stack']['layers'] if 'gallery.select.multiple' in row['owner_targets'] and
+                 'opaque_outline_surface' in row)
+        geometry = dict(width=340,height=32,radius=6,stroke=1,color=[217]*3)
+        self.assertEqual(wide['opaque_outline_surface']['geometry'],geometry)
+        self.assertTrue(any(ctrl['geometry']==geometry for ctrl in rows[-1]['resources']['opaque_outline_controls']))
         reference = opened['resources']['context_tiles'][0]
         tile = json.loads((output/reference['path']).read_bytes())
         owner, = (row for row in tile['paint_stack']['layers'] if 'gallery.select.numeric' in row['owner_targets'] and

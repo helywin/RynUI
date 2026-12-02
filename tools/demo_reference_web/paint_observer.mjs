@@ -395,7 +395,7 @@ function opaqueOutlineGeometry(node, dpr, enclosed=false) {
   if (!/^\d+px$/.test(radiusText) || !corners.every(corner=>style['border-'+corner+'-radius']===radiusText)) return null;
   const radius=Number.parseInt(radiusText,10);
   if (!Number.isInteger(radius) || radius<=1 || radius>16 || ![bounds.x,bounds.y,bounds.width,bounds.height].every(Number.isInteger) ||
-      radius*2>Math.min(bounds.width,bounds.height) || Math.max(bounds.width,bounds.height)>332) return null;
+      radius*2>Math.min(bounds.width,bounds.height) || Math.max(bounds.width,bounds.height)>(dpr===1?340:332)) return null;
   return {width:bounds.width,height:bounds.height,radius,stroke:1,color:blue?[64,150,255]:[217,217,217],...(shadow?{shadow}:{})};
 }
 

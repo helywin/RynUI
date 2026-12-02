@@ -52,7 +52,7 @@ def opaque_outline_controls(rows, dpr, image_module):
         if (set(g) != fields or (shadow and dpr not in (1,1.5)) or
                 any(type(g[k]) is not int for k in ('width','height','radius','stroke')) or
                 not 1 < g['radius'] <= 16 or not 2*g['radius'] <= min(g['width'],g['height']) or
-                max(g['width'],g['height']) > 332 or g['stroke'] != 1 or g['color'] != color):
+                max(g['width'],g['height']) > (340 if dpr==1 else 332) or g['stroke'] != 1 or g['color'] != color):
             raise ProtocolError('invalid independent Chromium outline geometry')
         key = (g['width'],g['height'],g['radius']) + ((True,) if shadow else ())
         encoded = row.get('png')
@@ -93,7 +93,7 @@ def _observed_outline(fill, geometry, color=(217,217,217)):
         width,height = map(int,geometry[:2])
         return (not clips and shared is None and len(geometry)==3 and isinstance(root,dict) and
                 type(root.get('last_command')) is int and root['last_command']==receipt['command']-1 and
-                root['last_command']>0 and 0<width<=332 and 0<height<=384 and
+                root['last_command']>0 and 0<width<=340 and 0<height<=384 and
                 isinstance(rgb:=root.get('rgb'),str) and len(rgb)==4*width*height and
                 root.get('sha256')==hashlib.sha256(b'\xff'*(4*width*height)).hexdigest())
     if not clips and shared is None:
