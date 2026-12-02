@@ -17,7 +17,7 @@ from demo_differential.comparison import _layer_coverage
 from demo_differential.protocol import ProtocolError
 from demo_differential.shape_blend_witness import (
     _bind_focus_outline_readback, _bind_focus_popup_shadow, _isolated_opacity_stacks, _observed_outline,
-    _samples, _stacks, bind_blends, verified_blend,
+    _overlapping_popup_shadow_pixels, _samples, _stacks, bind_blends, verified_blend,
 )
 from demo_differential.shape_witness import ShapeWitnesses, edge_samples, locked_edge_value, shape_request, shadow_group_request
 
@@ -752,6 +752,13 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         layers = object()
         _bind_focus_outline_readback(pixels,layers,(web,5,5,2),(native,5,5),4,20,1)
         self.assertEqual(pixels,{(4,20):[(layers,colors)]})
+        focus = dict(kind='border')
+        shadow = dict(bound_shadow_pair=(object(),1,(bytes([0]),1,1,(4,20)),(bytes([2]),1,1,(4,20))))
+        covered = _overlapping_popup_shadow_pixels([focus,shadow],(focus,),(2,18,5,5))
+        self.assertEqual(covered,{(4,20)})
+        pixels.clear()
+        _bind_focus_outline_readback(pixels,layers,(web,5,5,2),(native,5,5),4,20,1,shadowed=covered)
+        self.assertFalse(pixels)
 
     def test_d3d12_popup_shadow_requires_the_ordered_focus_and_shadow_sources(self):
         point = (15,15)

@@ -733,6 +733,20 @@ def _bind_focus_popup_shadow(pixels, inventories, layers, focus, read_native):
             pixels.setdefault(xy,[]).append((allowed,(web_pixel,native_pixel)))
 
 
+def _overlapping_popup_shadow_pixels(rows, focus, aperture):
+    left,top,width,height = aperture
+    boundary = next(i for i,row in enumerate(rows) if row is focus[-1]) + 1
+    groups = {id(group):group for row in rows[boundary:] if (group:=row.get('bound_shadow_pair')) is not None}
+    pixels = set()
+    for group in groups.values():
+        for alpha,span,lines,(shadow_x,shadow_y) in group[2:]:
+            for y in range(max(top,shadow_y),min(top+height,shadow_y+lines)):
+                for x in range(max(left,shadow_x),min(left+width,shadow_x+span)):
+                    if alpha[(y-shadow_y)*span+x-shadow_x]:
+                        pixels.add((x,y))
+    return pixels
+
+
 def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
                 isolated_opacity=False, fractional_outline=False, outline_controls=None, read_wide_focus=None):
     outline_controls = outline_controls or {}
@@ -771,10 +785,15 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
         if dpr==1.5 and read_wide_focus is not None and focus and focus[-1]==0:
             _bind_focus_popup_shadow(pixels,inventories,layers,focus,read_wide_focus)
         is_wide = (spec,dx,dy) in wide
+        shadowed = None
         if (focus and read_wide_focus is not None and (dpr==1 or is_wide and focus[-1]==0) and
                 (native := read_wide_focus(layers[1])) is not None):
-            _bind_focus_outline_readback(pixels,layers,focus,native,dx+int(spec[0]),dy+int(spec[1]),dpr)
-            continue
+            x,y = dx+int(spec[0]),dy+int(spec[1])
+            shadowed = (_overlapping_popup_shadow_pixels(inventories[0],layers[0],(x-2,y-2,*focus[1:3]))
+                        if dpr==1 else set())
+            _bind_focus_outline_readback(pixels,layers,focus,native,x,y,dpr,shadowed=shadowed)
+            if not shadowed:
+                continue
         if is_wide:
             continue
         geometry = (spec[2]/dpr,spec[3]/dpr,spec[4]/dpr) + ((True,) if spec[8]>0 else ())
@@ -797,6 +816,8 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
                 control = raw,width,height
         opacity_body = (_observed_opacity_body(spec,layers[0][1]) if dpr==1.5 and len(spec)>20 and spec[20] else None)
         for (x, y), values in cache[spec].items():
+            if shadowed is not None and (x+dx,y+dy) not in shadowed:
+                continue
             if control:
                 rgb,width,height = control
                 px,py = x-int(spec[0]),y-int(spec[1])
@@ -824,7 +845,7 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
     return pixels
 
 
-def _bind_focus_outline_readback(pixels, layers, focus, native, x, y, dpr):
+def _bind_focus_outline_readback(pixels, layers, focus, native, x, y, dpr, *, shadowed=()):
     rgb,width,height = native
     web,web_width,web_height,inset = focus
     if ((web_width,web_height)!=(width,height) or len(rgb)!=3*width*height or
@@ -835,8 +856,9 @@ def _bind_focus_outline_readback(pixels, layers, focus, native, x, y, dpr):
         for dx in range(inset,width-inset):
             at = 3*(dy*width+dx)
             values = tuple(web[at:at+3]),tuple(rgb[at:at+3])
-            if values[0]!=values[1]:
-                pixels.setdefault((left+dx,top+dy),[]).append((layers,values))
+            point = left+dx,top+dy
+            if values[0]!=values[1] and point not in shadowed:
+                pixels.setdefault(point,[]).append((layers,values))
 
 
 def pixel_inside_fill(row, x, y, dpr, *, rounded_core=False):
