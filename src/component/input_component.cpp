@@ -2893,7 +2893,14 @@ void InputComponentHost::synchronize_input_geometry(runtime::Size window, runtim
         // direction still controls shaping without moving the editor or its affixes.
         const bool right_aligned = state->layout.right_to_left ||
                                    (state->align_inherited_direction && state->direction == TextDirection::RightToLeft);
-        const float inline_alignment = right_aligned ? std::max(0.0F, viewport.width - measurement.width) : 0.0F;
+        // Resolve inline-end alignment on the line box grid before the glyph
+        // atlas chooses a physical phase. Keep the shaped advances unrounded.
+        constexpr float line_box_units_per_logical_pixel = 64.0F;
+        const float inline_alignment =
+            right_aligned
+                ? std::floor(std::max(0.0F, viewport.width - measurement.width) * line_box_units_per_logical_pixel) /
+                      line_box_units_per_logical_pixel
+                : 0.0F;
         if (inline_alignment > 0) {
             state->geometry.scroll_offset = -inline_alignment;
         }

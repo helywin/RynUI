@@ -173,6 +173,41 @@ void rtl_paragraph_edges_for_ltr_input() {
     check(!map.uses_rtl_editor_edges(), "paragraph edges replaced positions of live preedit");
 }
 
+void fractional_inline_end_alignment() {
+    Fixture f;
+    constexpr float scale = 1.5F;
+    f.font_scale = scale;
+    f.inputs.set_display_scale(scale);
+    fonts(f);
+    const String text{u8"popup 内独立草稿"};
+    Signal<String> value{String{}};
+    InputRef ref;
+    f.inputs.mount(Content{[&] {
+        ConfigProvider(
+            ConfigProviderProps{}.direction(TextDirection::RightToLeft), ConfigProviderContent{[&] {
+                Input(InputProps{}.value(value).placeholder(text).ref(ref).layout(LayoutStyle{}.width(dp(176.003F))));
+            }});
+    }});
+    f.synchronize();
+    const auto mounted = f.inputs.mounted_inputs().front();
+    const auto placeholder = f.inputs.layout_snapshot(mounted.component);
+    const float free_space = placeholder.viewport.width - placeholder.text_width;
+    const float alignment = std::floor(free_space * 64.0F) / 64.0F;
+    check(alignment > 0 && alignment < free_space && placeholder.scroll_offset == -alignment,
+          "RTL placeholder did not resolve the line box before physical glyph phases");
+    check(ref.focus(), "RTL fractional placeholder focus failed");
+    f.synchronize();
+    const auto focused = f.inputs.layout_snapshot(mounted.component);
+    check(focused.scroll_offset == placeholder.scroll_offset &&
+              focused.caret.x + focused.caret.width <= focused.clip.x + focused.clip.width + .001F,
+          "RTL placeholder focus changed alignment or clipped the caret");
+    value.set(text);
+    f.synchronize();
+    const auto entered = f.inputs.layout_snapshot(mounted.component);
+    check(entered.text_width == placeholder.text_width && entered.scroll_offset == placeholder.scroll_offset,
+          "entering the same text altered the RTL alignment or shaping width");
+}
+
 void wrapped_and_masked() {
     Fixture f;
     fonts(f);
@@ -276,6 +311,7 @@ int main() {
         visual_navigation_and_transactions();
         disjoint_selection_and_affinity();
         rtl_paragraph_edges_for_ltr_input();
+        fractional_inline_end_alignment();
         wrapped_and_masked();
         reactive_direction_and_invalid_configuration();
         std::cout << "Bidi input navigation, selection, session, clipboard and mask contracts passed\n";
