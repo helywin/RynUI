@@ -760,37 +760,41 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         _bind_focus_outline_readback(pixels,layers,(web,5,5,2),(native,5,5),4,20,1,shadowed=covered)
         self.assertFalse(pixels)
 
-    def test_d3d12_popup_shadow_requires_the_ordered_focus_and_shadow_sources(self):
+    def test_popup_shadow_requires_the_ordered_focus_and_shadow_sources(self):
         point = (15,15)
-        group = (2,(bytes([1]),1,1,point),None)
-        focus = tuple((dict(kind='border',bounds=dict(x=12,y=12),source=dict(owner_targets=['select'])),)
-                      for _ in range(2))
-        shadows = tuple(tuple(dict(kind='shadow',d3d12_shadow_backdrop=group,
-                                   source=dict(owner_targets=['select.popup'])) for _ in range(2))
-                        for _ in range(2))
-        layers = tuple([*under,*over] for under,over in zip(focus,shadows,strict=True))
+        shadow_plane = bytes([1]),1,1,point
         border = (22,119,255)
         expected = (21,118,254),border
+        profiles = ((1,'bound_shadow_pair',(object(),2,shadow_plane,shadow_plane)),
+                    (1.5,'d3d12_shadow_backdrop',(2,shadow_plane,None)))
+        for dpr,group_key,group in profiles:
+            with self.subTest(dpr=dpr):
+                x,y = (value/dpr+2 for value in point)
+                focus = tuple((dict(kind='border',bounds=dict(x=x,y=y),source=dict(owner_targets=['select'])),)
+                              for _ in range(2))
+                shadow_source = dict(kind='shadow',source=dict(owner_targets=['select.popup']),**{group_key:group})
+                shadows = tuple(tuple(dict(shadow_source) for _ in range(2)) for _ in range(2))
+                layers = tuple([*under,*over] for under,over in zip(focus,shadows,strict=True))
 
-        def read_native(rows, *, popup):
-            self.assertIs(rows,focus[1])
-            self.assertEqual(popup,shadows[1])
-            return bytes(border),1,1
+                def read_native(rows, *, popup):
+                    self.assertIs(rows,focus[1])
+                    self.assertEqual(popup,shadows[1])
+                    return bytes(border),1,1
 
-        pixels = {}
-        _bind_focus_popup_shadow(pixels,layers,focus,(bytes(border),1,1,0),read_native)
-        sides = tuple(dict(active=rows) for rows in layers)
-        self.assertEqual(verified_blend(pixels,*point,1.5,sides,expected),expected[0])
-        self.assertIsNone(verified_blend(pixels,*point,1.5,(sides[0],dict(active=list(focus[1]))),expected))
-        self.assertIsNone(verified_blend(pixels,*point,1.5,(dict(active=list(shadows[0])),sides[1]),expected))
-        for i in range(2):
-            erased = list(expected)
-            erased[i] = (255,)*3
-            self.assertIsNone(verified_blend(pixels,*point,1.5,sides,tuple(erased)))
+                pixels = {}
+                prefix = bytes(border),1,1,0
+                self.assertEqual(_bind_focus_popup_shadow(pixels,layers,focus,prefix,read_native,dpr=dpr),{point})
+                sides = tuple(dict(active=rows) for rows in layers)
+                self.assertEqual(verified_blend(pixels,*point,dpr,sides,expected),expected[0])
+                self.assertIsNone(verified_blend(pixels,*point,dpr,(sides[0],dict(active=list(focus[1]))),expected))
+                self.assertIsNone(verified_blend(pixels,*point,dpr,(dict(active=list(shadows[0])),sides[1]),expected))
+                for i in range(2):
+                    erased = list(expected)
+                    erased[i] = (255,)*3
+                    self.assertIsNone(verified_blend(pixels,*point,dpr,sides,tuple(erased)))
 
-        pixels = {}
-        _bind_focus_popup_shadow(pixels,(layers[0][::-1],layers[1]),focus,(bytes(border),1,1,0),read_native)
-        self.assertFalse(pixels)
+                self.assertFalse(_bind_focus_popup_shadow(
+                    {},(layers[0][::-1],layers[1]),focus,prefix,read_native,dpr=dpr))
 
     def test_soft_shadow_replays_the_independently_matched_hard_edge_below_it(self):
         from demo_differential.comparison import _encoded_shadow_pair

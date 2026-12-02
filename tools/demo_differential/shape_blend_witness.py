@@ -688,31 +688,32 @@ def _observed_opacity_body(spec,fill):
     return raw,width,height
 
 
-def _following_popup_shadows(rows, focus):
+def _following_popup_shadows(rows, focus, group_key, count_index):
     owners = {f'{owner}.popup' for owner in focus[0]['source'].get('owner_targets',())}
     if not owners:
         return {}
     start = next(i for i,row in enumerate(rows) if row is focus[-1]) + 1
     groups = {}
     for row in rows[start:]:
-        group = row.get('d3d12_shadow_backdrop')
+        group = row.get(group_key)
         if group is not None and owners.intersection(row['source'].get('owner_targets',())):
             groups.setdefault(id(group),[]).append(row)
     return {key: tuple(members) for key,members in groups.items()
-            if len(members)==members[0]['d3d12_shadow_backdrop'][0]}
+            if len(members)==members[0][group_key][count_index]}
 
 
-def _bind_focus_popup_shadow(pixels, inventories, layers, focus, read_native):
-    web,native = (_following_popup_shadows(rows,part)
+def _bind_focus_popup_shadow(pixels, inventories, layers, focus, read_native, *, dpr=1.5):
+    group_key,count_index = ('bound_shadow_pair',1) if dpr==1 else ('d3d12_shadow_backdrop',0)
+    web,native = (_following_popup_shadows(rows,part,group_key,count_index)
                   for rows,part in zip(inventories,layers,strict=True))
     matched = web.keys() & native.keys()
     if len(matched)!=1:
-        return
+        return set()
     key, = matched
     web_shadows,native_shadows = web[key],native[key]
-    _,(alpha,span,lines,(shadow_x,shadow_y)),_ = web_shadows[0]['d3d12_shadow_backdrop']
+    alpha,span,lines,(shadow_x,shadow_y) = web_shadows[0][group_key][count_index+1]
     rgb,width,height,_ = focus
-    left,top = (round((layers[0][0]['bounds'][axis]-2)*1.5) for axis in ('x','y'))
+    left,top = (round((layers[0][0]['bounds'][axis]-2)*dpr) for axis in ('x','y'))
     colors = {}
     for y in range(max(top,shadow_y),min(top+height,shadow_y+lines)):
         for x in range(max(left,shadow_x),min(left+width,shadow_x+span)):
@@ -722,15 +723,18 @@ def _bind_focus_popup_shadow(pixels, inventories, layers, focus, read_native):
             if shadow and color!=b'\xff'*3:
                 colors[x,y] = index,tuple(code*(256-shadow)//256 for code in color)
     if not colors or (readback := read_native(layers[1],popup=native_shadows)) is None:
-        return
+        return set()
     native_rgb,native_width,native_height = readback
     if (width,height)!=(native_width,native_height) or len(native_rgb)!=3*width*height:
         raise ProtocolError('focus and popup shadow readback apertures differ')
     allowed = ((*layers[0],*web_shadows),(*layers[1],*native_shadows))
+    witnessed = set()
     for xy,(index,web_pixel) in colors.items():
         native_pixel = tuple(native_rgb[index:index+3])
         if web_pixel!=native_pixel:
             pixels.setdefault(xy,[]).append((allowed,(web_pixel,native_pixel)))
+            witnessed.add(xy)
+    return witnessed
 
 
 def _overlapping_popup_shadow_pixels(rows, focus, aperture):
@@ -782,8 +786,8 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
     pixels = {}
     for (spec, dx, dy), layers in valid.items():
         focus = _observed_focus_prefix(spec,layers[0][0],dpr) if len(spec)>23 and spec[23] else None
-        if dpr==1.5 and read_wide_focus is not None and focus and focus[-1]==0:
-            _bind_focus_popup_shadow(pixels,inventories,layers,focus,read_wide_focus)
+        popup_focus = (_bind_focus_popup_shadow(pixels,inventories,layers,focus,read_wide_focus,dpr=dpr)
+                       if read_wide_focus is not None and focus and focus[-1]==0 else ())
         is_wide = (spec,dx,dy) in wide
         shadowed = None
         if (focus and read_wide_focus is not None and (dpr==1 or is_wide and focus[-1]==0) and
@@ -792,6 +796,7 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
             shadowed = (_overlapping_popup_shadow_pixels(inventories[0],layers[0],(x-2,y-2,*focus[1:3]))
                         if dpr==1 else set())
             _bind_focus_outline_readback(pixels,layers,focus,native,x,y,dpr,shadowed=shadowed)
+            shadowed.difference_update(popup_focus)
             if not shadowed:
                 continue
         if is_wide:
@@ -894,9 +899,10 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
     px, py = (x + .5) / dpr, (y + .5) / dpr
     def admissible(allowed, side, rounded_core, popup=None):
         active = side['active']
-        group = allowed[-1].get('d3d12_shadow_backdrop')
-        if group is not None and (not active or active[-1].get('d3d12_shadow_backdrop') is not group or
-                all(row.get('d3d12_shadow_backdrop') is group for row in active)):
+        group_key = 'bound_shadow_pair' if dpr==1 else 'd3d12_shadow_backdrop'
+        group = allowed[-1].get(group_key)
+        if group is not None and (not active or active[-1].get(group_key) is not group or
+                all(row.get(group_key) is group for row in active)):
             return False
         if ((dpr == 1 or popup is not None) and len(active) > 1 and not any(active[0] is row for row in allowed) and
                 (coverage := side.get('coverages')) is not None and
