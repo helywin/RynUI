@@ -16,7 +16,7 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
                                           _web_glyph_support,_witnessed_glyph_rounding,_tinted_raster_ink_codes,_shadow_tail,_text_advance_error,
                                           _matches_soft_shadow_rgb,_empty_select_compositor_caret,_rtl_editor_caret,_hard_paint_gates,
                                           _clip_intersection,_tiled_target_clips,_glyph_in_sampled_region,
-                                          _glyph_fully_occluded,
+                                          _glyph_fully_occluded,_sampled_glyph_ink_occluded,
                                           _witnessed_black_glyph_over_tint,_opaque_fill_encoding,_flat_opacity_fill,
                                           _opacity_fill_under_svg_guard,_white_ink_opacity_rgb8,_glyph_witness_endpoints,
                                           _possibly_solid_glyph_ink,_opaque_backdrop_glyph_codes,_observed_opaque_border_core,
@@ -652,6 +652,20 @@ class LayeredTests(unittest.TestCase):
         receipt['bounds'] = bounds
         receipt.pop('command')
         self.assertEqual(_black_glyph_over_tint_codes(sides, 17), ((230,)*3, (231,)*3))
+
+    def test_glyph_sampled_ink_requires_a_complete_later_opaque_write(self):
+        glyph=dict(bounds=box(-1,2,4,1),clips=[],groups=[],
+                   native_glyph_mask=(GlyphWitness(0,0,4,1,bytes((0,255,111,0))),-1,2))
+        popup=dict(kind='fill',alpha=1,opacity=1,groups=[('popup',1)],bounds=box(0,0,2,5),radii=0,clips=[])
+        region=(-2,0,4,5)
+        self.assertFalse(_glyph_fully_occluded(glyph,[popup],1))
+        self.assertTrue(_sampled_glyph_ink_occluded(glyph,[popup],region,1))
+        self.assertFalse(_sampled_glyph_ink_occluded(glyph,[],region,1))
+        self.assertFalse(_sampled_glyph_ink_occluded(glyph,[dict(popup,groups=[('popup',.95)])],region,1))
+        self.assertFalse(_sampled_glyph_ink_occluded(glyph,[dict(popup,clips=[box(.25,0,2,5)])],region,1))
+        mask=GlyphWitness(0,0,4,1,bytes((0,255,111,2)))
+        self.assertFalse(_sampled_glyph_ink_occluded(dict(glyph,native_glyph_mask=(mask,-1,2)),[popup],region,1))
+        self.assertFalse(_sampled_glyph_ink_occluded(glyph,[popup],(2,0,4,5),1))
 
     def test_integral_straight_stroke_has_no_transition_at_a_touching_aperture(self):
         from demo_differential.comparison import _layer_coverage

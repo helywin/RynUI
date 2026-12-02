@@ -388,19 +388,25 @@ def _pixel_aperture_overlaps(bounds,point,dpr):
         (point[1]*dpr,bounds['y']*dpr,(bounds['y']+bounds['height'])*dpr)))
 
 
-def _glyph_in_sampled_region(row, box, dpr):
+def _glyph_aperture(row, box, dpr):
     left,top,right,bottom=box
     for rect in (row['bounds'],*row['clips']):
         left=max(left,math.ceil(rect['x']*dpr-.5))
         top=max(top,math.ceil(rect['y']*dpr-.5))
         right=min(right,math.ceil((rect['x']+rect['width'])*dpr-.5))
         bottom=min(bottom,math.ceil((rect['y']+rect['height'])*dpr-.5))
-    if left>=right or top>=bottom:
+    return (left,top,right,bottom) if left<right and top<bottom else None
+
+
+def _glyph_in_sampled_region(row, box, dpr):
+    aperture = _glyph_aperture(row,box,dpr)
+    if aperture is None:
         return False
     support=row.get('native_glyph_mask')
     if support is None:
         return True
     mask,x,y=support
+    left,top,right,bottom=aperture
     # The submitted quad includes transparent atlas padding. A context tile
     # that only intersects that padding cannot independently witness ink.
     return any(mask.at(px-x,py-y) for py in range(max(top,y),min(bottom,y+mask.height))
@@ -429,6 +435,29 @@ def _glyph_fully_occluded(row, later_layers, dpr):
             if _clip_intersection(visible,interior)==visible:
                 return True
     return False
+
+
+def _sampled_glyph_ink_occluded(row, later_layers, box, dpr):
+    support = row.get('native_glyph_mask')
+    aperture = _glyph_aperture(row,box,dpr)
+    if support is None or aperture is None:
+        return False
+    fills = [layer for layer in later_layers if layer['kind']=='fill' and layer['alpha']==1 and
+             layer['opacity']==1 and all(opacity==1 for _,opacity in layer['groups'])]
+    if not fills:
+        return False
+    mask,x,y = support
+    left,top,right,bottom = aperture
+    # The independent raster mask excludes transparent borders and bearings.
+    # Every sampled ink pixel still needs a fully opaque later write.
+    found_ink = False
+    for py in range(max(top,y),min(bottom,y+mask.height)):
+        for px in range(max(left,x),min(right,x+mask.width)):
+            if mask.at(px-x,py-y):
+                found_ink = True
+                if not any(opaque_pixel_fill(fill,1,px,py,dpr) for fill in fills):
+                    return False
+    return found_ink
 
 
 _PAINT_BIN_PHYSICAL_PX = 32
@@ -3430,7 +3459,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             if joint_witness:
                 measurements.append(dict(target=row['identity'],category='typography',pixel_evidence='joint shared SFNT outline; this layer identity/order independently checked'))
             elif (presence.get((1,row['identity']),0)<=0 and
-                  not _glyph_fully_occluded(row,native_layers[index+1:],dpr)):
+                  not _glyph_fully_occluded(row,native_layers[index+1:],dpr) and
+                  not _sampled_glyph_ink_occluded(row,native_layers[index+1:],box,dpr)):
                 fail('typography','visible glyph has no independent exposed ink witness',source=row['identity'])
     for (sources,axis),(first,second) in joint_planes.items():
         if not any(first.values()):continue
