@@ -1142,6 +1142,30 @@ class LayeredTests(unittest.TestCase):
         native_shadow['native_shadow_clip_chain'] = [box(12.5, 7, 2, 2)]
         self.assertIsNone(_encoded_shadow_over_svg(sides, observed, 12, 7))
 
+    def test_zero_ink_svg_guard_requires_both_masks_and_exact_shadow_replay(self):
+        from demo_differential.comparison import _encoded_shadow_over_svg
+
+        point = (12,7)
+        zero_mask = GlyphWitness(0,0,1,1,b'\x00'),*point
+        ink_mask = GlyphWitness(0,0,1,1,b'\x08'),*point
+        white = dict(kind='fill',color=(1,)*3,alpha=1,opacity=1,groups=[],clips=[],radii=0,
+                     bounds=box(8,4,14,16))
+        svg = dict(kind='glyph',clips=[],web_svg_outline=zero_mask,web_svg_support=zero_mask)
+        group = object(),2,(bytes([12]),1,1,point)
+        shadow = dict(kind='shadow',bound_shadow_pair=group)
+        native_shadow = dict(shadow,native_shadow_sources=((bytes([5]),bytes([10])),1,1,point),
+                             native_shadow_clip_chain=[])
+        sides = (dict(active=[white,svg,shadow,shadow],variable=[1,2,3],coverages=[1,0,.5,.5]),
+                 dict(active=[white,native_shadow,native_shadow],variable=[1,2],coverages=[1,.5,.5]))
+        observed = (243,)*3,(240,)*3
+        self.assertEqual(_encoded_shadow_over_svg(sides,observed,*point),(observed[0],None))
+        self.assertIsNone(_encoded_shadow_over_svg(sides,((225,)*3,observed[1]),*point))
+        self.assertIsNone(_encoded_shadow_over_svg(sides,(observed[0],(225,)*3),*point))
+        svg['web_svg_support'] = ink_mask
+        self.assertIsNone(_encoded_shadow_over_svg(sides,observed,*point))
+        del svg['web_svg_support']
+        self.assertIsNone(_encoded_shadow_over_svg(sides,observed,*point))
+
     def test_placeholder_caret_compares_the_two_actual_source_orders(self):
         from demo_differential.comparison import _placeholder_caret_rgb8
 

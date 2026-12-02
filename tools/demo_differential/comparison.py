@@ -2868,7 +2868,28 @@ def _encoded_shadow_over_svg(sides, observed, x, y):
         prefix['coverages'] = side['coverages'][:count]
         prefix['variable'] = [index for index in side['variable'] if index < count]
     ink = _white_backing_svg_codes(prefixes, x, y)
-    return _witnessed_shadowed_ink(prefixes, encode, encode(ink), observed) if ink is not None else None
+    if ink is not None:
+        return _witnessed_shadowed_ink(prefixes, encode, encode(ink), observed)
+
+    web,native = prefixes
+    if len(web['active'])<2 or web['variable']!=[len(web['active'])-1] or native['variable']:
+        return None
+    path = web['active'][-1]
+    outline,support = path.get('web_svg_outline'),path.get('web_svg_support')
+    if (outline is None or support is None or outline[1:]!=support[1:] or
+            any(not _covers_pixel(clip,x,y) for clip in path['clips'])):
+        return None
+    if any(mask.at(x-left,y-top) for mask,left,top in (outline,support)):
+        return None
+    for prefix,index in ((web,-2),(native,-1)):
+        backing = prefix['active'][index]
+        if backing['color']!=(1,)*3 or not opaque_pixel_fill(
+                backing,prefix['coverages'][index],x,y,1,rounded_core=True):
+            return None
+    # The browser's conservative vector guard can extend into a jointly
+    # clear mask pixel. The whole shadow over white must still replay exactly.
+    white = (255,)*3
+    return _witnessed_shadowed_ink(prefixes,encode,encode((white,white)),observed)
 
 
 @lru_cache(maxsize=12)
