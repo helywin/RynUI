@@ -2931,12 +2931,11 @@ def _encoded_shadow_over_leading_text(sides, observed, x, y, priors):
     receipt = fact.get('opaque_leading_text' if opaque else 'separate_text' if separate else 'leading_text')
     if not isinstance(receipt, dict):
         return None
+    replayed = opaque or not separate and 'body_command' in receipt
     if opaque:
-        command, white, clip_command = receipt.get('command'),fact.get('white_fill_command'),fact.get('clip_command')
-        if (fact.get('source')!='Chromium LayerTree.snapshotCommandLog' or
-                not isinstance(fact.get('layer_id'),str) or not fact['layer_id'].isdigit() or
-                any(type(value) is not int for value in (command,white,clip_command)) or command<9 or
-                command+3!=clip_command or white<=clip_command or receipt.get('body_command')!=white-1):
+        command, clip_command = receipt.get('command'),fact.get('clip_command')
+        if (any(type(value) is not int for value in (command,clip_command)) or command<9 or
+                command+3!=clip_command):
             return None
     elif separate:
         layer, parent = receipt.get('layer_id'), receipt.get('parent_layer_id')
@@ -2949,6 +2948,13 @@ def _encoded_shadow_over_leading_text(sides, observed, x, y, priors):
             return None
     elif fact.get('clip_command')!=8 or receipt.get('command')!=5:
         return None
+    if replayed:
+        white_fill = fact.get('white_fill_command')
+        if (fact.get('source')!='Chromium LayerTree.snapshotCommandLog' or
+                not isinstance(fact.get('layer_id'),str) or not fact['layer_id'].isdigit() or
+                type(white_fill) is not int or white_fill<=fact['clip_command'] or
+                receipt.get('body_command')!=white_fill-1):
+            return None
     bound = _shadow_backdrop_sources(sides, x, y)
     if bound is None:
         return None
@@ -2991,15 +2997,20 @@ def _encoded_shadow_over_leading_text(sides, observed, x, y, priors):
     if paint is None:
         return None
     _, ink = paint
-    if opaque:
+    if replayed:
         backdrop, _ = prefixes[0]['active'][-2:]
         trigger = receipt.get('trigger')
         width,height = clip.get('width'),clip.get('height')
-        if (type(trigger) is not int or trigger not in source.get('ancestry',()) or
-                trigger!=backdrop['source'].get('backend_node_id') or
-                any(type(clip.get(field)) is not int for field in ('x','y','width','height')) or
+        if opaque and (type(trigger) is not int or trigger not in source.get('ancestry',()) or
+                       trigger!=backdrop['source'].get('backend_node_id')):
+            return None
+        if not opaque and any(not opaque_pixel_fill(prefix['active'][-2],prefix['coverages'][-2],x,y,1,
+                                                   rounded_core=True) for prefix in prefixes):
+            return None
+        backdrop_byte = b'\xff' if opaque else b'\x00'
+        if (any(type(clip.get(field)) is not int for field in ('x','y','width','height')) or
                 not 0<width<=512 or not 0<height<=40 or
-                receipt.get('backdrop_sha256')!=hashlib.sha256(b'\xff'*(4*width*height)).hexdigest()):
+                receipt.get('backdrop_sha256')!=hashlib.sha256(backdrop_byte*(4*width*height)).hexdigest()):
             return None
         before,after = _shadowed_text_gray_planes(width,height,receipt.get('ink_rgb'),receipt.get('shadowed_rgb'))
         dx,dy = x+origin_x-clip['x'],y+origin_y-clip['y']

@@ -1250,6 +1250,7 @@ class LayeredTests(unittest.TestCase):
 
     def test_shadow_over_leading_text_requires_the_submitted_text_node_and_baseline(self):
         from demo_differential.comparison import _encoded_shadow_over_leading_text
+        from demo_differential.glyph_witness import encoded_coverage
 
         mask = GlyphWitness(0, 0, 1, 1, bytes((42,)))
         clip = box(112, 207, 2, 1)
@@ -1262,7 +1263,8 @@ class LayeredTests(unittest.TestCase):
                      web_glyph_mask=(mask,12,7), outline_source=dict(content='合', actual_font_sha256='font'))
         leading = dict(node=40, command=5, bounds=clip, baseline=208)
         fact = dict(leading_text=leading, clip_command=8, bounds=box(110,200,100,7))
-        white = dict(kind='fill', color=(1, 1, 1), alpha=1, opacity=1, groups=[])
+        white = dict(kind='fill', color=(1, 1, 1), alpha=1, opacity=1, groups=[],clips=[],radii=0,
+                     bounds=box(8,4,24,12))
         web_alpha = bytes((8,)), 1, 1, (12, 7)
         group = (object(), 2, web_alpha)
         web_shadow = dict(kind='shadow', source=dict(isolated_shadow_group=fact), bounds=box(10,0,100,7),
@@ -1280,6 +1282,22 @@ class LayeredTests(unittest.TestCase):
         leading.update(baseline=208, node=41)
         self.assertIsNone(_encoded_shadow_over_leading_text(sides, observed, 12, 7, priors))
         leading['node'] = 40
+        coverage = round(255*encoded_coverage(42,(0,0,0),'fontations-skia-a8'))
+        to_plane = lambda value: base64.b64encode(bytes((value,)*3+(255,)*3)).decode('ascii')
+        before = 255 - 64*(coverage+1)//256
+        fact.update(source='Chromium LayerTree.snapshotCommandLog',layer_id='52',white_fill_command=22)
+        actual_replay = dict(body_command=21,ink_rgb=to_plane(before),shadowed_rgb=to_plane(237),
+                             backdrop_sha256=hashlib.sha256(b'\x00'*8).hexdigest())
+        leading.update(actual_replay)
+        replayed = (237,)*3,observed[1]
+        self.assertEqual(_encoded_shadow_over_leading_text(sides,replayed,12,7,priors),(replayed[0],'submitted-text'))
+        self.assertIsNone(_encoded_shadow_over_leading_text(sides,observed,12,7,priors))
+        leading['backdrop_sha256'] = hashlib.sha256(b'\xff'*8).hexdigest()
+        self.assertIsNone(_encoded_shadow_over_leading_text(sides,replayed,12,7,priors))
+        leading.update(actual_replay,ink_rgb=to_plane(before+1))
+        self.assertIsNone(_encoded_shadow_over_leading_text(sides,replayed,12,7,priors))
+        for key in actual_replay:
+            del leading[key]
         text = glyph['source']['actual']['text']
         layer_text = dict(leading,command=33,layer_id='27',parent_layer_id='7',paint_order=[17,19])
         fact.update(layer_id='48',parent_layer_id='7',clip_command=4,separate_text=layer_text)
@@ -1300,17 +1318,13 @@ class LayeredTests(unittest.TestCase):
         text['semantic_groups'].pop(0)
         self.assertIsNone(_encoded_shadow_over_leading_text(sides, observed, 12, 7, priors))
 
-        from demo_differential.glyph_witness import encoded_coverage
-
         text['semantic_groups'].insert(0,dict(inline_ink=dict(baseline=208)))
         glyph['source']['ancestry'] = [44]
         white['source'] = dict(backend_node_id=44)
         for side in sides:
             side['active'][1]['alpha'] = .88
-        coverage = round(255*encoded_coverage(42,(0,0,0),'fontations-skia-a8'))
         before = 255 - 224*(coverage+1)//256
         native = ((before*252+127)//255*249+127)//255
-        to_plane = lambda value: base64.b64encode(bytes((value,)*3+(255,)*3)).decode('ascii')
         opaque = dict(leading,trigger=44,command=15,body_command=31,ink_rgb=to_plane(before),
                       shadowed_rgb=to_plane(native-1),backdrop_sha256=hashlib.sha256(b'\xff'*8).hexdigest())
         fact.update(source='Chromium LayerTree.snapshotCommandLog',clip_command=18,white_fill_command=32,

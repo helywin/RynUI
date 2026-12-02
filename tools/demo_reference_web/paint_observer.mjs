@@ -885,9 +885,8 @@ function leadingShadowText(log,layer,popup,nodes,witness) {
 }
 
 async function opaqueLeadingShadowText(cdp,log,layer,popup,nodes,witness) {
-  const clip=witness.clip_command, command=clip-3, shadowsEnd=witness.white_fill_command-1;
-  if (command<9 || log[clip-1]?.method!=='save' || log[shadowsEnd]?.method!=='restore' ||
-      layer.width>768 || layer.height>384) return null;
+  const clip=witness.clip_command, command=clip-3;
+  if (command<9 || log[clip-1]?.method!=='save') return null;
   const space=paintSpace(log,layer);
   if (!space) return null;
   const text=shadowTextCommand(log,command,layer,space,popup,nodes,.88);
@@ -898,6 +897,14 @@ async function opaqueLeadingShadowText(cdp,log,layer,popup,nodes,witness) {
   if (!trigger || ink.ancestry.includes(popup.backend_node_id) ||
       !nodes.some(node=>node.actual?.tag==='INPUT' && node.actual.editor?.value===ink.actual.text.content &&
                           ink.ancestry.includes(node.backend_node_id))) return null;
+  const witnessPixels=await replayLeadingShadowText(cdp,log,layer,text,witness,255);
+  return witnessPixels ? {...witnessPixels,trigger:trigger.backend_node_id} : null;
+}
+
+async function replayLeadingShadowText(cdp,log,layer,text,witness,backdropByte) {
+  const command=text.command, shadowsEnd=witness.white_fill_command-1;
+  if (log[shadowsEnd]?.method!=='restore' || shadowsEnd<=witness.clip_command ||
+      layer.width>768 || layer.height>384) return null;
   const crop={...text.bounds,x:text.bounds.x-layer.transform[12],y:text.bounds.y-layer.transform[13]};
   if (crop.x<0 || crop.y<0 || crop.width>512 || crop.height>40 ||
       crop.x+crop.width>layer.width || crop.y+crop.height>layer.height) return null;
@@ -914,12 +921,12 @@ async function opaqueLeadingShadowText(cdp,log,layer,popup,nodes,witness) {
         expression:`(${snapshotColorBytes.toString()})(${JSON.stringify(input)})`,awaitPromise:true,returnByValue:true});
       return !item.exceptionDetails && typeof item.result?.value==='string'?item.result.value:null;
     };
-    const white=await replay(command-1,false);
-    const backdrop=white===null?null:Buffer.from(white,'base64');
-    if (backdrop?.length!==4*crop.width*crop.height || !backdrop.every(value=>value===255)) return null;
+    const seed=await replay(command-1,false);
+    const backdrop=seed===null?null:Buffer.from(seed,'base64');
+    if (backdrop?.length!==4*crop.width*crop.height || !backdrop.every(value=>value===backdropByte)) return null;
     const inkRgb=await replay(command,true),shadowedRgb=await replay(shadowsEnd,true);
     if (inkRgb===null || shadowedRgb===null) return null;
-    return {...text,trigger:trigger.backend_node_id,body_command:shadowsEnd,
+    return {...text,body_command:shadowsEnd,
       backdrop_sha256:crypto.createHash('sha256').update(backdrop).digest('hex'),ink_rgb:inkRgb,shadowed_rgb:shadowedRgb};
   } finally {
     await cdp.send('LayerTree.releaseSnapshot',{snapshotId});
@@ -1020,7 +1027,8 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLaye
     // trigger. Match the exact rounded knockout and its shadow draws.
     const witness=isolatedShadowCommands(log,layer,bounds);
     if (witness) {
-      const text=dpr===1?leadingShadowText(log,layer,node,nodes,witness):null;
+      const leading=dpr===1?leadingShadowText(log,layer,node,nodes,witness):null;
+      const text=leading?(await replayLeadingShadowText(cdp,log,layer,leading,witness,0) ?? leading):null;
       const separate=dpr===1 && !text
         ?await separateShadowText(cdp,compositorLayers,layer,node,witness,nodes,logByLayer):null;
       const opaqueText=dpr===1 && !text && !separate?await opaqueLeadingShadowText(cdp,log,layer,node,nodes,witness):null;
