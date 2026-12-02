@@ -543,12 +543,18 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         for side,rows in (('web',web),('native',native)):
             for (spec,_,_),_ in _stacks(rows,side,1,True):
                 cache[spec] = {(6,6): ((159,202,255),(159,202,255))}
-        def bind():
-            return bind_blends((web,native),1,Path.cwd(),Path('out/mock'),cache,split_coverage=True)
+        def bind(readback=None):
+            return bind_blends((web,native),1,Path.cwd(),Path('out/mock'),cache,split_coverage=True,
+                               read_wide_focus=readback)
         expected = ((158,201,255),(159,202,255))
         sides = [dict(active=list(rows)) for rows in (web,native)]
         self.assertEqual(verified_blend(bind(),0,132,1,sides,expected),expected[0])
         self.assertIsNone(verified_blend(bind(),0,132,1,sides,((157,201,255),expected[1])))
+        native_rgb = bytearray(data)
+        native_rgb[3*(2*264+2):3*(2*264+3)] = bytes((159,201,255))
+        gpu = bind(lambda _: (bytes(native_rgb),264,36))
+        self.assertEqual(verified_blend(gpu,0,132,1,sides,(expected[0],(159,201,255))),expected[0])
+        self.assertIsNone(verified_blend(gpu,0,132,1,sides,expected))
         evidence = web[0]['source'].pop('hard_shadow_backdrop')
         halo = bytearray(b'\xff'*(264*36*3))
         halo[:3] = bytes((230,244,255))

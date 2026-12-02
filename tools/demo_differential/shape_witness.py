@@ -202,11 +202,14 @@ class ShapeWitnesses:
             (self.split_coverage or self.fractional_translucent_outline) else None)
 
     def blend_pixels(self, inventories, dpr):
-        wide_focus = self._native_focus_outline if dpr==1.5 and self.fractional_translucent_outline else None
+        integral_focus = (dpr==1 and self.paired_shadow_rgb8 and
+            self.manifest['environment']['native_capture'].get('shape_rasterizer')=='skia-rounded-coverage')
+        read_native_focus = self._native_focus_outline if (
+            integral_focus or dpr==1.5 and self.fractional_translucent_outline) else None
         pixels = bind_blends(inventories, dpr, self.root, self.binary, self.blend_samples,
                              split_coverage=self.split_coverage, isolated_opacity=self.opacity_surface_rgb8,
                              fractional_outline=self.fractional_translucent_outline,
-                             outline_controls=self.outline_controls, read_wide_focus=wide_focus)
+                             outline_controls=self.outline_controls, read_wide_focus=read_native_focus)
         if dpr==1.5 and self.fractional_translucent_outline and self.outline_controls:
             bind_button_outlines(pixels,inventories,self.outline_controls,self._native_button_outline)
         return pixels
@@ -230,10 +233,11 @@ class ShapeWitnesses:
             return None
         box=halo['bounds']
         coords = tuple(box[axis] for axis in ('x','y','width','height'))
-        if any(v*1.5!=round(v*1.5) for v in coords):
+        limits = self.manifest['environment']['metrics']
+        dpr = limits['dpr']
+        if any(v*dpr!=round(v*dpr) for v in coords):
             return None
         x,y,w,h=coords
-        limits = self.manifest['environment']['metrics']
         if x<2 or y<2 or x+w+2>limits['logical_width'] or y+h+2>limits['logical_height']:
             return None
         for p in (halo,fill,border):

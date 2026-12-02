@@ -770,22 +770,12 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
         focus = _observed_focus_prefix(spec,layers[0][0],dpr) if len(spec)>23 and spec[23] else None
         if dpr==1.5 and read_wide_focus is not None and focus and focus[-1]==0:
             _bind_focus_popup_shadow(pixels,inventories,layers,focus,read_wide_focus)
-        if (spec,dx,dy) in wide:
-            if focus[-1]:
-                continue
-            native = read_wide_focus(layers[1])
-            if native is None:
-                continue
-            rgb,width,height = native
-            web,web_width,web_height,inset = focus
-            if (web_width,web_height,inset)!=(width,height,0) or len(rgb)!=3*width*height:
-                raise ProtocolError('wide focus readback and Chromium replay apertures differ')
-            left,top = dx+int(spec[0])-3,dy+int(spec[1])-3
-            for i in range(width*height):
-                at = 3*i
-                values = tuple(web[at:at+3]),tuple(rgb[at:at+3])
-                if values[0]!=values[1]:
-                    pixels.setdefault((left+i%width,top+i//width),[]).append((layers,values))
+        is_wide = (spec,dx,dy) in wide
+        if (focus and focus[-1]==0 and read_wide_focus is not None and (dpr==1 or is_wide) and
+                (native := read_wide_focus(layers[1])) is not None):
+            _bind_focus_outline_readback(pixels,layers,focus,native,dx+int(spec[0]),dy+int(spec[1]),dpr)
+            continue
+        if is_wide:
             continue
         geometry = (spec[2]/dpr,spec[3]/dpr,spec[4]/dpr) + ((True,) if spec[8]>0 else ())
         control = outline_controls[_outline_control_key(geometry,spec[10],dpr)] if len(spec)>21 and spec[21] else None
@@ -832,6 +822,19 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
                 values = (tuple(background+((code*alpha+127)//255)*scale//256 for code in rgba[at:at+3]),values[1])
             pixels.setdefault((x + dx, y + dy), []).append((layers, values))
     return pixels
+
+
+def _bind_focus_outline_readback(pixels, layers, focus, native, x, y, dpr):
+    rgb,width,height = native
+    web,web_width,web_height,inset = focus
+    if (web_width,web_height,inset)!=(width,height,0) or len(rgb)!=3*width*height:
+        raise ProtocolError('focus readback and Chromium replay apertures differ')
+    left,top = x-int(2*dpr),y-int(2*dpr)
+    for i in range(width*height):
+        at = 3*i
+        values = tuple(web[at:at+3]),tuple(rgb[at:at+3])
+        if values[0]!=values[1]:
+            pixels.setdefault((left+i%width,top+i//width),[]).append((layers,values))
 
 
 def pixel_inside_fill(row, x, y, dpr, *, rounded_core=False):

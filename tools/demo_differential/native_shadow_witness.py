@@ -1,14 +1,15 @@
-"""Hidden D3D12 readback of shadows and opacity groups over opaque colors."""
+"""Hidden native readback of rounded focus, shadows and opacity groups."""
 import hashlib
 import math
 import struct
+import sys
 import uuid
 
 from .adapters import process
 from .protocol import ProtocolError, read
 
 
-def read_opaque_control(output, process_dir, request, request_path, manifest, binary):
+def read_opaque_control(output, process_dir, request, request_path, manifest, binary, *, launcher=()):
     from .calibration import sha
     from .device_metrics import stable_device_metrics
 
@@ -20,13 +21,18 @@ def read_opaque_control(output, process_dir, request, request_path, manifest, bi
     metrics = stable_device_metrics(provenance['metrics'])
     width, height = metrics['pixel_width'], metrics['pixel_height']
     dpr = metrics['dpr']
-    expected_argv = list(map(str,(binary,'--request',request_path,'--output',output)))
+    expected_argv = list(map(str,(*launcher,binary,'--request',request_path,'--output',output)))
+    worker = record['process']
+    launcher_pid = launch.get('pid')
+    worker_pid = worker.get('pid')
+    launched = (all(type(pid) is int and pid>0 for pid in (launcher_pid,worker_pid)) and
+                (launcher_pid in worker.get('ancestry',()) if launcher else worker_pid==launcher_pid))
     if (type(width) is not int or type(height) is not int or
             record.get('complete') is not True or record.get('side') != 'native' or
             record.get('sample_ordinal') != 0 or record.get('nonce') != f"{request['nonce']}-0" or
             record.get('request_sha256') != sha(request_path) or
             record['process'].get('launch_id') != request['process_launch_id'] or
-            launch.get('launch_id') != request['process_launch_id'] or record['process'].get('pid') != launch.get('pid') or
+            launch.get('launch_id') != request['process_launch_id'] or not launched or
             launch.get('argv') != expected_argv or
             provenance.get('binary_sha256') != sha(binary) or provenance.get('binding') != manifest['binding'] or
             any(provenance.get(key) != environment['native'][key] for key in ('backend','gpu','shader','preset','configuration')) or
@@ -253,13 +259,19 @@ def capture_wide_focus_outline(manifest, root, binary, bounds, radius, *, popup=
     cells.extend(_shadow_cells(popup,(255,)*3))
     environment = manifest['environment']
     capture = environment['native_capture']
+    dpr = environment['metrics']['dpr']
     request = dict(schema_version=1,calibration_kind=KIND,nonce=uuid.uuid4().hex,process_launch_id=work.name,
                    side='native',partition='train',board='train',fault='none',restart=False,repetitions=1,
-                   actual_dpr=1.5,font_files=[],binding=manifest['binding'],cells=cells,panels=[],clear_rgba=[1]*4,
+                   actual_dpr=dpr,font_files=[],binding=manifest['binding'],cells=cells,panels=[],clear_rgba=[1]*4,
                    raster_policy=capture['font_raster_policies'][0],shape_rasterizer='skia-rounded-coverage')
     request_path.write_bytes(request_bytes(request))
-    process([binary,'--request',request_path,'--output',output],work/'process',60,launch_id=work.name)
-    record,raw = read_opaque_control(output,work/'process',request,request_path,manifest,binary)
+    launcher = ()
+    if environment['native']['platform']=='linux':
+        launcher = (sys.executable,'-B',root/'tools/run_background_wayland.py','--log-dir',work/'wayland',
+                    '--timeout','60','--')
+    process([*launcher,binary,'--request',request_path,'--output',output],work/'process',80 if launcher else 60,
+            launch_id=work.name)
+    record,raw = read_opaque_control(output,work/'process',request,request_path,manifest,binary,launcher=launcher)
     commands = record['submitted_commands']
     order = [('rounded_effect',0,4 if popup else 3)]
     for index in range(len(popup)):
@@ -293,7 +305,7 @@ def capture_wide_focus_outline(manifest, root, binary, bounds, radius, *, popup=
                                                        (halo['rgb'],[255]*3,cells[1]['rgb']), strict=True)))):
         raise ProtocolError('focus readback differs from the measured halo, fill or border')
     display = record['capture']
-    x,y,width,height = (round(v*1.5) for v in (left-2,top-2,w+4,h+4))
+    x,y,width,height = (round(v*dpr) for v in (left-2,top-2,w+4,h+4))
     stride = display['width']
     if not (0<=x and x+width<=stride and 0<=y and y+height<=display['height']):
         raise ProtocolError('focus readback exceeds the viewport')
