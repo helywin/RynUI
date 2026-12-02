@@ -286,9 +286,14 @@ def layout_icon_key(ink):
     if source.get('svg_layout_snap') is False and em == int(em) and single_path_for_glyph(source['glyph_id']):
         if key[2:] == (0, 0):
             return (*key, False)
+        icon = None
         if em == 21 and key[2:] in ((0,2),(2,0)):
-            search, _, _, cmap = resource('SearchOutlined')
-            if key[0] == cmap[search['layers'][0]['codepoint']]:
+            icon = 'SearchOutlined'
+        elif em == 15 and key[2:] == (2, 2):
+            icon = 'CloseOutlined'
+        if icon is not None:
+            entry, _, _, cmap = resource(icon)
+            if key[0] == cmap[entry['layers'][0]['codepoint']]:
                 return (*key, False)
     return None
 

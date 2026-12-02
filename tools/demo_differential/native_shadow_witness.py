@@ -151,30 +151,35 @@ def capture_opacity_palette(manifest, root, binary):
     return opacity_codes(request,record,raw)
 
 
-def capture_inline_search_codes(manifest, root, binary):
+def capture_svg_alpha_codes(manifest, root, binary, *, backdrop=255, opacity=.88):
     from .calibration import KIND, request_bytes, verify_native_control_geometry
 
     def f32(value):
         return struct.unpack('<f', struct.pack('<f', value))[0]
 
-    work = root/'out/demo-differential/native-inline-search'/uuid.uuid4().hex
+    work = root/'out/demo-differential/native-svg-alpha'/uuid.uuid4().hex
     work.mkdir(parents=True)
     request_path, output = work/'request.json', work/'output'
     cells = [dict(identity=f'ink-{value}',kind='alpha',rgb=[0]*3,radius=0,
                   rect=dict(x=40+value%16*14,y=40+value//16*14,width=8,height=8),
-                  source_alpha=f32(f32(.88)*f32(value*f32(1/255)))) for value in range(256)]
-    capture = manifest['environment']['native_capture']
+                  source_alpha=f32(f32(opacity)*f32(value*f32(1/255)))) for value in range(256)]
+    environment = manifest['environment']
+    capture = environment['native_capture']
+    metrics = environment['metrics']
+    panels = [] if backdrop == 255 else [dict(x=0,y=0,width=metrics['logical_width'],
+                                               height=metrics['logical_height'],rgb=[backdrop]*3)]
     request = dict(schema_version=1,calibration_kind=KIND,nonce=uuid.uuid4().hex,process_launch_id=work.name,
                    side='native',partition='train',board='train',fault='none',restart=False,repetitions=1,
-                   actual_dpr=1.5,font_files=[],binding=manifest['binding'],cells=cells,panels=[],clear_rgba=[1]*4,
+                   actual_dpr=1.5,font_files=[],binding=manifest['binding'],cells=cells,panels=panels,clear_rgba=[1]*4,
                    raster_policy=capture['font_raster_policies'][0],shape_rasterizer='skia-rounded-coverage')
     request_path.write_bytes(request_bytes(request))
     process([binary,'--request',request_path,'--output',output],work/'process',60,launch_id=work.name)
     record, raw = read_opaque_control(output,work/'process',request,request_path,manifest,binary)
     commands = record['submitted_commands']
-    if ([(row['kind'],row['first_instance'],row['instance_count']) for row in commands] !=
-            [('rounded_effect',0,256)] or len(record['controls']) != 256):
-        raise ProtocolError('native inline SVG alpha controls have a different draw sequence')
+    planned = ([('quad',0,1)] if panels else []) + [('rounded_effect',0,256)]
+    if ([(row['kind'],row['first_instance'],row['instance_count']) for row in commands] != planned or
+            len(record['controls']) != 256):
+        raise ProtocolError('native SVG alpha controls have a different draw sequence')
     width = record['capture']['width']
     codes = []
     for index,(cell,observed) in enumerate(zip(cells,record['controls'],strict=True)):
@@ -182,17 +187,18 @@ def capture_inline_search_codes(manifest, root, binary):
         source = observed['source']
         if (observed['identity'] != cell['identity'] or source.get('effect_kind') != 0 or
                 source.get('foreground') != [0]*3 or source.get('radius') != 0 or source.get('translation') != [0,0] or
-                source.get('packed_index') != index or source.get('packed_index_commands') != [0] or
+                source.get('packed_index') != index or source.get('packed_index_commands') != [len(panels)] or
                 source.get('paint_opacity') != 1 or f32(source['source_alpha']) != cell['source_alpha']):
-            raise ProtocolError('native inline SVG alpha control differs from its source')
+            raise ProtocolError('native SVG alpha control differs from its source')
         x,y = (round((cell['rect'][axis]+4)*1.5) for axis in ('x','y'))
         at = 4*(y*width+x)
         pixel = raw[at:at+4]
         if len(pixel)!=4 or pixel[3]!=255 or len(set(pixel[:3]))!=1 or pixel!=raw[at+4:at+8]:
-            raise ProtocolError('native inline SVG alpha control is not opaque uniform gray')
+            raise ProtocolError('native SVG alpha control is not opaque uniform gray')
         codes.append(pixel[0])
-    if codes[0]!=255 or codes[-1]!=31 or any(first-second not in (0,1) for first,second in zip(codes,codes[1:])):
-        raise ProtocolError('native inline SVG alpha codes do not span the declared SDR transfer')
+    if (codes[0]!=backdrop or codes[-1]!=round(backdrop*(1-opacity)) or
+            any(first-second not in (0,1) for first,second in zip(codes,codes[1:]))):
+        raise ProtocolError('native SVG alpha codes do not span the declared SDR transfer')
     return bytes(codes)
 
 

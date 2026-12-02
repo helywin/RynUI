@@ -2810,7 +2810,7 @@ def _inline_search_codes(sides, control, x, y):
     return (web_value,)*3,(native_value,)*3
 
 
-def _chip_backing_svg_codes(sides, x, y):
+def _chip_backing_svg_codes(sides, x, y, *, d3d12_palette=None):
     if any(len(side['active']) != 3 or side['variable'] != [2] for side in sides):
         return None
     _, tint, web = sides[0]['active']
@@ -2822,7 +2822,10 @@ def _chip_backing_svg_codes(sides, x, y):
     coverage = _paired_svg_coverage(web, sides[1]['active'][-1], x, y)
     if coverage is None:
         return None
-    return _black_glyph_over_tint_codes(sides, coverage, vulkan_svg=True)
+    codes = _black_glyph_over_tint_codes(sides, coverage, vulkan_svg=d3d12_palette is None)
+    if codes is not None and d3d12_palette is not None:
+        return codes[0], (d3d12_palette[coverage],)*3
+    return codes
 
 
 def _witnessed_shadowed_ink(prefixes, encode, expected, observed):
@@ -3310,6 +3313,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     blend_pixels={}
     opacity_surfaces=False
     opacity_palette=None
+    chip_palette=None
     flat_black_rgb8=getattr(shape_witnesses,'flat_black_rgb8',False)
     inline_search = (glyph_priors or {}).get('inline_search_control') if flat_black_rgb8 and dpr==1.5 else None
     software_vulkan_rgb8=(getattr(shape_witnesses,'paired_shadow_rgb8',False) and
@@ -3319,6 +3323,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     split_shape_rgb8=getattr(shape_witnesses,'split_coverage',False)
     d3d12_opacity_ink = flat_black_rgb8 and dpr == 1.5 and (
         native.get('provenance',{}).get('shape_rasterizer') == 'skia-rounded-coverage')
+    if d3d12_opacity_ink and any(row.get('web_svg_support') and row['alpha']==.45 for row in web_layers):
+        chip_palette = shape_witnesses.d3d12_chip_palette()
     if shape_witnesses is not None:
         shape_witnesses.bind([*web_layers,*native_layers],dpr)
         shape_witnesses.bind_shadow_groups(web_layers,dpr,native_layers=native_layers,
@@ -3544,8 +3550,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             if (core:=_observed_opaque_border_core(sides,(a,b))) is not None:
                 border_cores.setdefault(core,[]).append(index)
         tinted=_tinted_raster_ink_codes(sides,glyph_priors,point,dpr,tinted_text_rasterizer)
-        if tinted is None and software_vulkan_rgb8 and dpr == 1:
-            tinted = _chip_backing_svg_codes(sides, x, y)
+        if tinted is None and (software_vulkan_rgb8 and dpr == 1 or chip_palette is not None):
+            tinted = _chip_backing_svg_codes(sides, x, y, d3d12_palette=chip_palette)
         if tinted is not None:
             for side,(expected,observed) in enumerate(zip(tinted,(a,b),strict=True)):
                 if observed!=expected:
@@ -4117,14 +4123,14 @@ def compare(case, native, web, directories, profile, image_module, *, profile_pr
     if (glyph_priors is not None and shape_witnesses and shape_witnesses.flat_black_rgb8 and
             fixture['viewport']['dpr']==1.5 and
             (controls := web['records'][-1]['resources'].get('inline_search_controls', []))):
-        from .native_shadow_witness import capture_inline_search_codes
+        from .native_shadow_witness import capture_svg_alpha_codes
 
         if not isinstance(controls, list) or len(controls)>2:
             raise ProtocolError('invalid independent inline SVG control set')
         web_ink = dict(_read_inline_search_control(control, image_module) for control in controls)
         if len(web_ink) != len(controls):
             raise ProtocolError('duplicate independent inline SVG control phase')
-        palette = capture_inline_search_codes(manifest, ROOT, shape_witnesses.binary)
+        palette = capture_svg_alpha_codes(manifest, ROOT, shape_witnesses.binary)
         glyph_priors['inline_search_control'] = (web_ink, palette)
     allowed={(f['size'],f['weight']) for f in scope['font_sizes_weights']}
     weights={(f['sha256'],f['face_index']):f['weight'] for f in fixture['fonts']}

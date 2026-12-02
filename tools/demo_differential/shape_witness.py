@@ -182,6 +182,7 @@ class ShapeWitnesses:
         self.native_button_outlines = {}
         self.native_outline_readbacks = {}
         self.d3d12_opacity_codes = None
+        self.d3d12_chip_codes = None
         environment = manifest.get('environment', {})
         native = environment.get('native', {})
         capture = environment.get('native_capture', {})
@@ -292,6 +293,14 @@ class ShapeWitnesses:
         if self.d3d12_opacity_codes is None:
             self.d3d12_opacity_codes = capture_opacity_palette(self.manifest, self.root, self.binary)
         return self.d3d12_opacity_codes
+
+    def d3d12_chip_palette(self):
+        from .native_shadow_witness import capture_svg_alpha_codes
+
+        if self.d3d12_chip_codes is None:
+            self.d3d12_chip_codes = capture_svg_alpha_codes(self.manifest,self.root,self.binary,
+                                                           backdrop=240,opacity=.45)
+        return self.d3d12_chip_codes
 
     def bind_shadow_groups(self, layers, dpr, *, native_layers=(), native_rasterizer=None, native_origin=None):
         if dpr==1 and self.paired_shadow_rgb8 and native_rasterizer=='skia-rounded-coverage':
