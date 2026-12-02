@@ -252,7 +252,10 @@ class ShapeWitnesses:
         if popup:
             caster = popup[0]['source']['actual']['bounds']
             caster_coords = tuple(caster[axis] for axis in ('x','y','width','height'))
-            if (caster['y'] < y+h+3 or caster['y']+caster['height']>limits['logical_height'] or
+            # The control interleaves opaque caster fills. Keep the focus
+            # aperture outside those fills and their raster guard.
+            separated = caster['y'] >= y+h+3 or caster['y']+caster['height'] <= y-3
+            if (not separated or caster['y']<0 or caster['y']+caster['height']>limits['logical_height'] or
                     caster['x']<0 or caster['x']+caster['width']>limits['logical_width'] or
                     any(row['source']['actual']['bounds']!=caster for row in popup)):
                 return None
