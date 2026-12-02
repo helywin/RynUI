@@ -2467,6 +2467,18 @@ def _quarter_opacity_black_ink(sides,x,y):
     return (255-web_alpha,)*3,(255-native_alpha,)*3
 
 
+def _encoded_shadow_over_quarter_opacity_ink(sides,observed,x,y):
+    if observed[0]==observed[1] or (bound:=_shadow_backdrop_sources(sides,x,y)) is None:
+        return None
+    prefixes,encode = bound
+    for side,prefix in zip(sides,prefixes,strict=True):
+        prefix['variable'] = [position for position in side['variable'] if position<len(prefix['active'])]
+    backdrop = _quarter_opacity_black_ink(prefixes,x,y)
+    if backdrop is not None and encode(backdrop)==observed:
+        return observed[0]
+    return None
+
+
 def _witnessed_glyph_rounding(sides,basis,observations,priors,point,dpr):
     """Resolve RGB8 rounding only where both captured glyph sources agree."""
     if basis.get('rank')!=1 or not priors or not priors.get('scenario_masks'):
@@ -3423,6 +3435,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 verified_shadow_encoding_pixels+=1
         if encoded is None and software_vulkan_rgb8 and dpr==1:
             encoded=_encoded_shadow_over_blend(blend_pixels,sides,(a,b),x,y)
+            if encoded is None:
+                encoded=_encoded_shadow_over_quarter_opacity_ink(sides,(a,b),x,y)
             if encoded is None:
                 ink = _encoded_shadow_over_svg(sides,(a,b),x,y)
                 if ink is None:
