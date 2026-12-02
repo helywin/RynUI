@@ -1082,6 +1082,17 @@ class LayeredTests(unittest.TestCase):
         self.assertIsNone(_encoded_shadow_over_leading_text(sides, observed, 12, 7, priors))
         leading['node'] = 40
         text = glyph['source']['actual']['text']
+        layer_text = dict(leading,command=33,layer_id='27',parent_layer_id='7',paint_order=[17,19])
+        fact.update(layer_id='48',parent_layer_id='7',clip_command=4,separate_text=layer_text)
+        separate_codes = (237,)*3, observed[1]
+        self.assertEqual(_encoded_shadow_over_leading_text(sides,separate_codes,12,7,priors),
+                         (separate_codes[0],'submitted-text'))
+        self.assertIsNone(_encoded_shadow_over_leading_text(sides, observed, 12, 7, priors))
+        layer_text['paint_order'] = [19,17]
+        self.assertIsNone(_encoded_shadow_over_leading_text(sides, separate_codes, 12, 7, priors))
+        layer_text.update(paint_order=[17,19],parent_layer_id='8')
+        self.assertIsNone(_encoded_shadow_over_leading_text(sides, separate_codes, 12, 7, priors))
+        fact['clip_command'] = 8
         for content in ('合X', '合\N{NO-BREAK SPACE}'):
             with self.subTest(content=content):
                 text['content'] = content

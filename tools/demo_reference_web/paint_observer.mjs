@@ -660,17 +660,14 @@ async function observeHardShadowBackdrop(cdp,node,compositorLayers,logByLayer,dp
   }
 }
 
-function leadingShadowText(log,layer,popup,nodes,witness) {
-  if (witness.clip_command!==8) return null;
-  const space=paintSpace(log,layer);
-  if (space?.start!==3) return null;
-  const [save,clip,draw,restore,nextSave]=log.slice(3,8);
+function shadowTextCommand(log,index,layer,space,popup,nodes) {
+  const [save,clip,draw,restore]=log.slice(index-2,index+2);
   const rect=clip.params?.rect;
   const paint=draw.params?.paint;
   if (save.method!=='save' || clip.method!=='clipRect' || clip.params['SkRegion::Op']!=='kIntersect_Op' ||
       clip.params.softClipEdgeStyle!==true || draw.method!=='drawTextBlob' || paint?.color!=='#40000000' ||
       paint.styleName!=='Fill' || paint.flags!=='AntiAlias' || !normalSourceOver(paint) ||
-      restore.method!=='restore' || nextSave.method!=='save' || !rect || draw.params.x!==rect.left) return null;
+      restore.method!=='restore' || !rect || draw.params.x!==rect.left) return null;
   const dx=layer.transform[12]+space.dx,dy=layer.transform[13]+space.dy;
   const bounds={x:rect.left+dx,y:rect.top+dy,width:rect.right-rect.left,height:rect.bottom-rect.top};
   const baseline=draw.params.y+dy;
@@ -689,7 +686,50 @@ function leadingShadowText(log,layer,popup,nodes,witness) {
           Number.isInteger(group.byte_begin) && group.byte_end===group.byte_begin+1 &&
           bytes[group.byte_begin]===0x20)));
   });
-  return matches.length===1 ? {node:matches[0].backend_node_id,command:5,bounds,baseline} : null;
+  return matches.length===1 ? {node:matches[0].backend_node_id,command:index,bounds,baseline} : null;
+}
+
+function leadingShadowText(log,layer,popup,nodes,witness) {
+  if (witness.clip_command!==8 || log[7]?.method!=='save') return null;
+  const space=paintSpace(log,layer);
+  return space?.start===3 ? shadowTextCommand(log,5,layer,space,popup,nodes) : null;
+}
+
+async function separateShadowText(cdp,layers,popupLayer,popup,witness,nodes,logByLayer) {
+  const popupIndex=layers.indexOf(popupLayer);
+  const parent=popupLayer.parentLayerId;
+  if (witness.clip_command!==4 || !parent || popupIndex<=0) return null;
+  const candidates=nodes.filter(node=>node.node_type===3 && node.paint_order<popup.paint_order &&
+    node.style.color==='rgba(0, 0, 0, 0.25)');
+  const matches=[];
+  for (const [index,layer] of layers.slice(0,popupIndex).entries()) {
+    if (!layer.drawsContent || layer.parentLayerId!==parent || !layer.backendNodeId ||
+        !layer.transform?.every((v,i)=>i===12 || i===13 || v===(i%5===0?1:0)) ||
+        layer.transform.length!==16) continue;
+    const owners=candidates.filter(node=>node.ancestry.includes(layer.backendNodeId));
+    if (!owners.length) continue;
+    const log=await compositorCommands(cdp,layer,logByLayer);
+    const space=paintSpace(log,layer);
+    // With the text last in its own sibling layer, verify the clip and
+    // draw occur inside the initial transform, outside other saved clips.
+    if (!space || log.length<9 || log.at(-1).method!=='restore') continue;
+    const textIndex=log.length-3;
+    let depth=space.depth;
+    for (const {method} of log.slice(space.start,textIndex-2)) {
+      if (depth===space.depth && ['clipRect','clipRRect','clipPath','translate','setMatrix','scale',
+        'concat','concat44','setM44','restore'].includes(method)) {
+        depth=-1;
+        break;
+      }
+      if (method==='save' || method==='saveLayer') depth++;
+      if (method==='restore') depth--;
+    }
+    if (depth!==space.depth) continue;
+    const matched=shadowTextCommand(log,textIndex,layer,space,popup,owners);
+    if (matched && compositingLayersForBounds([layer,popupLayer],matched.bounds).length===2)
+      matches.push({...matched,layer_id:layer.layerId,parent_layer_id:parent,paint_order:[index,popupIndex]});
+  }
+  return matches.length===1 ? matches[0] : null;
 }
 
 async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLayer, nodes, dpr) {
@@ -707,8 +747,10 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLaye
     const witness=isolatedShadowCommands(log,layer,bounds);
     if (witness) {
       const text=dpr===1?leadingShadowText(log,layer,node,nodes,witness):null;
+      const separate=dpr===1 && !text
+        ?await separateShadowText(cdp,compositorLayers,layer,node,witness,nodes,logByLayer):null;
       matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,bounds,...witness,
-        ...(text?{leading_text:text}:{})});
+        ...(text?{leading_text:text}:separate?{separate_text:separate,parent_layer_id:layer.parentLayerId}:{})});
     }
   }
   return matches.length===1 ? matches[0] : null;

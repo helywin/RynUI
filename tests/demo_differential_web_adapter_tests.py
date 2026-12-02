@@ -619,6 +619,17 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         draft_tile_ref = observed['checkpoints']['virtual-drafted']['resources']['context_tiles'][2]
         draft_tile = json.loads((output / draft_tile_ref['path']).read_bytes())
         draft_paint = draft_tile['paint_stack']['layers']
+        draft_popup, = (row for row in draft_paint if 'isolated_shadow_group' in row and
+                        'gallery.select.virtual.popup' in row['owner_targets'])
+        draft_shadow = draft_popup['isolated_shadow_group']
+        separate = draft_shadow['separate_text']
+        draft_hint, = (row for row in draft_paint if row['backend_node_id']==separate['node'])
+        self.assertEqual(draft_shadow['clip_command'],4)
+        self.assertNotEqual(separate['layer_id'],draft_shadow['layer_id'])
+        self.assertEqual(separate['parent_layer_id'],draft_shadow['parent_layer_id'])
+        self.assertLess(*separate['paint_order'])
+        self.assertEqual(separate['bounds'],draft_hint['actual']['bounds'])
+        self.assertIn('gallery.select.virtual',draft_hint['owner_targets'])
         owner, = (row for row in draft_paint if row['actual'].get('editor',{}).get('focused'))
         fragment, = (row for row in draft_paint if 'rtl_compositor_caret' in row)
         solid = fragment['rtl_compositor_caret']

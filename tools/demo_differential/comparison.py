@@ -2669,10 +2669,22 @@ def _encoded_shadow_over_leading_text(sides, observed, x, y, priors):
         return None
     shadow = sides[0]['active'][-1]
     fact = shadow['source'].get('isolated_shadow_group')
-    if not isinstance(fact, dict) or fact.get('clip_command') != 8:
+    if not isinstance(fact, dict):
         return None
-    leading = fact.get('leading_text')
-    if not isinstance(leading, dict) or leading.get('command') != 5:
+    separate = fact.get('clip_command') == 4
+    receipt = fact.get('separate_text' if separate else 'leading_text')
+    if not isinstance(receipt, dict):
+        return None
+    if separate:
+        layer, parent = receipt.get('layer_id'), receipt.get('parent_layer_id')
+        order = receipt.get('paint_order')
+        command = receipt.get('command')
+        if (not isinstance(layer, str) or not layer.isdigit() or layer == fact.get('layer_id') or
+                not isinstance(parent, str) or not parent.isdigit() or parent != fact.get('parent_layer_id') or
+                not isinstance(order, list) or len(order)!=2 or any(type(value) is not int for value in order) or
+                not 0<=order[0]<order[1] or type(command) is not int or command<5):
+            return None
+    elif fact.get('clip_command')!=8 or receipt.get('command')!=5:
         return None
     bound = _shadow_backdrop_sources(sides, x, y)
     if bound is None:
@@ -2686,9 +2698,9 @@ def _encoded_shadow_over_leading_text(sides, observed, x, y, priors):
     text = actual.get('text') or {}
     glyphs = text.get('semantic_groups', ())
     content = text.get('content')
-    baseline = leading.get('baseline')
-    if (source.get('backend_node_id') != leading.get('node') or
-            (clip := leading.get('bounds')) != actual.get('bounds') or not clip or
+    baseline = receipt.get('baseline')
+    if (source.get('backend_node_id') != receipt.get('node') or
+            (clip := receipt.get('bounds')) != actual.get('bounds') or not clip or
             type(baseline) is not int or not glyphs or not isinstance(content, str)):
         return None
     payload = content.encode('utf-8')
@@ -2716,6 +2728,9 @@ def _encoded_shadow_over_leading_text(sides, observed, x, y, priors):
     if paint is None:
         return None
     _, ink = paint
+    if separate:
+        backing = (255-ink,)*3
+        return _witnessed_shadowed_ink(prefixes, encode, encode((backing,backing)), observed)
     shadow_alpha = _shadow_alpha_at(shadow['bound_shadow_pair'][2], x, y)
     # Chromium's transparent layer draws the text before its shadow group
     # and then flattens onto white. Native draws the same ink onto white
