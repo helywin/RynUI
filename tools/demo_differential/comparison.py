@@ -1605,6 +1605,27 @@ def _encoded_d3d12_white_shadow(sides, observed, x, y):
     return observed[0] if _opaque_shadow_pixel(read_native((255,)*3),x,y)==observed[1] else None
 
 
+def _d3d12_chip_shadow(active, coverages, variable, x, y, *, web):
+    suffix = _d3d12_shadow_suffix(active,variable)
+    if suffix is None:
+        return None
+    first,group = suffix
+    clear_bottom = active[-1].get('d3d12_clear_shadow_prefix_bottom')
+    if first==0 or variable[0]<first or clear_bottom is None or y+2>clear_bottom:
+        return None
+    prefix = active[:first]
+    if (prefix[-1]['kind']!='fill' or not pixel_inside_fill(prefix[-1],x,y,1.5,rounded_core=True) or
+            _isolated_shadow_backdrop(prefix,coverages[:first])!=(240,)*3):
+        return None
+    _,web_mask,read_native = group
+    if web:
+        alpha = _shadow_alpha_at(web_mask,x,y)
+        pixel = (240*(256-alpha)//256,)*3 if alpha is not None else None
+    else:
+        pixel = _opaque_shadow_pixel(read_native((240,)*3),x,y)
+    return (group,pixel) if pixel is not None else None
+
+
 def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors):
     suffixes = [_d3d12_shadow_suffix(side['active'],side['variable']) for side in sides]
     if not all(suffixes) or suffixes[0][1] is not suffixes[1][1]:
@@ -3552,6 +3573,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                     collinear_domain_failures.append(side)
             kinds={active[i]['kind'] for i in variable}
             kind='joint' if len(variable)>1 else ('glyph' if kinds & {'glyph','caret'} else 'shadow' if kinds & {'shadow','inset-shadow'} else 'edge')
+            chip_group=None
             if kinds <= {'shadow','inset-shadow'} and any(active[i].get('blur',0)>0 for i in variable):
                 # Gaussian source geometry is independently fixed, and can
                 # expose a missing same-color shadow even when its alpha cannot
@@ -3562,6 +3584,13 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                     if native_halo[1]!=observed:
                         fail('visual','native halo and popup shadow differ from their D3D12 readback',
                              side=side,pixel=point,expected=native_halo[1],actual=observed)
+                elif flat_black_rgb8 and dpr==1.5 and (
+                        chip:=_d3d12_chip_shadow(active,coverages,variable,x,y,web=side==0)) is not None:
+                    if chip[1]==observed:
+                        chip_group=chip[0]
+                    else:
+                        fail('visual','shadow over chip differs from independent replay',
+                             side=side,pixel=point,expected=chip[1],actual=observed)
                 elif (not _matches_soft_shadow_rgb(active,coverages,variable,observed,predicted) and
                         not _matches_isolated_shadow_rgb(active,coverages,variable,observed,x,y) and
                         not (side==1 and flat_black_rgb8 and dpr==1.5 and
@@ -3609,7 +3638,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                         glyph_witnesses[row['identity']]=glyph_witnesses.get(row['identity'],0)+1
                         if not witness:fail('typography','independent SFNT interior glyph witness has no ink',pixel=point,source=row['identity'])
             sides.append(dict(active=active,coverages=coverages,variable=variable,kind=kind,values=tuple(values),
-                              basis=basis,basis_key=basis_key))
+                              basis=basis,basis_key=basis_key,chip_shadow_group=chip_group))
         classification=sides[0]['kind'];counts[classification]+=1
         a,b=[tuple(data[index*4:index*4+3]) for data in crops]
         if (flat_color_failures or soft_shadow_failures) and (
@@ -3694,13 +3723,17 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             if 'locked_tint_edge_witness' in sides[0]['active'][-1]:
                 encoded=_encoded_plain_tint_edge(sides,(a,b),x,y,dpr=dpr)
         if encoded is None and flat_black_rgb8 and dpr==1.5:
-            layered = _witnessed_d3d12_ordered_shadows(sides,(a,b),x,y,dpr,glyph_priors)
-            if layered is not None:
-                encoded,owner = layered
-                if owner is not None:
-                    glyph_witnesses[owner] = glyph_witnesses.get(owner,0) + 1
+            chip_group = sides[0].get('chip_shadow_group')
+            if chip_group is not None and sides[1].get('chip_shadow_group') is chip_group:
+                encoded=a
             else:
-                encoded=_encoded_d3d12_white_shadow(sides,(a,b),x,y)
+                layered = _witnessed_d3d12_ordered_shadows(sides,(a,b),x,y,dpr,glyph_priors)
+                if layered is not None:
+                    encoded,owner = layered
+                    if owner is not None:
+                        glyph_witnesses[owner] = glyph_witnesses.get(owner,0) + 1
+                else:
+                    encoded=_encoded_d3d12_white_shadow(sides,(a,b),x,y)
             if encoded is None:
                 encoded=_encoded_d3d12_halo_shadow(sides,(a,b),x,y)
             if encoded is None:

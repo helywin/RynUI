@@ -372,13 +372,14 @@ class ShapeWitnesses:
         sources = [(*row['offset'],row['blur'],row['spread'],row['alpha']) for row in native]
 
         def readback(backdrop):
-            key = (spec,shift,px,py,backdrop)
-            if key not in self.native_shadow_apertures:
-                if len(self.native_shadow_apertures)>=24:
+            apertures = self.native_shadow_apertures.setdefault(backdrop,{})
+            key = (spec,shift,px,py)
+            if key not in apertures:
+                if len(apertures)>=24:
                     return None
-                self.native_shadow_apertures[key] = capture_shadow_plane(
+                apertures[key] = capture_shadow_plane(
                     self.manifest,self.root,self.binary,caster,radius,sources,aperture,backdrop)
-            return self.native_shadow_apertures[key],width,height,shift
+            return apertures[key],width,height,shift
 
         opaque = readback((255,)*3)
         if opaque is None:
@@ -386,9 +387,17 @@ class ShapeWitnesses:
         rgba = opaque[0]
         plane = bytes(0 if rgba[i:i+4] == b'\xff'*4 else 255 for i in range(0,len(rgba),4)),width,height,shift
         backdrop = (len(native),witness,readback)
+        source = web[0]['source']['isolated_shadow_group']
+        clear_bottom = source.get('clear_prefix_bottom')
+        if 'clear_prefix_bottom' in source:
+            if type(clear_bottom) not in (int,float) or not math.isfinite(clear_bottom):
+                raise ProtocolError('invalid Chromium shadow prefix boundary')
+            clear_bottom = (bounds['y'] + clear_bottom - source['bounds']['y'])*dpr
         for row in (*web,*native):
             row['zero_shadow_pair'] = (witness,plane)
             row['d3d12_shadow_backdrop'] = backdrop
+            if clear_bottom is not None:
+                row['d3d12_clear_shadow_prefix_bottom'] = clear_bottom
 
         web_planes = None
 

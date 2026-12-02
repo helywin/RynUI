@@ -997,6 +997,25 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         sides[1]['active'][-1] = dict(row,d3d12_shadow_backdrop=(3,web,None))
         self.assertIsNone(_encoded_d3d12_white_shadow(sides,observed,*origin))
 
+    def test_d3d12_chip_shadow_requires_a_clear_web_prefix_and_full_tint(self):
+        from demo_differential.comparison import _d3d12_chip_shadow
+
+        origin = (3,4)
+        web = bytes([5]),1,1,origin
+        native = bytes([233,233,233,255]),1,1,origin
+        group = (3,web,lambda color: native if color==(240,)*3 else None)
+        tint = dict(kind='fill',color=(0,)*3,alpha=.06,opacity=1,groups=[],clips=[],radii=0,
+                    bounds=dict(x=0,y=0,width=10,height=10))
+        shadow = dict(kind='shadow',d3d12_shadow_backdrop=group,d3d12_clear_shadow_prefix_bottom=6)
+        active = [tint,shadow]
+        self.assertEqual(_d3d12_chip_shadow(active,[1,1],[1],*origin,web=True),(group,(235,)*3))
+        self.assertEqual(_d3d12_chip_shadow(active,[1,1],[1],*origin,web=False),(group,(233,)*3))
+        self.assertIsNone(_d3d12_chip_shadow(active,[.9,1],[1],*origin,web=True))
+        shadow['d3d12_clear_shadow_prefix_bottom'] = 5.5
+        self.assertIsNone(_d3d12_chip_shadow(active,[1,1],[1],*origin,web=True))
+        del shadow['d3d12_clear_shadow_prefix_bottom']
+        self.assertIsNone(_d3d12_chip_shadow(active,[1,1],[1],*origin,web=False))
+
     def test_d3d12_uses_shared_halo_proof_only_above_the_actual_focus_box(self):
         from demo_differential.comparison import _encoded_d3d12_halo_shadow
 

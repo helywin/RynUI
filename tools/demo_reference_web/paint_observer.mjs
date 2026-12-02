@@ -235,6 +235,26 @@ function isolatedShadowCommands(log, layer, bounds) {
   return matches.length===1 ? matches[0] : null;
 }
 
+function clearShadowPrefixBottom(log, layer, clipCommand) {
+  const space=paintSpace(log,layer);
+  const stop=clipCommand-1;
+  if (!space || layer.rootSurface || stop<space.start || log[stop]?.method!=='save' ||
+      (stop-space.start)%4!==0) return null;
+  const layerTop=layer.transform[13];
+  let bottom=layerTop+layer.height;
+  // Before the shadow, only clipped text may have painted onto this surface.
+  for (let index=space.start;index<stop;index+=4) {
+    const [save,clip,draw,restore]=log.slice(index,index+4);
+    const rect=clip.params?.rect;
+    if (save.method!=='save' || clip.method!=='clipRect' || clip.params?.['SkRegion::Op']!=='kIntersect_Op' ||
+        draw.method!=='drawTextBlob' || restore.method!=='restore' ||
+        ![rect?.left,rect?.top,rect?.right,rect?.bottom].every(Number.isFinite) ||
+        rect.left>=rect.right || rect.top>=rect.bottom) return null;
+    bottom=Math.min(bottom,layerTop+space.dy+rect.top);
+  }
+  return Number.isFinite(bottom)?bottom:null;
+}
+
 async function compositorCommands(cdp, layer, logByLayer) {
   let log=logByLayer.get(layer.layerId);
   if (log===undefined) {
@@ -1033,10 +1053,12 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLaye
         ?await separateShadowText(cdp,compositorLayers,layer,node,witness,nodes,logByLayer):null;
       const opaqueText=dpr===1 && !text && !separate?await opaqueLeadingShadowText(cdp,log,layer,node,nodes,witness):null;
       const option=dpr===1?opaquePopupOptionPaint(log,layer,node,witness,nodes):null;
+      const clearBottom=dpr===1.5?clearShadowPrefixBottom(log,layer,witness.clip_command):null;
       matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,bounds,...witness,
         ...(text?{leading_text:text}:separate?{separate_text:separate,parent_layer_id:layer.parentLayerId}:{}),
         ...(opaqueText?{opaque_leading_text:opaqueText}:{}),
-        ...(option?{opaque_option_ink:option}:{})});
+        ...(option?{opaque_option_ink:option}:{}),
+        ...(clearBottom===null?{}:{clear_prefix_bottom:clearBottom})});
     }
   }
   return matches.length===1 ? matches[0] : null;

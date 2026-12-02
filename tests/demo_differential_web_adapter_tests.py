@@ -849,6 +849,20 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertEqual(witness['shadows'], [{'spread': 8, 'offset': [0, 9]},
                                                {'spread': -4, 'offset': [0, 3]},
                                                {'spread': 0, 'offset': [0, 6]}])
+        if sys.platform == 'win32':
+            for step, identity in (('virtual-mounted', 'virtual'), ('async-mounted', 'async'),
+                                   ('async-delivered', 'async')):
+                checkpoint = next(row for row in rows if row['type']=='checkpoint' and row['step']==step)
+                ref = checkpoint['resources']['context_tiles'][2]
+                tile = json.loads((output/ref['path']).read_bytes())
+                group, = (row['isolated_shadow_group'] for row in tile['paint_stack']['layers']
+                          if 'isolated_shadow_group' in row and
+                          f'gallery.select.{identity}.popup' in row['owner_targets'])
+                if step == 'async-delivered':
+                    self.assertNotIn('clear_prefix_bottom', group)
+                else:
+                    bounds = group['bounds']
+                    self.assertGreaterEqual(group['clear_prefix_bottom'], bounds['y']+bounds['height'])
 
     def test_missing_target_fails_real_browser(self):
         req = request()
