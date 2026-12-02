@@ -32,6 +32,13 @@ def _rgb8(color):
 
 _HALF_BLACK = struct.pack('<f', .5)
 _ACTIVE_BLACK = struct.pack('<f', .04)
+_GRAY_OUTLINE = (217,)*3
+_BLUE_OUTLINE = (64,150,255)
+
+
+def _outline_control_key(geometry, color, dpr):
+    # Linux may have gray and blue buttons of the same size.
+    return (*geometry, _BLUE_OUTLINE) if dpr==1 and color==_BLUE_OUTLINE else geometry
 
 
 def opaque_outline_controls(rows, dpr, image_module):
@@ -48,13 +55,17 @@ def opaque_outline_controls(rows, dpr, image_module):
             raise ProtocolError('invalid independent Chromium outline geometry')
         shadow = g.get('shadow') is True
         fields = {'width','height','radius','stroke','color'} | ({'shadow'} if shadow else set())
-        color = [64,150,255] if shadow and dpr==1.5 else [217]*3
+        colors = (_GRAY_OUTLINE,)
+        if shadow:
+            colors = (_BLUE_OUTLINE,) if dpr==1.5 else (_GRAY_OUTLINE, _BLUE_OUTLINE)
         if (set(g) != fields or (shadow and dpr not in (1,1.5)) or
                 any(type(g[k]) is not int for k in ('width','height','radius','stroke')) or
                 not 1 < g['radius'] <= 16 or not 2*g['radius'] <= min(g['width'],g['height']) or
-                max(g['width'],g['height']) > (340 if dpr==1 else 332) or g['stroke'] != 1 or g['color'] != color):
+                max(g['width'],g['height']) > (340 if dpr==1 else 332) or g['stroke'] != 1 or
+                not isinstance(g['color'],list) or tuple(g['color']) not in colors):
             raise ProtocolError('invalid independent Chromium outline geometry')
-        key = (g['width'],g['height'],g['radius']) + ((True,) if shadow else ())
+        geometry = (g['width'],g['height'],g['radius']) + ((True,) if shadow else ())
+        key = _outline_control_key(geometry,tuple(g['color']),dpr)
         encoded = row.get('png')
         counts[shadow] += 1
         if not isinstance(encoded, str) or len(encoded) > 87384 or key in controls or counts[shadow] > 16:
@@ -327,9 +338,14 @@ def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False, out
                 and (side=='native' or _focus_prefix_source(shadow) is not None)):
             yield (spec + (0,1,False,False,False,False,True), dx, dy), layers
         geometry = (w,h,radius,True)
-        if (translated and (ox,oy) == (0,2) and shadow_color == (0,)*3 and border_color == (217,)*3 and
-                struct.pack('<f',alpha) == struct.pack('<f',.02) and geometry in outline_controls and
-                (side == 'native' or _observed_outline(fill,geometry))):
+        control_key = _outline_control_key(geometry,border_color,dpr)
+        outline_surface = fill['source'].get('opaque_outline_surface')
+        web_backdrop = border_color==_GRAY_OUTLINE or (border_color==_BLUE_OUTLINE and
+            len(fill['source'].get('actual',{}).get('clips',()))==1 and
+            isinstance(outline_surface, dict) and 'popup_backdrop' in outline_surface)
+        if (translated and (ox,oy) == (0,2) and shadow_color == (0,)*3 and
+                struct.pack('<f',alpha) == struct.pack('<f',.02) and control_key in outline_controls and
+                (side == 'native' or web_backdrop and _observed_outline(fill,geometry,border_color))):
             yield (spec + (0,1,False,False,True), dx, dy), layers
     for index, (shadow, following) in enumerate(zip(rows, rows[1:])):
         if shadow['kind'] != 'shadow' or id(shadow) in translated_borders:
@@ -725,7 +741,7 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
                     pixels.setdefault((left+i%width,top+i//width),[]).append((layers,values))
             continue
         geometry = (spec[2]/dpr,spec[3]/dpr,spec[4]/dpr) + ((True,) if spec[8]>0 else ())
-        control = outline_controls[geometry] if len(spec)>21 and spec[21] else None
+        control = outline_controls[_outline_control_key(geometry,spec[10],dpr)] if len(spec)>21 and spec[21] else None
         if control and dpr==1:
             fill = layers[0][-2]['source']
             receipt = fill['opaque_outline_surface']

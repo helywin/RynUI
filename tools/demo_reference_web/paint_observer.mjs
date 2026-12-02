@@ -381,7 +381,7 @@ function opaqueOutlineGeometry(node, dpr, enclosed=false) {
   const style=node.style;
   const bounds=node.actual.bounds;
   const borderColor=style['border-left-color'];
-  const blue=dpr===1.5 && borderColor==='rgb(64, 150, 255)';
+  const blue=(dpr===1.5 || dpr===1 && enclosed) && borderColor==='rgb(64, 150, 255)';
   const shadow=style['box-shadow']==='rgba(0, 0, 0, 0.02) 0px 2px 0px 0px' && (dpr===1 || blue);
   if (node.node_type!==1 || style['background-color']!=='rgb(255, 255, 255)' || style['background-image']!=='none' ||
       (!shadow && style['box-shadow']!=='none') || style.opacity!=='1' || style.transform!=='none' ||
@@ -429,18 +429,21 @@ function shadowedOutlineAt(log,index,box,radius,matchOutline) {
     restored?.method==='restore' && end?.method==='restore' ? matchOutline(log,index+7,box) : null;
 }
 
-function outlineCommandInPaintSpace(log,layer,bounds,geometry,matchOutline) {
+function outlineCommandInPaintSpace(log,layer,bounds,geometry,matchOutline,popup=null) {
   const space=paintSpace(log,layer);
   if (!space) return null;
+  const start=popup?popupBodyStart(log,popup):space.start;
+  if (start===null) return null;
+  const paintDepth=space.depth+(popup?1:0);
   // The first translation can be in document space during a capture tile.
   const left=bounds.x-layer.transform[12]-space.dx;
   const top=bounds.y-layer.transform[13]-space.dy;
   const box={left,top,right:left+bounds.width,bottom:top+bounds.height};
-  let depth=space.depth;
+  let depth=paintDepth;
   let match=null;
-  for (let index=space.start;index<log.length;index++) {
+  for (let index=start;index<log.length;index++) {
     const {method}=log[index];
-    if (depth===space.depth) {
+    if (depth===paintDepth) {
       if (method==='restore') break;
       if (['clipRect','clipRRect','clipPath','translate','setMatrix','scale','concat','concat44','setM44'].includes(method))
         return null;
@@ -596,12 +599,7 @@ async function observePopupOutline(cdp,node,popup,layer,logByLayer,geometry) {
   // The parent's AA clip must fully contain the button's source aperture.
   if (layer.transform?.length!==16 || !popupContainsRect(node,receipt,aperture)) return null;
   const log=await compositorCommands(cdp,layer,logByLayer);
-  const space=paintSpace(log,layer),first=popupBodyStart(log,receipt);
-  if (!space || first===null) return null;
-  const start=first+(log[first]?.method==='drawTextBlob'?1:0);
-  const left=bounds.x-layer.transform[12]-space.dx,top=bounds.y-layer.transform[13]-space.dy;
-  const box={left,top,right:left+bounds.width,bottom:top+bounds.height};
-  const command=shadowedOutlineAt(log,start,box,geometry.radius,outlineDrawMatcher(geometry));
+  const command=outlineCommandInPaintSpace(log,layer,bounds,geometry,outlineDrawMatcher(geometry),receipt);
   if (command===null) return null;
   const backdrop=await replayOutlineOnWhite(cdp,layer,log,command,aperture);
   return backdrop?{source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,command,bounds,geometry,

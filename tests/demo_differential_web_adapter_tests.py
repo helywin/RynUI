@@ -781,6 +781,12 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         geometry = dict(width=340,height=32,radius=6,stroke=1,color=[217]*3)
         self.assertEqual(wide['opaque_outline_surface']['geometry'],geometry)
         self.assertTrue(any(ctrl['geometry']==geometry for ctrl in rows[-1]['resources']['opaque_outline_controls']))
+        delivered = next(row for row in rows if row['type']=='checkpoint' and row['step']=='async-delivered')
+        blue_geometry = dict(width=332,height=32,radius=6,stroke=1,color=[64,150,255],shadow=True)
+        blue, = (surface for row in delivered['resources']['paint_stack']['layers']
+                 if (surface:=row.get('opaque_outline_surface')) and surface['geometry']==blue_geometry)
+        self.assertEqual(blue['popup_backdrop']['last_command'],blue['command']-9)
+        self.assertTrue(any(ctrl['geometry']==blue_geometry for ctrl in rows[-1]['resources']['opaque_outline_controls']))
         reference = opened['resources']['context_tiles'][0]
         tile = json.loads((output/reference['path']).read_bytes())
         owner, = (row for row in tile['paint_stack']['layers'] if 'gallery.select.numeric' in row['owner_targets'] and

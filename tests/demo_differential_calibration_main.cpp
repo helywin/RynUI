@@ -406,8 +406,11 @@ void write_shape_blend_witnesses(const Json& request, const std::filesystem::pat
                 "translucent rounded blend source must use the admitted black fill");
         fill.dark_ink = fill_color[0] * 0.2126F + fill_color[1] * 0.7152F + fill_color[2] * 0.0722F < 127.5F;
         const auto border_color = rgb8(probe.at("border_color"));
-        require(!independent_outline || (fill_color == std::array<std::uint8_t, 3>{255, 255, 255} &&
-                                         border_color == std::array<std::uint8_t, 3>{217, 217, 217}),
+        const bool admitted_outline_color =
+            border_color == std::array<std::uint8_t, 3>{217, 217, 217} ||
+            (independent_translated_stroke && border_color == std::array<std::uint8_t, 3>{64, 150, 255});
+        require(!independent_outline ||
+                    (fill_color == std::array<std::uint8_t, 3>{255, 255, 255} && admitted_outline_color),
                 "independent opaque outline requires its admitted RGB8 source");
         border.dark_ink = border_color[0] * 0.2126F + border_color[1] * 0.7152F + border_color[2] * 0.0722F < 127.5F;
         outer.kind = (bordered && !focus && !translated_stroke) || hard_backdrop ? LockedShapeKind::exterior_shadow

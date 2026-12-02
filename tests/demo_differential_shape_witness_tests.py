@@ -238,6 +238,40 @@ def hard_shadow_stack(side):
 
 
 class RoundedBlendWitnessTests(unittest.TestCase):
+    def test_blue_popup_outline_uses_its_own_control_and_verified_backdrop(self):
+        web, native = [hard_shadow_stack(side) for side in ('web','native')]
+        bounds = web[0]['bounds']
+        geometry = (260,32,6,True)
+        color = (64,150,255)
+        for rows in (web,native):
+            rows[0].update(offset=[0,2],spread=0,color=(0,)*3,alpha=.02,knockout=rows is web)
+            rows[1].update(bounds=bounds,radii=(6,)*4 if rows is web else 6)
+            rows[2]['color'] = tuple(channel/255 for channel in color)
+        expected = (187,216,252),(185,215,251)
+        proof = dict(source='Chromium LayerTree.snapshotCommandLog',layer_id='7',command=12,bounds=bounds,
+                     geometry=dict(width=260,height=32,radius=6,stroke=1,color=list(color),shadow=True))
+        proof['popup_backdrop'] = dict(node=81,last_command=3,
+            sha256=hashlib.sha256(b'\xff'*(4*260*34)).hexdigest(),
+            rgb=base64.b64encode(bytes(expected[0])*(260*34)).decode('ascii'))
+        web[1]['source'].update(actual=dict(bounds=bounds,clips=[dict(bounds=bounds)]),
+                                ancestry=[81],opaque_outline_surface=proof)
+        controls = {geometry: (bytes((239,))*260*34*3,260,34),
+                    (*geometry,color): (bytes((237,))*260*34*3,260,34)}
+        cache = {spec: {(8,37): ((238,)*3,expected[1])}
+                 for side, rows in (('web',web),('native',native))
+                 for (spec,_,_),_ in _stacks(rows,side,1,True,outline_controls=controls)}
+        sides = [dict(active=list(rows)) for rows in (web,native)]
+
+        def sample(available):
+            pixels = bind_blends((web,native),1,Path.cwd(),Path('out/bin/mock'),cache,
+                                 split_coverage=True,outline_controls=available)
+            return verified_blend(pixels,2,163,1,sides,expected)
+
+        self.assertEqual(sample(controls),expected[0])
+        self.assertIsNone(sample({geometry: controls[geometry]}))
+        proof.pop('popup_backdrop')
+        self.assertIsNone(sample(controls))
+
     def test_root_outline_requires_opaque_backdrop_before_its_fill(self):
         fill = hard_shadow_stack('web')[1]
         bounds = fill['bounds']
