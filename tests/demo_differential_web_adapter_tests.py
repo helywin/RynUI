@@ -763,6 +763,30 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('missing checkpoint target', (negative / 'error.json').read_text(encoding='utf-8'))
 
+    def test_select_popup_shadow_keeps_the_observed_root_outline_backdrop(self):
+        from demo_differential import pilots
+        from demo_differential.adapters import web_definition
+
+        definition = web_definition(pilots.select_case())
+        definition['fixture']['viewport']['dpr'] = 1
+        req = {'schema_version': 1, 'nonce': uuid.uuid4().hex, 'definition': definition,
+               'font_files': json.loads(FONT_FILE.read_text(encoding='utf-8'))}
+        _, rows, output = self.execute(req)
+        opened = next(row for row in rows if row['type']=='checkpoint' and row['step']=='opened')
+        reference = opened['resources']['context_tiles'][0]
+        tile = json.loads((output/reference['path']).read_bytes())
+        owner, = (row for row in tile['paint_stack']['layers'] if 'gallery.select.numeric' in row['owner_targets'] and
+                  'root_backdrop' in row.get('opaque_outline_surface',{}))
+        proof = owner['opaque_outline_surface']
+        self.assertEqual(proof['geometry'],dict(width=260,height=32,radius=6,stroke=1,color=[217]*3))
+        self.assertEqual(proof['bounds'],owner['actual']['bounds'])
+        backdrop = proof['root_backdrop']
+        self.assertEqual(backdrop['last_command'],proof['command']-1)
+        self.assertEqual(backdrop['sha256'],hashlib.sha256(b'\xff'*(4*260*32)).hexdigest())
+        body = base64.b64decode(backdrop['rgb'],validate=True)
+        self.assertEqual(len(body),260*32*3)
+        self.assertEqual(tuple(body[3*16*260:3*16*260+3]),(217,)*3)
+
     def test_select_portal_observes_delivered_shadows_and_inherited_direction(self):
         from demo_differential import pilots
         from demo_differential.adapters import web_definition

@@ -88,6 +88,14 @@ def _observed_outline(fill, geometry, color=(217,217,217)):
         return False
     clips = source.get('actual',{}).get('clips',())
     shared = receipt.get('shared_backdrop')
+    root = receipt.get('root_backdrop')
+    if root is not None:
+        width,height = map(int,geometry[:2])
+        return (not clips and shared is None and len(geometry)==3 and isinstance(root,dict) and
+                type(root.get('last_command')) is int and root['last_command']==receipt['command']-1 and
+                root['last_command']>0 and 0<width<=332 and 0<height<=384 and
+                isinstance(rgb:=root.get('rgb'),str) and len(rgb)==4*width*height and
+                root.get('sha256')==hashlib.sha256(b'\xff'*(4*width*height)).hexdigest())
     if not clips and shared is None:
         return True
     backdrop = receipt.get('popup_backdrop') if clips else shared
@@ -722,15 +730,17 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
             fill = layers[0][-2]['source']
             receipt = fill['opaque_outline_surface']
             backdrop = receipt.get('popup_backdrop') if fill.get('actual',{}).get('clips') else receipt.get('shared_backdrop')
+            if backdrop is None:
+                backdrop = receipt.get('root_backdrop')
             if backdrop is not None:
                 width,height = control[1:]
                 encoded = backdrop['rgb']
                 try:
                     raw = base64.b64decode(encoded,validate=True)
                 except ValueError as error:
-                    raise ProtocolError('invalid shared Chromium popup outline bytes') from error
+                    raise ProtocolError('invalid Chromium outline replay bytes') from error
                 if len(raw)!=3*width*height:
-                    raise ProtocolError('Chromium popup outline replay differs from its aperture')
+                    raise ProtocolError('Chromium outline replay differs from its aperture')
                 control = raw,width,height
         opacity_body = (_observed_opacity_body(spec,layers[0][1]) if dpr==1.5 and len(spec)>20 and spec[20] else None)
         for (x, y), values in cache[spec].items():

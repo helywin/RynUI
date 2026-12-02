@@ -429,7 +429,7 @@ function shadowedOutlineAt(log,index,box,radius,matchOutline) {
     restored?.method==='restore' && end?.method==='restore' ? matchOutline(log,index+7,box) : null;
 }
 
-function shadowedOutlineCommand(log, layer, bounds, radius, matchOutline) {
+function outlineCommandInPaintSpace(log,layer,bounds,geometry,matchOutline) {
   const space=paintSpace(log,layer);
   if (!space) return null;
   // The first translation can be in document space during a capture tile.
@@ -444,12 +444,11 @@ function shadowedOutlineCommand(log, layer, bounds, radius, matchOutline) {
       if (method==='restore') break;
       if (['clipRect','clipRRect','clipPath','translate','setMatrix','scale','concat','concat44','setM44'].includes(method))
         return null;
-      if (method==='save') {
-        const command=shadowedOutlineAt(log,index,box,radius,matchOutline);
-        if (command!==null) {
-          if (match!==null) return null;
-          match=command;
-        }
+      const command=geometry.shadow ? (method==='save' ?
+        shadowedOutlineAt(log,index,box,geometry.radius,matchOutline):null) : matchOutline(log,index,box);
+      if (command!==null) {
+        if (match!==null) return null;
+        match=command;
       }
     }
     if (method==='save' || method==='saveLayer') depth++;
@@ -482,7 +481,7 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
   const layers=blue?rootCompositorSurfaces(compositorLayers).filter(layer=>layer.rootSurface):compositorLayers;
   for (const layer of compositingLayersForBounds(layers,aperture)) {
     const log=await compositorCommands(cdp,layer,logByLayer);
-    const command=geometry.shadow?shadowedOutlineCommand(log,layer,bounds,geometry.radius,matchShape):
+    const command=geometry.shadow?outlineCommandInPaintSpace(log,layer,bounds,geometry,matchShape):
       firstPaintOnClearSurface(log,bounds,layer,matchShape);
     if (command) matches.push({layer,log,command});
   }
@@ -495,6 +494,23 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
     if (backdrop) result.shared_backdrop={node:layer.backendNodeId,...backdrop};
   }
   return result;
+}
+
+async function observeRootOutline(cdp,node,compositorLayers,logByLayer,geometry) {
+  const bounds=node.actual.bounds;
+  const roots=rootCompositorSurfaces(compositorLayers).filter(layer=>layer.rootSurface);
+  const matchShape=outlineDrawMatcher(geometry);
+  const matches=[];
+  for (const layer of compositingLayersForBounds(roots,bounds)) {
+    const log=await compositorCommands(cdp,layer,logByLayer);
+    const command=outlineCommandInPaintSpace(log,layer,bounds,geometry,matchShape);
+    if (command!==null) matches.push({layer,log,command});
+  }
+  if (matches.length!==1) return null;
+  const {layer,log,command}=matches[0];
+  const rootBackdrop=await replayOutlineOnWhite(cdp,layer,log,command,bounds,command-1);
+  return rootBackdrop?{source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,
+    command,bounds,geometry,root_backdrop:rootBackdrop}:null;
 }
 
 async function snapshotColorBytes({png,width,height,crop,opaque=true}) {
@@ -540,13 +556,12 @@ function popupBodyStart(log,receipt) {
     JSON.stringify(body.params.rrect)===JSON.stringify(log[white].params.rrect) ? white+3 : null;
 }
 
-async function replayOutlineOnWhite(cdp,layer,log,command,aperture) {
-  if (layer.width>768 || layer.height>384 || layer.transform?.length!==16) return null;
+async function replayOutlineOnWhite(cdp,layer,log,command,aperture,last=command-9) {
+  if ((!layer.rootSurface && (layer.width>768 || layer.height>384)) || layer.transform?.length!==16) return null;
   const x=aperture.x-layer.transform[12],y=aperture.y-layer.transform[13];
   const crop={...aperture,x,y};
   if (!Object.values(crop).every(Number.isInteger) || x<0 || y<0 ||
       x+crop.width>layer.width || y+crop.height>layer.height) return null;
-  const last=command-9;
   if (last<=0) return null;
   const {snapshotId}=await cdp.send('LayerTree.makeSnapshot',{layerId:layer.layerId});
   try {
@@ -555,7 +570,8 @@ async function replayOutlineOnWhite(cdp,layer,log,command,aperture) {
     const replay=async (last,opaque)=>{
       const {dataURL}=await cdp.send('LayerTree.replaySnapshot',{snapshotId,scale:1,toStep:last});
       const prefix='data:image/png;base64,';
-      if (typeof dataURL!=='string' || !dataURL.startsWith(prefix) || dataURL.length>131072) return null;
+      const limit=layer.rootSurface?1048576:131072;
+      if (typeof dataURL!=='string' || !dataURL.startsWith(prefix) || dataURL.length>limit) return null;
       const input={png:dataURL.slice(prefix.length),width:layer.width,height:layer.height,crop,opaque};
       const sample=await cdp.send('Runtime.evaluate',{
         expression:`(${snapshotColorBytes.toString()})(${JSON.stringify(input)})`,awaitPromise:true,returnByValue:true});
@@ -1236,6 +1252,14 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
   if (liveViewport.dpr===1 || (liveViewport.dpr===1.5 && clippedFocusControl)) {
     const popups=layers.filter(layer=>layer.isolated_shadow_group);
     for (const node of layers) {
+      if (liveViewport.dpr===1 && !node.opaque_outline_surface && node.actual.clips?.length===0 &&
+          popups.some(popup=>popup.paint_order>node.paint_order)) {
+        const geometry=opaqueOutlineGeometry(node,1);
+        if (geometry && !geometry.shadow) {
+          const root=await observeRootOutline(cdp,node,compositorLayers,layerLogs,geometry);
+          if (root) node.opaque_outline_surface=root;
+        }
+      }
       if (node.actual.clips?.length!==1) continue;
       const owners=popups.filter(popup=>node.ancestry.includes(popup.backend_node_id) && popup!==node);
       if (owners.length!==1) continue;

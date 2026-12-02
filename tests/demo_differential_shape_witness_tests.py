@@ -15,7 +15,9 @@ from demo_differential import comparison
 from demo_differential.adapters import RunError
 from demo_differential.comparison import _layer_coverage
 from demo_differential.protocol import ProtocolError
-from demo_differential.shape_blend_witness import _isolated_opacity_stacks, _samples, _stacks, bind_blends, verified_blend
+from demo_differential.shape_blend_witness import (
+    _isolated_opacity_stacks, _observed_outline, _samples, _stacks, bind_blends, verified_blend,
+)
 from demo_differential.shape_witness import ShapeWitnesses, edge_samples, locked_edge_value, shape_request, shadow_group_request
 
 
@@ -236,6 +238,25 @@ def hard_shadow_stack(side):
 
 
 class RoundedBlendWitnessTests(unittest.TestCase):
+    def test_root_outline_requires_opaque_backdrop_before_its_fill(self):
+        fill = hard_shadow_stack('web')[1]
+        bounds = fill['bounds']
+        width,height,radius = bounds['width'],bounds['height'],6
+        backing = dict(last_command=37,sha256=hashlib.sha256(b'\xff'*(4*width*height)).hexdigest(),
+                       rgb=base64.b64encode(b'\xff'*(3*width*height)).decode('ascii'))
+        evidence = dict(source='Chromium LayerTree.snapshotCommandLog',layer_id='10',command=38,bounds=bounds,
+                        geometry=dict(width=width,height=height,radius=radius,stroke=1,color=[217]*3),
+                        root_backdrop=backing)
+        fill['source'] = dict(actual=dict(bounds=bounds,clips=[]),opaque_outline_surface=evidence)
+        geometry = width,height,radius
+        self.assertTrue(_observed_outline(fill,geometry))
+        for change in (dict(last_command=38),dict(sha256='0'*64),dict(rgb=backing['rgb'][:-4])):
+            evidence['root_backdrop'] = dict(backing,**change)
+            self.assertFalse(_observed_outline(fill,geometry))
+        evidence['root_backdrop'] = backing
+        fill['source']['actual']['clips'] = [dict(bounds=bounds)]
+        self.assertFalse(_observed_outline(fill,geometry))
+
     def test_popup_fill_replay_requires_opaque_white_and_the_complete_observed_stack(self):
         from demo_differential.comparison import _encoded_white_popup
         from demo_differential.shape_witness import _white_popup_fill
