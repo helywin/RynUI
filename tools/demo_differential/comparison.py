@@ -1605,6 +1605,58 @@ def _encoded_d3d12_white_shadow(sides, observed, x, y):
     return observed[0] if _opaque_shadow_pixel(read_native((255,)*3),x,y)==observed[1] else None
 
 
+def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors):
+    suffixes = [_d3d12_shadow_suffix(side['active'],side['variable']) for side in sides]
+    if not all(suffixes) or suffixes[0][1] is not suffixes[1][1]:
+        return None
+    ordered = sides[0]['active'][-1].get('d3d12_ordered_shadow_sources')
+    if ordered is None or sides[1]['active'][-1].get('d3d12_ordered_shadow_sources') is not ordered:
+        return None
+    read_web,read_sources,width,height,shift = ordered
+    px,py = x-shift[0],y-shift[1]
+    if not (0<=px<width and 0<=py<height):
+        return None
+    prefixes = [dict(active=side['active'][:first],coverages=side['coverages'][:first],
+                     variable=[index for index in side['variable'] if index<first])
+                for side,(first,_) in zip(sides,suffixes,strict=True)]
+    web_matte = native_matte = 255
+    owner = None
+    if not all(not prefix['variable'] and _white_backdrop_rows(prefix['active']) for prefix in prefixes):
+        paint = _paired_black_glyph_alpha(prefixes,priors,((x+.5)/dpr,(y+.5)/dpr),dpr,
+                                         white_backing=True,rasterizer='directwrite-3x1')
+        if paint is not None:
+            web_matte = native_matte = 255-paint[1]
+            owner = prefixes[1]['active'][-1]['identity']
+        else:
+            mattes = _d3d12_overlapping_glyph_mattes(prefixes,priors,x,y,dpr)
+            if mattes is None:
+                return None
+            web_matte,native_matte = mattes
+    at = py*width+px
+    web = web_matte
+    web_clear = 255
+    # Skia writes each black shadow to N32 before the next one is applied.
+    for plane in read_web():
+        alpha = plane[at]
+        web = web*(256-alpha)//256
+        web_clear = web_clear*(256-alpha)//256
+    if (web,)*3 != observed[0] or (native_sources := read_sources()) is None:
+        return None
+    native = native_matte
+    native_clear = 255
+    for rgba in native_sources:
+        transmission,green,blue,alpha = rgba[4*at:4*at+4]
+        if transmission != green or transmission != blue or alpha != 255:
+            return None
+        native = (native*transmission+127)//255
+        native_clear = (native_clear*transmission+127)//255
+    _,_,read_native = suffixes[0][1]
+    if ((native,)*3 != observed[1] or (native_clear,)*3 !=
+            _opaque_shadow_pixel(read_native((255,)*3),x,y)):
+        return None
+    return observed[0],owner if web<web_clear and native<native_clear else None
+
+
 def _encoded_d3d12_halo_shadow(sides, observed, x, y):
     if observed[0]==observed[1]:
         return None
@@ -2336,6 +2388,29 @@ def _paired_black_glyph_alpha(sides, priors, point, dpr, *, white_backing=False,
     material=math.floor(255*struct.unpack('<f',opacity)[0]+.5)
     coverage=round(255*encoded_coverage(mask_byte,(0,0,0),rasterizer))
     return backdrop, material*(coverage+1)//256
+
+
+def _d3d12_overlapping_glyph_mattes(sides,priors,x,y,dpr):
+    variables = [side['variable'] for side in sides]
+    if len(variables[0])!=len(variables[1]) or any(
+            len(indices)<2 or indices[0]==0 or indices!=list(range(indices[0],len(side['active'])))
+            for side,indices in zip(sides,variables,strict=True)):
+        return None
+    point = ((x+.5)/dpr,(y+.5)/dpr)
+    fills = [indices[0]-1 for indices in variables]
+    web = native = 255
+    for positions in zip(*variables,strict=True):
+        pair = [dict(active=[side['active'][fill],side['active'][glyph]],variable=[1],
+                     coverages=[side['coverages'][fill],side['coverages'][glyph]])
+                for side,fill,glyph in zip(sides,fills,positions,strict=True)]
+        paint = _paired_black_glyph_alpha(pair,priors,point,dpr,white_backing=True,rasterizer='directwrite-3x1')
+        if paint is None:
+            return None
+        ink = paint[1]
+        # Round each glyph write before applying the next mask.
+        web = web*(256-ink)//256
+        native = (native*(255-ink)+127)//255
+    return web,native
 
 
 def _opaque_backdrop_glyph_codes(sides,priors,point,dpr,*,rasterizer='fontations-skia-a8'):
@@ -3619,7 +3694,13 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             if 'locked_tint_edge_witness' in sides[0]['active'][-1]:
                 encoded=_encoded_plain_tint_edge(sides,(a,b),x,y,dpr=dpr)
         if encoded is None and flat_black_rgb8 and dpr==1.5:
-            encoded=_encoded_d3d12_white_shadow(sides,(a,b),x,y)
+            layered = _witnessed_d3d12_ordered_shadows(sides,(a,b),x,y,dpr,glyph_priors)
+            if layered is not None:
+                encoded,owner = layered
+                if owner is not None:
+                    glyph_witnesses[owner] = glyph_witnesses.get(owner,0) + 1
+            else:
+                encoded=_encoded_d3d12_white_shadow(sides,(a,b),x,y)
             if encoded is None:
                 encoded=_encoded_d3d12_halo_shadow(sides,(a,b),x,y)
             if encoded is None:

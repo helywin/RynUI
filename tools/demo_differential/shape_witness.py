@@ -178,6 +178,7 @@ class ShapeWitnesses:
         self.shadow_opaque = {}
         self.shadow_sources = {}
         self.native_shadow_apertures = {}
+        self.native_shadow_layers = {}
         self.native_halo_apertures = {}
         self.native_button_outlines = {}
         self.native_outline_readbacks = {}
@@ -388,6 +389,31 @@ class ShapeWitnesses:
         for row in (*web,*native):
             row['zero_shadow_pair'] = (witness,plane)
             row['d3d12_shadow_backdrop'] = backdrop
+
+        web_planes = None
+
+        def web_sources():
+            nonlocal web_planes
+            if web_planes is None:
+                individual = [(*spec[:8],(shadow,)) for shadow in spec[8]]
+                missing = [item for item in individual if item not in self.shadow_groups]
+                if missing:
+                    self._shadow_batch(list(dict.fromkeys(missing)))
+                web_planes = tuple(self.shadow_groups[item] for item in individual)
+            return web_planes
+
+        def native_sources():
+            key = spec,shift,px,py
+            if key not in self.native_shadow_layers:
+                if len(self.native_shadow_layers)>=24:
+                    return None
+                self.native_shadow_layers[key] = tuple(capture_shadow_plane(
+                    self.manifest,self.root,self.binary,caster,radius,[source],aperture,(255,)*3) for source in sources)
+            return self.native_shadow_layers[key]
+
+        ordered = (web_sources,native_sources,width,height,shift)
+        for row in (*web,*native):
+            row['d3d12_ordered_shadow_sources'] = ordered
         # A nearby focus halo can underlie the popup shadow. Match the source
         # preceding that popup on both sides before preparing a joined readback.
         web_start = next(index for index,row in enumerate(web_layers) if row is web[0])

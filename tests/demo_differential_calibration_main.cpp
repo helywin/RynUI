@@ -464,8 +464,7 @@ void write_shadow_group_witnesses(const Json& request, const std::filesystem::pa
         const auto width = group.at("width").integer();
         const auto height = group.at("height").integer();
         const auto& shadows = group.at("shadows").array();
-        require(width > 0 && width <= 1024 && height > 0 && height <= 1024 && shadows.size() >= 2 &&
-                    shadows.size() <= 4,
+        require(width > 0 && width <= 1024 && height > 0 && height <= 1024 && !shadows.empty() && shadows.size() <= 4,
                 "isolated shadow group exceeds the fixed physical extent");
 
         ShadowGroupSource source;
