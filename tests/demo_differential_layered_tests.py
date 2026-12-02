@@ -843,7 +843,7 @@ class LayeredTests(unittest.TestCase):
         self.assertIsNone(sample(side(fill,dict(ink,web_glyph_mask=(partial,0,0)))))
         self.assertIsNone(sample(side(dict(fill,color=(186/255,223/255,1.)),ink)))
 
-    def test_d3d12_colored_backdrop_requires_an_unclipped_full_coverage_glyph(self):
+    def test_d3d12_colored_backdrop_requires_a_matched_unclipped_glyph(self):
         fill = dict(kind='fill',alpha=1,opacity=1,groups=[],clips=[],radii=0,
                     bounds=box(-1,-1,3,3),color=(186/255,224/255,1.))
         outline = dict(actual_font_sha256='fixed-face',content='桌')
@@ -858,8 +858,9 @@ class LayeredTests(unittest.TestCase):
 
         self.assertEqual(sample(ink,ink),((23,28,31),(23,27,31)))
         self.assertIsNone(sample(ink,dict(ink,source=dict(actual=dict(coverage_transfer=2)))))
-        partial = dict(ink,web_glyph_mask=(GlyphWitness(0,0,1,1,b'\xfe'),0,0))
-        self.assertIsNone(sample(partial,partial))
+        partial = dict(ink,web_glyph_mask=(GlyphWitness(0,0,1,1,bytes([197])),0,0))
+        self.assertEqual(sample(partial,partial),((63,77,87),(63,76,87)))
+        self.assertIsNone(sample(ink,partial))
         self.assertIsNone(sample(ink,dict(ink,clips=[box(.25,0,2,2)])))
 
     def test_border_contour_can_use_independently_observed_opaque_interior(self):

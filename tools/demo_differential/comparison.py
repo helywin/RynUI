@@ -2323,7 +2323,7 @@ def _paired_black_glyph_alpha(sides, priors, point, dpr, *, white_backing=False,
         mask_byte=mask.at(x-left,y-top)
         if not mask_byte or not 0<alpha<1:
             return None
-        if directwrite and (mask_byte!=255 or not opaque_pixel_fill(
+        if directwrite and (not opaque_pixel_fill(
                 fill,side['coverages'][-2],x,y,dpr,rounded_core=True) or
                 any(not _covers_pixel(clip,x,y,dpr) for clip in glyph['clips'])):
             return None
