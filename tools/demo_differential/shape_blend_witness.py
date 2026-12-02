@@ -719,8 +719,8 @@ def _bind_focus_popup_shadow(pixels, inventories, layers, focus, read_native, *,
         for x in range(max(left,shadow_x),min(left+width,shadow_x+span)):
             shadow = alpha[(y-shadow_y)*span+x-shadow_x]
             index = 3*((y-top)*width+x-left)
-            color = rgb[index:index+3]
-            if shadow and color!=b'\xff'*3:
+            if shadow:
+                color = rgb[index:index+3]
                 colors[x,y] = index,tuple(code*(256-shadow)//256 for code in color)
     if not colors or (readback := read_native(layers[1],popup=native_shadows)) is None:
         return set()

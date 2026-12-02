@@ -783,25 +783,26 @@ class RoundedBlendWitnessTests(unittest.TestCase):
                 shadows = tuple(tuple(dict(shadow_source) for _ in range(2)) for _ in range(2))
                 layers = tuple([*under,*over] for under,over in zip(focus,shadows,strict=True))
 
-                def read_native(rows, *, popup):
-                    self.assertIs(rows,focus[1])
-                    self.assertEqual(popup,shadows[1])
-                    return bytes(border),1,1
+                for color, pair in ((border,expected),((255,)*3,((254,)*3,(253,)*3))):
+                    def read_native(rows, *, popup):
+                        self.assertIs(rows,focus[1])
+                        self.assertEqual(popup,shadows[1])
+                        return bytes(pair[1]),1,1
 
-                pixels = {}
-                prefix = bytes(border),1,1,0
-                self.assertEqual(_bind_focus_popup_shadow(pixels,layers,focus,prefix,read_native,dpr=dpr),{point})
-                sides = tuple(dict(active=rows) for rows in layers)
-                self.assertEqual(verified_blend(pixels,*point,dpr,sides,expected),expected[0])
-                self.assertIsNone(verified_blend(pixels,*point,dpr,(sides[0],dict(active=list(focus[1]))),expected))
-                self.assertIsNone(verified_blend(pixels,*point,dpr,(dict(active=list(shadows[0])),sides[1]),expected))
-                for i in range(2):
-                    erased = list(expected)
-                    erased[i] = (255,)*3
-                    self.assertIsNone(verified_blend(pixels,*point,dpr,sides,tuple(erased)))
+                    pixels = {}
+                    prefix = bytes(color),1,1,0
+                    self.assertEqual(_bind_focus_popup_shadow(pixels,layers,focus,prefix,read_native,dpr=dpr),{point})
+                    sides = tuple(dict(active=rows) for rows in layers)
+                    self.assertEqual(verified_blend(pixels,*point,dpr,sides,pair),pair[0])
+                    self.assertIsNone(verified_blend(pixels,*point,dpr,(sides[0],dict(active=list(focus[1]))),pair))
+                    self.assertIsNone(verified_blend(pixels,*point,dpr,(dict(active=list(shadows[0])),sides[1]),pair))
+                    for i in range(2):
+                        erased = list(pair)
+                        erased[i] = (255,)*3
+                        self.assertIsNone(verified_blend(pixels,*point,dpr,sides,tuple(erased)))
 
-                self.assertFalse(_bind_focus_popup_shadow(
-                    {},(layers[0][::-1],layers[1]),focus,prefix,read_native,dpr=dpr))
+                    self.assertFalse(_bind_focus_popup_shadow(
+                        {},(layers[0][::-1],layers[1]),focus,prefix,read_native,dpr=dpr))
 
     def test_soft_shadow_replays_the_independently_matched_hard_edge_below_it(self):
         from demo_differential.comparison import _encoded_shadow_pair
