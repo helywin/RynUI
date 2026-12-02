@@ -1256,13 +1256,19 @@ class LayeredTests(unittest.TestCase):
             return bytes((gray, gray, gray, 255))
 
         full = [252]
-        combined = (2, None, lambda background: (pixel(full[0]), 1, 1, (0, 0)))
+        combined = (2, (bytes([6]),1,1,(0,0)), lambda background: (pixel(full[0]), 1, 1, (0, 0)))
         ordered = (lambda: (bytes([3]), bytes([1])), lambda: (pixel(253), pixel(254)), 1, 1, (0, 0))
         shadow = dict(d3d12_shadow_backdrop=combined, d3d12_ordered_shadow_sources=ordered)
         sides = [dict(active=[shadow, shadow], variable=[0, 1], coverages=[.1, .2]) for _ in range(2)]
         observed = ((251,)*3, (252,)*3)
         self.assertEqual(_witnessed_d3d12_ordered_shadows(sides, observed, 0, 0, 1.5, None), ((251,)*3, None))
         self.assertIsNone(_witnessed_d3d12_ordered_shadows(sides, ((252,)*3, observed[1]), 0, 0, 1.5, None))
+        shadow['d3d12_clear_shadow_prefix_bottom'] = 2
+        composited = (249,)*3,observed[1]
+        self.assertEqual(_witnessed_d3d12_ordered_shadows(sides, composited, 0, 0, 1.5, None), (composited[0],None))
+        self.assertIsNone(_witnessed_d3d12_ordered_shadows(sides, observed, 0, 0, 1.5, None))
+        shadow['d3d12_clear_shadow_prefix_bottom'] = 1
+        self.assertEqual(_witnessed_d3d12_ordered_shadows(sides, observed, 0, 0, 1.5, None), (observed[0],None))
         full[0] = 253
         self.assertIsNone(_witnessed_d3d12_ordered_shadows(sides, observed, 0, 0, 1.5, None))
 

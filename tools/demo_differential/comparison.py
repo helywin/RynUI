@@ -1673,11 +1673,20 @@ def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors):
     at = py*width+px
     web = web_matte
     web_clear = 255
-    # Skia writes each black shadow to N32 before the next one is applied.
-    for plane in read_web():
-        alpha = plane[at]
-        web = web*(256-alpha)//256
-        web_clear = web_clear*(256-alpha)//256
+    clear_bottom = sides[0]['active'][-1].get('d3d12_clear_shadow_prefix_bottom')
+    if clear_bottom is not None and y+2<=clear_bottom:
+        # Apply the separately composited shadow surface to the text below it.
+        alpha = _shadow_alpha_at(suffixes[0][1][1],x,y)
+        if alpha is None:
+            return None
+        web = web_matte*(256-alpha)//256
+        web_clear = 255-alpha
+    else:
+        # Each black shadow writes to the shared N32 surface in paint order.
+        for plane in read_web():
+            alpha = plane[at]
+            web = web*(256-alpha)//256
+            web_clear = web_clear*(256-alpha)//256
     if (web,)*3 != observed[0] or (native_sources := read_sources()) is None:
         return None
     native = native_matte
