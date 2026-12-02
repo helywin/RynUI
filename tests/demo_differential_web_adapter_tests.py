@@ -531,6 +531,21 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertEqual(ink['style']['color'], 'rgba(0, 0, 0, 0.25)')
         self.assertTrue(all(glyph['inline_ink']['baseline'] == leading['baseline']
                             for glyph in ink['actual']['text']['semantic_groups']))
+        async_popup, = (row for row in async_tile['paint_stack']['layers'] if 'isolated_shadow_group' in row and
+                        'gallery.select.async.popup' in row['owner_targets'])
+        async_shadow = async_popup['isolated_shadow_group']
+        async_leading = async_shadow['leading_text']
+        async_ink, = (row for row in async_tile['paint_stack']['layers']
+                      if row['backend_node_id'] == async_leading['node'])
+        self.assertEqual((async_leading['command'], async_shadow['clip_command'], async_ink['node_type']), (5, 8, 3))
+        self.assertEqual(async_leading['bounds'], async_ink['actual']['bounds'])
+        async_text = async_ink['actual']['text']
+        payload = async_text['content'].encode('utf-8')
+        self.assertIn('gallery.select.async', async_ink['owner_targets'])
+        self.assertEqual([payload[group['byte_begin']:group['byte_end']] for group in async_text['semantic_groups']
+                          if group['inline_ink'] is None], [b' ', b' '])
+        self.assertTrue(all(group['inline_ink']['baseline'] == async_leading['baseline']
+                            for group in async_text['semantic_groups'] if group['inline_ink'] is not None))
         delivered_ref = observed['checkpoints']['async-delivered']['resources']['context_tiles'][2]
         delivered_tile = json.loads((output / delivered_ref['path']).read_bytes())
         popup, = (row for row in delivered_tile['paint_stack']['layers'] if 'isolated_shadow_group' in row and

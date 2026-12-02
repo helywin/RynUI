@@ -1056,7 +1056,10 @@ class LayeredTests(unittest.TestCase):
         clip = box(112, 207, 2, 1)
         glyph = dict(kind='glyph', identity='submitted-text', alpha=.25, opacity=1, groups=[], color=(0, 0, 0),
                      source=dict(backend_node_id=40, actual=dict(bounds=clip,
-                                 text=dict(semantic_groups=[dict(inline_ink=dict(baseline=208))]))),
+                                 text=dict(content='合 ', semantic_groups=[
+                                     dict(inline_ink=dict(baseline=208)),
+                                     dict(byte_begin=3, byte_end=4, inline_ink=None),
+                                 ]))),
                      web_glyph_mask=(mask,12,7), outline_source=dict(content='合', actual_font_sha256='font'))
         leading = dict(node=40, command=5, bounds=clip, baseline=208)
         fact = dict(leading_text=leading, clip_command=8, bounds=box(110,200,100,7))
@@ -1076,6 +1079,15 @@ class LayeredTests(unittest.TestCase):
         leading['baseline'] = 207
         self.assertIsNone(_encoded_shadow_over_leading_text(sides, observed, 12, 7, priors))
         leading.update(baseline=208, node=41)
+        self.assertIsNone(_encoded_shadow_over_leading_text(sides, observed, 12, 7, priors))
+        leading['node'] = 40
+        text = glyph['source']['actual']['text']
+        for content in ('合X', '合\N{NO-BREAK SPACE}'):
+            with self.subTest(content=content):
+                text['content'] = content
+                self.assertIsNone(_encoded_shadow_over_leading_text(sides, observed, 12, 7, priors))
+        text['content'] = '合 '
+        text['semantic_groups'].pop(0)
         self.assertIsNone(_encoded_shadow_over_leading_text(sides, observed, 12, 7, priors))
 
     def test_svg_tie_requires_matching_official_path_white_backdrop_and_exact_codes(self):

@@ -2683,12 +2683,26 @@ def _encoded_shadow_over_leading_text(sides, observed, x, y, priors):
         return None
     source = web['source']
     actual = source.get('actual', {})
-    glyphs = (actual.get('text') or {}).get('semantic_groups', ())
+    text = actual.get('text') or {}
+    glyphs = text.get('semantic_groups', ())
+    content = text.get('content')
     baseline = leading.get('baseline')
     if (source.get('backend_node_id') != leading.get('node') or
             (clip := leading.get('bounds')) != actual.get('bounds') or not clip or
-            type(baseline) is not int or not glyphs or
-            any(glyph.get('inline_ink', {}).get('baseline') != baseline for glyph in glyphs)):
+            type(baseline) is not int or not glyphs or not isinstance(content, str)):
+        return None
+    payload = content.encode('utf-8')
+    has_ink = False
+    for glyph in glyphs:
+        ink = glyph.get('inline_ink')
+        if isinstance(ink, dict) and ink.get('baseline') == baseline:
+            has_ink = True
+            continue
+        begin, end = glyph.get('byte_begin'), glyph.get('byte_end')
+        if ('inline_ink' not in glyph or ink is not None or type(begin) is not int or type(end) is not int or
+                not 0 <= begin < len(payload) or end != begin+1 or payload[begin] != 0x20):
+            return None
+    if not has_ink:
         return None
     origin_x = fact['bounds']['x'] - shadow['bounds']['x']
     origin_y = fact['bounds']['y'] - shadow['bounds']['y']

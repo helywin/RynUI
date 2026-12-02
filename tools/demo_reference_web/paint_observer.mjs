@@ -656,12 +656,18 @@ function leadingShadowText(log,layer,popup,nodes,witness) {
   const baseline=draw.params.y+dy;
   if (![...Object.values(bounds),baseline].every(Number.isInteger) || bounds.width<=0 || bounds.height<=0) return null;
   const matches=nodes.filter(node=>{
-    const actual=node.actual?.bounds,groups=node.actual?.text?.semantic_groups;
-    return node.node_type===3 && actual && Object.keys(bounds).every(key=>bounds[key]===actual[key]) &&
-      node.paint_order<popup.paint_order && node.style.color==='rgba(0, 0, 0, 0.25)' &&
-      node.composition_group_path.every(group=>group.opacity==='1') &&
-      groups?.length>0 && groups.every(group=>group.inline_ink?.baseline===baseline &&
-        group.color==='rgba(0, 0, 0, 0.25)' && group.opacity===1);
+    const actual=node.actual?.bounds,text=node.actual?.text;
+    if (node.node_type!==3 || !actual || !Object.keys(bounds).every(key=>bounds[key]===actual[key]) ||
+        node.paint_order>=popup.paint_order || node.style.color!=='rgba(0, 0, 0, 0.25)' ||
+        !node.composition_group_path.every(group=>group.opacity==='1') ||
+        typeof text?.content!=='string' || !text.semantic_groups?.length) return false;
+    const bytes=new TextEncoder().encode(text.content);
+    // A real space has an advance but no outline or baseline receipt.
+    return text.semantic_groups.some(group=>group.inline_ink?.baseline===baseline) &&
+      text.semantic_groups.every(group=>group.color==='rgba(0, 0, 0, 0.25)' && group.opacity===1 &&
+        (group.inline_ink?.baseline===baseline || (group.inline_ink===null &&
+          Number.isInteger(group.byte_begin) && group.byte_end===group.byte_begin+1 &&
+          bytes[group.byte_begin]===0x20)));
   });
   return matches.length===1 ? {node:matches[0].backend_node_id,command:5,bounds,baseline} : null;
 }
