@@ -1430,24 +1430,28 @@ def _encoded_shadow_over_blend(pixels, sides, observed, x, y):
     return verified_blend(pixels,x,y,1,prefixes,observed,encode=encode)
 
 
-def _locked_black_tint_edge_codes(prefixes,x,y,alpha,*,dpr=1):
+def _locked_tint_edge_coverage(rows,x,y,alpha,*,dpr=1):
     masks = []
-    for side in prefixes:
-        rows = side['active']
-        if not rows:
-            return None
-        tint = rows[-1]
+    for tint in rows:
         witness = tint.get('locked_tint_edge_witness')
         if (witness is None or struct.pack('<f',tint['alpha'])!=struct.pack('<f',alpha) or
-                any(row['color']!=(1,1,1) for row in rows[:-1]) or
                 any(not _covers_pixel(clip,x,y,dpr) for clip in tint['clips'])):
             return None
         samples,(left,top) = witness
         masks.append(samples.get((x-left,y-top)))
     if masks[0] is None or masks[0]!=masks[1]:
         return None
-    coverage = round(255*masks[0])
-    attenuation = coverage*prefixes[1]['active'][-1]['alpha']
+    return round(255*masks[0])
+
+
+def _locked_black_tint_edge_codes(prefixes,x,y,alpha,*,dpr=1):
+    if any(not side['active'] or any(row['color']!=(1,1,1) for row in side['active'][:-1]) for side in prefixes):
+        return None
+    tints = tuple(side['active'][-1] for side in prefixes)
+    coverage = _locked_tint_edge_coverage(tints,x,y,alpha,dpr=dpr)
+    if coverage is None:
+        return None
+    attenuation = coverage*tints[1]['alpha']
     if abs(attenuation-math.floor(attenuation)-.5)<=2**-14:
         return None
     # Skia modulates the integer source alpha by the A8 edge. The native
@@ -1739,6 +1743,33 @@ def _hard_shadow_fill_group_opacity(layers,variable):
     if shadow_groups==fill_groups and len(fill_groups)==1 and 0<fill_groups[0][1]<1:
         return fill_groups[0][1]
     return None
+
+
+def _encoded_scrollbar_over_option(sides,observed,x,y):
+    if observed[0]==observed[1] or any(len(side['active'])<3 for side in sides):
+        return None
+    thumbs = tuple(side['active'][-1] for side in sides)
+    coverage = _locked_tint_edge_coverage(thumbs,x,y,.5)
+    if not coverage:
+        return None
+    for side in sides:
+        white,tint = side['active'][-3:-1]
+        if (white['color']!=(1,)*3 or not opaque_pixel_fill(
+                white,side['coverages'][-3],x,y,1,rounded_core=True) or
+                tint['kind']!='fill' or tint['color']!=(0,)*3 or
+                struct.pack('<f',tint['alpha'])!=struct.pack('<f',.04) or tint['opacity']!=1 or
+                any(opacity!=1 for _,opacity in tint['groups']) or
+                not pixel_inside_fill(tint,x,y,1,rounded_core=True)):
+            return None
+    # The full four-percent fill encodes to 245. Skia truncates after
+    # modulating the top alpha, while the native UNORM8 write rounds once.
+    backdrop = 245
+    web = backdrop*(256-128*(coverage+1)//256)//256
+    native_numerator = backdrop*(510-coverage)
+    if native_numerator%510==255:
+        return None
+    native = (native_numerator+255)//510
+    return observed[0] if observed==((web,)*3,(native,)*3) else None
 
 
 def _paint_byte_error(layers,coverages,variable):
@@ -3560,6 +3591,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                         glyph_witnesses[owner] = glyph_witnesses.get(owner, 0) + 1
             if encoded is None:
                 encoded=_encoded_shadow_over_tint(sides,(a,b),x,y)
+            if encoded is None and sides[0]['active'] and sides[0]['active'][-1]['alpha']==.5:
+                encoded=_encoded_scrollbar_over_option(sides,(a,b),x,y)
             if encoded is None and sides[0]['active'] and 'locked_tint_edge_witness' in sides[0]['active'][-1]:
                 encoded=_encoded_plain_tint_edge(sides,(a,b),x,y)
         if encoded is not None:

@@ -463,13 +463,16 @@ class ShapeWitnesses:
 
     def bind(self, layers, dpr):
         paired = {}
+        integral_tint = dpr==1 and self.paired_shadow_rgb8
+        alphas = (.04,.06,.5) if integral_tint else (.04,.06)
+        tint_alphas = tuple(struct.pack('<f',alpha) for alpha in alphas)
         for row in layers:
             material = struct.pack('<f',row['alpha'])
             d3d12_tint = (dpr==1.5 and self.flat_black_rgb8 and
                           all(value*dpr==round(value*dpr) for value in row['bounds'].values()))
-            tint = ((dpr==1 and self.paired_shadow_rgb8 or d3d12_tint) and row['kind']=='fill' and row['color']==(0,0,0) and
+            tint = ((integral_tint or d3d12_tint) and row['kind']=='fill' and row['color']==(0,0,0) and
                     row['opacity']==1 and all(opacity==1 for _,opacity in row['groups']) and
-                    material in (struct.pack('<f',.04),struct.pack('<f',.06)))
+                    material in tint_alphas)
             geometry = dict(row,alpha=1) if tint else row
             if (request := shape_request(geometry, dpr)) is not None:
                 spec, shift = request

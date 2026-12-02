@@ -556,6 +556,26 @@ class RoundedBlendWitnessTests(unittest.TestCase):
             sides[0]['active'][1] = partial
             self.assertIsNone(_encoded_shadow_over_tint(sides,observed,*pixel))
 
+    def test_scrollbar_edge_requires_exact_samples_and_fully_covered_option(self):
+        from demo_differential.comparison import _encoded_scrollbar_over_option
+
+        pixel = (4,18)
+        base = dict(kind='fill',opacity=1,alpha=1,color=(1,)*3,groups=[],clips=[],radii=8,
+                    bounds=dict(x=0,y=0,width=340,height=204))
+        tint = dict(base,color=(0,)*3,alpha=.04,radii=4,bounds=dict(x=4,y=0,width=332,height=32))
+        edge = ({(0,0):80/255},pixel)
+        thumb = dict(tint,alpha=.5,locked_tint_edge_witness=edge)
+        sides = [dict(active=[base,dict(tint),dict(thumb)],coverages=[1,1,0]) for _ in range(2)]
+        expected = ((206,)*3,(207,)*3)
+        self.assertEqual(_encoded_scrollbar_over_option(sides,expected,*pixel),expected[0])
+        self.assertIsNone(_encoded_scrollbar_over_option(sides,((245,)*3,expected[1]),*pixel))
+        self.assertIsNone(_encoded_scrollbar_over_option(sides,(expected[0],(245,)*3),*pixel))
+        sides[1]['active'][-1]['locked_tint_edge_witness'] = ({(0,0):79/255},pixel)
+        self.assertIsNone(_encoded_scrollbar_over_option(sides,expected,*pixel))
+        sides[1]['active'][-1]['locked_tint_edge_witness'] = edge
+        sides[0]['active'][-2]['clips'] = [dict(x=4.25,y=0,width=332,height=32)]
+        self.assertIsNone(_encoded_scrollbar_over_option(sides,expected,*pixel))
+
     def test_observed_focus_prefix_binds_equal_native_samples_at_its_replay_origin(self):
         web,native = [hard_shadow_stack(side) for side in ('web','native')]
         for rows in (web,native):
