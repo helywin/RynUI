@@ -601,6 +601,19 @@ class LayeredTests(unittest.TestCase):
                      [backdrop,tint,dict(ink,web_glyph_alternates=((GlyphWitness(0,0,1,1,bytes([224])),8,7),))]):
             sides[0]['active'][-3:] = tail
             self.assertIsNone(observed())
+        proof = dict(option=41,text=42,tint_command=29,ink_command=32,
+                     option_bounds=tint['bounds'],text_clip=box(6,6,16,16))
+        group = dict(source='Chromium LayerTree.snapshotCommandLog',layer_id='47',bounds=backdrop['bounds'],
+                     white_fill_command=22,opaque_option_ink=proof)
+        backdrop['source'] = dict(backend_node_id=40,actual=dict(bounds=backdrop['bounds']),isolated_shadow_group=group)
+        nested = [('popup',1),('list',1)]
+        tint.update(groups=nested,source=dict(backend_node_id=41,ancestry=[41,40],actual=dict(bounds=tint['bounds'])))
+        ink.update(groups=nested,source=dict(backend_node_id=42,ancestry=[42,41,40]))
+        sides[0]['active'][-3:] = [backdrop,tint,ink]
+        self.assertEqual(observed(),((63,)*3,(62,)*3))
+        for bad in (dict(ink_command=31),dict(text=99),dict(text_clip=box(9,6,16,16))):
+            group['opaque_option_ink']=dict(proof,**bad)
+            self.assertIsNone(observed())
 
     def test_d3d12_popup_option_preserves_the_directwrite_raster_encoding(self):
         dpr=1.5

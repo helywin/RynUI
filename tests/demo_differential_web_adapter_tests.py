@@ -531,6 +531,15 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertEqual(ink['style']['color'], 'rgba(0, 0, 0, 0.25)')
         self.assertTrue(all(glyph['inline_ink']['baseline'] == leading['baseline']
                             for glyph in ink['actual']['text']['semantic_groups']))
+        option_ink = shadow['opaque_option_ink']
+        self.assertEqual((option_ink['tint_command'],option_ink['ink_command']),
+                         (shadow['white_fill_command']+7,shadow['white_fill_command']+10))
+        option, label = (next(row for row in tile['paint_stack']['layers'] if row['backend_node_id']==option_ink[key])
+                         for key in ('option','text'))
+        self.assertEqual(option_ink['option_bounds'],option['actual']['bounds'])
+        self.assertIn(option['backend_node_id'],label['ancestry'])
+        self.assertEqual(option['style']['background-color'],'rgba(0, 0, 0, 0.04)')
+        self.assertEqual(label['actual']['text']['content'],'合成选项 0')
         async_popup, = (row for row in async_tile['paint_stack']['layers'] if 'isolated_shadow_group' in row and
                         'gallery.select.async.popup' in row['owner_targets'])
         async_shadow = async_popup['isolated_shadow_group']

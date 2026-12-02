@@ -2152,17 +2152,47 @@ def _witnessed_black_glyph_over_tint(sides,samples,observations,point,dpr):
     return expected[1] if expected==tuple(observations) else None
 
 
+def _observed_opaque_popup_option(fill, tint, ink, x, y):
+    root = fill.get('source', {})
+    group = root.get('isolated_shadow_group')
+    if not isinstance(group, dict) or group.get('source')!='Chromium LayerTree.snapshotCommandLog':
+        return False
+    proof = group.get('opaque_option_ink')
+    aperture = group.get('bounds')
+    white = group.get('white_fill_command')
+    if (not isinstance(proof, dict) or not isinstance(aperture, dict) or set(aperture)!={'x','y','width','height'} or
+            any(type(value) is not int for value in aperture.values()) or
+            aperture!=root.get('actual',{}).get('bounds') or type(white) is not int or white<18 or
+            proof.get('tint_command')!=white+7 or proof.get('ink_command')!=white+10 or
+            not isinstance(group.get('layer_id'), str) or not group['layer_id'].isdigit()):
+        return False
+    option, text = tint['source'], ink['source']
+    if (proof.get('option')!=option.get('backend_node_id') or proof.get('text')!=text.get('backend_node_id') or
+            proof.get('option') not in text.get('ancestry',()) or root.get('backend_node_id') not in option.get('ancestry',()) or
+            proof.get('option_bounds')!=option.get('actual',{}).get('bounds') or tint['groups']!=ink['groups'] or
+            len(tint['groups'])!=len(fill['groups'])+1 or tint['groups'][:-1]!=fill['groups'] or
+            any(opacity!=1 for _,opacity in tint['groups'])):
+        return False
+    clip = proof.get('text_clip')
+    if (not isinstance(clip, dict) or set(clip)!={'x','y','width','height'} or
+            any(type(value) is not int for value in clip.values())):
+        return False
+    return _covers_pixel(clip,x+aperture['x']-fill['bounds']['x'],y+aperture['y']-fill['bounds']['y'])
+
+
 def _opaque_popup_ink_sides(sides, point, dpr):
     x,y = (math.floor(value*dpr) for value in point)
     visible = []
-    for side in sides:
+    for index,side in enumerate(sides):
         rows,coverage = side['active'][-3:],side['coverages'][-3:]
         if len(rows)!=3 or coverage[:2]!=[1,1]:
             return None
         fill,tint,ink = rows
         if (fill['color']!=(1,)*3 or tint['kind']!='fill' or tint['color']!=(0,)*3 or
-                fill['groups']!=tint['groups'] or tint['groups']!=ink['groups'] or
                 not opaque_pixel_fill(fill,coverage[0],x,y,dpr) or not pixel_inside_fill(tint,x,y,dpr)):
+            return None
+        if (fill['groups']!=tint['groups'] or tint['groups']!=ink['groups']) and (
+                index!=0 or dpr!=1 or not _observed_opaque_popup_option(fill,tint,ink,x,y)):
             return None
         visible.append(dict(active=rows,coverages=coverage,variable=[2]))
     return visible
