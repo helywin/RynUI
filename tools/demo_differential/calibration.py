@@ -792,8 +792,12 @@ def verify_native_control_geometry(cell,row,commands):
         if (source.get('caster_knockout') is not True or source.get('caster_inset') != expected_inset or
                 source.get('caster_filter') != 1):
             raise ProtocolError('actual box shadow caster knockout differs from its fill')
-        fill=membership(source.get('occluding_fill',{}))
-        if shadow[0]>=fill[0]:raise ProtocolError('actual shadow must precede its occluding fill')
+        if cell.get('omit_caster_fill'):
+            if 'occluding_fill' in source:
+                raise ProtocolError('deferred shadow drew its caster too early')
+        else:
+            fill=membership(source.get('occluding_fill',{}))
+            if shadow[0]>=fill[0]:raise ProtocolError('actual shadow must precede its occluding fill')
     if cell['kind']=='sourceover':
         if membership(source)>=membership(source,'second_primitive_index'):
             raise ProtocolError('actual source-over primitive order differs')

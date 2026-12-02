@@ -495,10 +495,11 @@ void write_shadow_group_witnesses(const Json& request, const std::filesystem::pa
                     bounds.y + bounds.height + guard <= static_cast<float>(height),
                 "isolated shadow source exceeds its fixed raster aperture");
         require(!source.include_white_fill ||
-                    (paired_native && source.caster_inset == 1 && source.radius == std::floor(source.radius) &&
-                     bounds.x == std::floor(bounds.x) && bounds.y == std::floor(bounds.y) &&
-                     bounds.width == std::floor(bounds.width) && bounds.height == std::floor(bounds.height)),
-                "white popup replay requires an integral paired raster aperture");
+                    (source.caster_inset == (paired_native ? 1.F : 1.5F) &&
+                     source.radius == std::floor(source.radius) && bounds.x == std::floor(bounds.x) &&
+                     bounds.y == std::floor(bounds.y) && bounds.width == std::floor(bounds.width) &&
+                     bounds.height == std::floor(bounds.height)),
+                "white popup replay requires a supported integral physical aperture");
         const auto bytes = shadow_group_alpha(source);
         const auto index = std::to_string(results.size());
         const auto name = "shadow-alpha-" + index + ".r8";
@@ -969,25 +970,32 @@ struct Board final {
                                                 {}, std::nullopt, fill_alpha == 1.0F, RoundedShadowFilter::device_box));
                 pending.push_back({{}, effect});
                 observed_area = actual_effect(source, effect);
-                Json::Object fill_source;
-                const auto radius = static_cast<float>(cell.at("radius").number());
-                if (cell.contains("focus_centerline") && cell.at("focus_centerline").boolean()) {
-                    const auto c = rgba(occlusion.at("rgb"), fill_alpha);
-                    require(radius > 1 && area.width > 1 && area.height > 1 && c == std::array{1.F, 1.F, 1.F, 1.F} &&
-                                shadow.at("blur").number() == 0 && shadow.at("spread").number() == 2,
-                            "focus centerline requires the known exterior halo and white fill");
-                    const auto face = effects.add(make_shadow_effect(
-                        {{area.x + .5F, area.y + .5F, area.width - 1, area.height - 1}, radius - .5F},
-                        {ShadowKind::outer, {}, 0, 0, Color{1, 1, 1, 1}}));
-                    pending.push_back({{}, face});
-                    fill_source.emplace("actual_shape", rectangle(actual_effect(fill_source, face)));
+                if (cell.contains("omit_caster_fill") && cell.at("omit_caster_fill").boolean()) {
+                    require(rgba(occlusion.at("rgb"), fill_alpha) == std::array{1.F, 1.F, 1.F, 1.F} &&
+                                !cell.contains("focus_centerline") && !cell.contains("reverse_shadow_order"),
+                            "deferred caster must retain the exterior knockout and white fill");
                 } else {
-                    static_cast<void>(
-                        actual_quad(fill_source, fill(area, rgba(occlusion.at("rgb"), fill_alpha), radius)));
-                }
-                source.emplace("occluding_fill", std::move(fill_source));
-                if (cell.contains("reverse_shadow_order")) {
-                    std::iter_swap(pending.end() - 1, pending.end() - 2);
+                    Json::Object fill_source;
+                    const auto radius = static_cast<float>(cell.at("radius").number());
+                    if (cell.contains("focus_centerline") && cell.at("focus_centerline").boolean()) {
+                        const auto fill_color = rgba(occlusion.at("rgb"), fill_alpha);
+                        require(radius > 1 && area.width > 1 && area.height > 1 &&
+                                    fill_color == std::array{1.F, 1.F, 1.F, 1.F} && shadow.at("blur").number() == 0 &&
+                                    shadow.at("spread").number() == 2,
+                                "focus centerline requires the known exterior halo and white fill");
+                        const auto face = effects.add(make_shadow_effect(
+                            {{area.x + .5F, area.y + .5F, area.width - 1, area.height - 1}, radius - .5F},
+                            {ShadowKind::outer, {}, 0, 0, Color{1, 1, 1, 1}}));
+                        pending.push_back({{}, face});
+                        fill_source.emplace("actual_shape", rectangle(actual_effect(fill_source, face)));
+                    } else {
+                        const auto face = fill(area, rgba(occlusion.at("rgb"), fill_alpha), radius);
+                        fill_source.emplace("actual_shape", rectangle(actual_quad(fill_source, face)));
+                    }
+                    source.emplace("occluding_fill", std::move(fill_source));
+                    if (cell.contains("reverse_shadow_order")) {
+                        std::iter_swap(pending.end() - 1, pending.end() - 2);
+                    }
                 }
             } else if (kind == "border") {
                 const auto color = rgba(rgb);

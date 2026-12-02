@@ -50,25 +50,36 @@ def read_opaque_control(output, process_dir, request, request_path, manifest, bi
     return record,raw
 
 
-def read_shadow_plane(output, process_dir, request, request_path, manifest, binary, aperture, caster):
+def read_shadow_plane(output, process_dir, request, request_path, manifest, binary, aperture, caster,
+                      *, include_caster=False):
     record,raw = read_opaque_control(output,process_dir,request,request_path,manifest,binary)
     capture = record['capture']
     width,height,dpr = (capture[key] for key in ('width','height','dpr'))
     commands = record['submitted_commands']
-    if ([command['kind'] for command in commands] != ['quad'] + ['rounded_effect','quad']*len(request['cells']) or
-            any(command['instance_count'] != 1 for command in commands)):
+    cells = request['cells']
+    controls = record['controls']
+    if include_caster:
+        expected = [('quad',1),('rounded_effect',len(cells)),('quad',1)]
+        if [row['source'].get('packed_index') for row in controls]!=list(range(len(cells))):
+            raise ProtocolError('hidden native popup shadows did not retain their paint order')
+    else:
+        expected = [('quad',1)] + [('rounded_effect',1),('quad',1)]*len(cells)
+    if [(row['kind'],row['instance_count']) for row in commands] != expected:
         raise ProtocolError('hidden native shadow command sequence changed')
-    for index,(cell,row) in enumerate(zip(request['cells'],record['controls'],strict=True)):
-        _verify_shadow_control(cell,row,commands,2*index+1)
+    for index,(cell,row) in enumerate(zip(cells,controls,strict=True)):
+        _verify_shadow_control(cell,row,commands,1 if include_caster else 2*index+1)
+    if include_caster and (controls[-1]['source']['occluding_fill'].get('actual_shape') != caster or
+                          controls[-1]['source']['occluding_fill'].get('radius') != cells[-1]['radius']):
+        raise ProtocolError('hidden native popup fill geometry differs')
 
     left,top,span,rows = aperture
     x,y,w,h = (caster[key]*dpr for key in ('x','y','width','height'))
     plane = bytearray(4*span*rows)
-    # The calibration board interleaves white caster fills. A whole physical
-    # pixel outside the caster bounds can only contain the ordered shadows.
+    # A shadow-only aperture excludes the board's interleaved caster fills.
+    # The complete popup control draws its caster once after all shadows.
     for py in range(max(top,0),min(top+rows,height)):
         dy = (py-top)*span
-        if py+1<=y or py>=y+h:
+        if include_caster or py+1<=y or py>=y+h:
             ranges = (range(max(left,0),min(left+span,width)),)
         else:
             ranges = (range(max(left,0),min(left+span,width,math.floor(x))),
@@ -88,6 +99,7 @@ def _verify_shadow_control(cell, row, commands, command):
     verify_native_control_geometry(cell,row,commands)
     source = row['source']
     shadow = cell['shadow']
+    fill = source.get('occluding_fill')
     if (row.get('identity') != cell['identity'] or row.get('rect') != cell['rect'] or
             source.get('radius') != cell['radius'] or source.get('foreground') != shadow['rgb'] or
             struct.pack('<f',source['alpha']) != struct.pack('<f',shadow['alpha']) or
@@ -95,7 +107,7 @@ def _verify_shadow_control(cell, row, commands, command):
             source.get('paint_opacity') != 1 or source.get('packed_index_commands') != [command] or
             source.get('caster_knockout') is not True or source.get('caster_inset') != 1 or
             source.get('caster_filter') != 1 or source.get('translation') != [0,0] or
-            source['occluding_fill'].get('foreground') != [255]*3 or source['occluding_fill'].get('alpha') != 1):
+            (fill is not None and (fill.get('foreground') != [255]*3 or fill.get('alpha') != 1))):
         raise ProtocolError('hidden native shadow material or order differs')
 
 
@@ -106,7 +118,8 @@ def _shadow_cells(layers, backdrop):
             for index,(rect,radius,(ox,oy,blur,spread,alpha),rgb) in enumerate(layers)]
 
 
-def capture_shadow_plane(manifest, root, binary, caster, radius, shadows, aperture, backdrop, *, halo=None):
+def capture_shadow_plane(manifest, root, binary, caster, radius, shadows, aperture, backdrop, *, halo=None,
+                         include_caster=False):
     from .calibration import KIND, request_bytes
 
     launch_id = uuid.uuid4().hex
@@ -120,6 +133,9 @@ def capture_shadow_plane(manifest, root, binary, caster, radius, shadows, apertu
     if halo is not None:
         layers.insert(0,halo)
     cells = _shadow_cells(layers,backdrop)
+    if include_caster:
+        for cell in cells[:-1]:
+            cell['omit_caster_fill'] = True
     request = dict(schema_version=1,calibration_kind=KIND,nonce=uuid.uuid4().hex,process_launch_id=launch_id,
                    side='native',partition='train',board='train',fault='none',restart=False,repetitions=1,
                    actual_dpr=metrics['dpr'],font_files=[],binding=manifest['binding'],cells=cells,
@@ -127,7 +143,8 @@ def capture_shadow_plane(manifest, root, binary, caster, radius, shadows, apertu
                    clear_rgba=[1]*4,raster_policy=capture['font_raster_policies'][0],shape_rasterizer='skia-rounded-coverage')
     request_path.write_bytes(request_bytes(request))
     process([binary,'--request',request_path,'--output',output],work/'process',60,launch_id=launch_id)
-    return read_shadow_plane(output,work/'process',request,request_path,manifest,binary,aperture,caster)
+    return read_shadow_plane(output,work/'process',request,request_path,manifest,binary,aperture,caster,
+                             include_caster=include_caster)
 
 
 def capture_opacity_palette(manifest, root, binary):

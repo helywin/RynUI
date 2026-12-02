@@ -1538,8 +1538,7 @@ def _opaque_shadow_pixel(readback, x, y):
     return tuple(rgba[offset:offset+3]) if rgba[offset+3]==255 else None
 
 
-def _d3d12_shadow_suffix(active, variable):
-    key = 'd3d12_shadow_backdrop'
+def _d3d12_shadow_suffix(active, variable, *, key='d3d12_shadow_backdrop'):
     if not variable or not active or (group := active[-1].get(key)) is None:
         return None
     first = len(active)-1
@@ -1624,6 +1623,24 @@ def _d3d12_chip_shadow(active, coverages, variable, x, y, *, web):
     else:
         pixel = _opaque_shadow_pixel(read_native((240,)*3),x,y)
     return (group,pixel) if pixel is not None else None
+
+
+def _encoded_d3d12_popup_corner(sides, observed, x, y):
+    suffixes = [_d3d12_shadow_suffix(side['active'],side['variable'],key='d3d12_popup_surface') for side in sides]
+    if not all(suffixes) or suffixes[0][1] is not suffixes[1][1]:
+        return None
+    _,read_web,read_native,(left,top,width,height),radius,clear_bottom = suffixes[0][1]
+    dx = min(x-left,left+width-x-1)
+    dy = min(y-top,top+height-y-1)
+    if not (0<=dx<radius and 0<=dy<radius and y+2<=clear_bottom):
+        return None
+    if any(side['variable'][0]<first or not _white_backdrop_rows(side['active'][:first])
+           for side,(first,_) in zip(sides,suffixes,strict=True)):
+        return None
+    alpha = _shadow_alpha_at(read_web(),x,y)
+    if alpha is None or (255-alpha,)*3!=observed[0]:
+        return None
+    return observed[0] if _opaque_shadow_pixel(read_native(),x,y)==observed[1] else None
 
 
 def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors):
@@ -3641,7 +3658,9 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                               basis=basis,basis_key=basis_key,chip_shadow_group=chip_group))
         classification=sides[0]['kind'];counts[classification]+=1
         a,b=[tuple(data[index*4:index*4+3]) for data in crops]
-        if (flat_color_failures or soft_shadow_failures) and (
+        corner = (_encoded_d3d12_popup_corner(sides,(a,b),x,y)
+                  if flat_black_rgb8 and dpr==1.5 and a!=b else None)
+        if (flat_color_failures or soft_shadow_failures) and corner is None and (
                 not blend_pixels or verified_blend(blend_pixels,x,y,dpr,sides,(a,b)) is None):
             # Independently replayed RGB8 can establish a transition or
             # shadow composition that the continuous paint model cannot.
@@ -3714,7 +3733,11 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 b=a
         # The same source stack can have two exact RGB8 encodings. Both actual
         # pixels must independently match their encoding before pairing them.
-        encoded=verified_blend(blend_pixels,x,y,dpr,sides,(a,b)) if blend_pixels else None
+        encoded=corner
+        if encoded is not None:
+            verified_shadow_encoding_pixels+=1
+        elif blend_pixels:
+            encoded=verified_blend(blend_pixels,x,y,dpr,sides,(a,b))
         if encoded is None and inline_search is not None and a!=b and _inline_search_codes(sides,inline_search,x,y)==(a,b):
             encoded=a
         if encoded is None:

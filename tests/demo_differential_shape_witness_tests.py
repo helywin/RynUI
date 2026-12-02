@@ -1016,6 +1016,25 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         del shadow['d3d12_clear_shadow_prefix_bottom']
         self.assertIsNone(_d3d12_chip_shadow(active,[1,1],[1],*origin,web=False))
 
+    def test_d3d12_popup_corner_requires_both_independent_caster_readbacks(self):
+        from demo_differential.comparison import _encoded_d3d12_popup_corner
+
+        origin = (3,4)
+        browser = bytes([5]),1,1,origin
+        native = bytes([248,248,248,255]),1,1,origin
+        group = (4,lambda: browser,lambda: native,(0,0,30,20),6,6)
+        white = dict(kind='fill',color=(1,)*3,alpha=1,opacity=1,groups=[])
+        shadow = dict(kind='shadow',d3d12_popup_surface=group)
+        fill = dict(white,d3d12_popup_surface=group)
+        sides = [dict(active=[white,shadow,fill],variable=[1,2]),dict(active=[white,shadow],variable=[1])]
+        observed = (250,)*3,(248,)*3
+        self.assertEqual(_encoded_d3d12_popup_corner(sides,observed,*origin),observed[0])
+        self.assertIsNone(_encoded_d3d12_popup_corner(sides,((255,)*3,observed[1]),*origin))
+        self.assertIsNone(_encoded_d3d12_popup_corner(sides,(observed[0],(255,)*3),*origin))
+        self.assertIsNone(_encoded_d3d12_popup_corner(sides,observed,6,4))
+        sides[0]['active'][0] = dict(white,color=(0,)*3,alpha=.06)
+        self.assertIsNone(_encoded_d3d12_popup_corner(sides,observed,*origin))
+
     def test_d3d12_uses_shared_halo_proof_only_above_the_actual_focus_box(self):
         from demo_differential.comparison import _encoded_d3d12_halo_shadow
 

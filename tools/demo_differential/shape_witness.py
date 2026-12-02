@@ -371,14 +371,15 @@ class ShapeWitnesses:
         aperture = (int(px)+shift[0],int(py)+shift[1],width,height)
         sources = [(*row['offset'],row['blur'],row['spread'],row['alpha']) for row in native]
 
-        def readback(backdrop):
-            apertures = self.native_shadow_apertures.setdefault(backdrop,{})
+        def readback(backdrop, *, include_caster=False):
+            apertures = self.native_shadow_apertures.setdefault((backdrop,include_caster),{})
             key = (spec,shift,px,py)
             if key not in apertures:
                 if len(apertures)>=24:
                     return None
                 apertures[key] = capture_shadow_plane(
-                    self.manifest,self.root,self.binary,caster,radius,sources,aperture,backdrop)
+                    self.manifest,self.root,self.binary,caster,radius,sources,aperture,backdrop,
+                    include_caster=include_caster)
             return apertures[key],width,height,shift
 
         opaque = readback((255,)*3)
@@ -398,6 +399,22 @@ class ShapeWitnesses:
             row['d3d12_shadow_backdrop'] = backdrop
             if clear_bottom is not None:
                 row['d3d12_clear_shadow_prefix_bottom'] = clear_bottom
+        if (clear_bottom is not None and (web_fill := _white_popup_fill(web,web_layers,web=True)) is not None and
+                (native_fill := _white_popup_fill(native,native_layers,web=False)) is not None):
+            filled = (*spec,True)
+
+            def web_surface():
+                if filled not in self.shadow_groups:
+                    self._shadow_batch([filled])
+                return self.shadow_groups[filled],width,height,shift
+
+            def native_surface():
+                return readback((255,)*3,include_caster=True)
+
+            physical = tuple(round(bounds[key]*dpr) for key in ('x','y','width','height'))
+            surface = (len(native)+1,web_surface,native_surface,physical,round(radius*dpr),clear_bottom)
+            for row in (*web,web_fill,*native,native_fill):
+                row['d3d12_popup_surface'] = surface
 
         web_planes = None
 
