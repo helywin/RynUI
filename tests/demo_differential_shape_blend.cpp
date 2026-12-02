@@ -249,14 +249,18 @@ std::vector<ShapeBlendSample> shape_blend_samples(const ShapeBlendSource& source
                 adjacent_codes &= std::abs(int(sample.web[i]) - int(sample.native[i])) <= 1;
             }
             if (source.independent_outline) {
-                const auto& box = caster.bounds;
-                const auto dx = static_cast<float>(x) - box.x;
-                const auto dy = static_cast<float>(y) - box.y;
                 const auto edge = 2 * source.border->outline_width;
-                const auto across = std::min(dx, box.width - dx - 1);
-                const auto down = std::min(dy, box.height - dy - 1);
                 const auto corner = caster.radius + edge;
-                if (across >= 0 && down >= 0 && (std::min(across, down) < edge || std::max(across, down) < corner)) {
+                const auto near_perimeter = [x, y, edge, corner](ryn::runtime::Rect box) {
+                    const auto dx = static_cast<float>(x) - box.x;
+                    const auto dy = static_cast<float>(y) - box.y;
+                    const auto across = std::min(dx, box.width - dx - 1);
+                    const auto down = std::min(dy, box.height - dy - 1);
+                    return across >= 0 && down >= 0 &&
+                           (std::min(across, down) < edge || std::max(across, down) < corner);
+                };
+                // The button stays in place while its shadow caster is translated.
+                if (near_perimeter(source.caster.bounds) || near_perimeter(caster.bounds)) {
                     different.push_back(sample);
                 }
             } else if (source.independent_focus_prefix) {
