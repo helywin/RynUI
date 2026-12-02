@@ -2372,7 +2372,7 @@ def _opacity_fill_under_svg_guard(side, x, y, observed):
     return fill if fill and observed == fill[1] else None
 
 
-def _paired_white_ink_coverage(web, native, x, y, rasterizer):
+def _paired_ink_coverage(web, native, x, y, rasterizer):
     if web.get('formal_svg'):
         support = web.get('web_svg_support')
         if support is None or support != native.get('native_glyph_mask'):
@@ -2410,7 +2410,7 @@ def _white_ink_opacity_rgb8(sides, x, y, rasterizer=None, *, opacity_palette=Non
         return None
     if d3d12 and web.get('formal_svg') and not web.get('verified_svg_paint_viewport'):
         return None
-    coverage = _paired_white_ink_coverage(web,native,x,y,rasterizer)
+    coverage = _paired_ink_coverage(web,native,x,y,rasterizer)
     if not coverage:
         return None
     fills = [_flat_opacity_fill(side['active'][:-1], side['coverages'][:-1], material_only=d3d12 and i==1)
@@ -2444,6 +2444,27 @@ def _white_ink_opacity_rgb8(sides, x, y, rasterizer=None, *, opacity_palette=Non
         return _opacity_rgb8(web_group,opacity[0],web=True),_opacity_palette_rgb8(native_group,opacity_palette)
     return (_opacity_rgb8(web_group,opacity[0],web=True),
             _opacity_rgb8(native_group,opacity[1],web=False,split_coverage=True))
+
+
+def _quarter_opacity_black_ink(sides,x,y):
+    for side in sides:
+        if len(side['active'])!=2 or side['variable']!=[1]:
+            return None
+        fill,glyph = side['active']
+        if (fill['color']!=(1,)*3 or not opaque_pixel_fill(fill,side['coverages'][0],x,y,1,rounded_core=True) or
+                glyph['kind']!='glyph' or glyph.get('formal_svg') or glyph['color']!=(0,)*3 or
+                struct.pack('<f',glyph['alpha'])!=struct.pack('<f',.88) or glyph['opacity']!=1 or
+                [opacity for _,opacity in glyph['groups'] if opacity!=1]!=[.25]):
+            return None
+    web,native = (side['active'][1] for side in sides)
+    coverage = _paired_ink_coverage(web,native,x,y,'fontations-skia-a8')
+    if not coverage:
+        return None
+    # Compose the black glyph in its transparent group first. Chromium uses
+    # N32 integer modulation, while llvmpipe rounds each BGRA8 alpha write.
+    web_alpha = (224*(coverage+1)//256)//4
+    native_alpha = _vulkan_svg_alpha_code(_vulkan_svg_alpha_code(coverage,native['alpha']),.25)
+    return (255-web_alpha,)*3,(255-native_alpha,)*3
 
 
 def _witnessed_glyph_rounding(sides,basis,observations,priors,point,dpr):
@@ -3437,6 +3458,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 tinted_framebuffer=glyph_priors.get('svg_tinted_framebuffer',False))) is not None:
             a=b=same
         if software_vulkan_rgb8 and a!=b and _white_backing_svg_codes(sides,x,y)==(a,b):
+            b=a
+        if software_vulkan_rgb8 and dpr==1 and a!=b and _quarter_opacity_black_ink(sides,x,y)==(a,b):
             b=a
         if opacity_surfaces and (split_shape_rgb8 or d3d12_opacity_ink) and sides[0]['variable']:
             web_ink=sides[0]['active'][-1]

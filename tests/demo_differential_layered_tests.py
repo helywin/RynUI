@@ -22,7 +22,7 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
                                           _witnessed_black_glyph_over_tint,_opaque_fill_encoding,_flat_opacity_fill,
                                           _opacity_fill_under_svg_guard,_white_ink_opacity_rgb8,_glyph_witness_endpoints,
                                           _possibly_solid_glyph_ink,_opaque_backdrop_glyph_codes,_observed_opaque_border_core,
-                                          _encoded_plain_tint_edge)
+                                          _encoded_plain_tint_edge,_quarter_opacity_black_ink)
 from demo_differential.calibration import CAPS
 from demo_differential.adapters import RunError
 from demo_differential.color_metrics import in_contribution_domain
@@ -172,6 +172,27 @@ class LayeredTests(unittest.TestCase):
         self.assertIsNone(_white_ink_opacity_rgb8(sides, 3, 7))
         path['outline_source']['actual_font_sha256'] = 'different-face'
         self.assertIsNone(_white_ink_opacity_rgb8(sides, 3, 7, rasterizer))
+
+    def test_quarter_opacity_black_glyph_uses_the_same_positioned_mask(self):
+        support = (GlyphWitness(0,0,2,1,bytes((176,0))),3,7)
+        white = dict(kind='fill',color=(1,)*3,alpha=1,opacity=1,radii=0,clips=[],groups=[],bounds=box(0,0,10,10))
+        ink = dict(kind='glyph',color=(0,)*3,alpha=.88,opacity=1)
+        web = dict(ink,web_glyph_mask=support,outline_source=dict(actual_font_sha256='face',content='桌'),
+                   groups=[('web',.25)])
+        native = dict(ink,native_glyph_mask=support,groups=[('native',.25)],
+                      glyph_source=(dict(content='桌面'),dict(byte_begin=0,byte_end=3,
+                                                           atlas_source=dict(font=dict(sha256='face')))))
+        sides = [dict(active=[white,glyph],coverages=[1,1],variable=[1]) for glyph in (web,native)]
+        self.assertEqual(_quarter_opacity_black_ink(sides,3,7),((218,)*3,(217,)*3))
+        self.assertIsNone(_quarter_opacity_black_ink(sides,4,7))
+        native['groups'] = [('native',.5)]
+        self.assertIsNone(_quarter_opacity_black_ink(sides,3,7))
+        native['groups'] = [('native',.25)]
+        white['clips'] = [box(0,0,3.5,10)]
+        self.assertIsNone(_quarter_opacity_black_ink(sides,3,7))
+        white['clips'].clear()
+        web['outline_source']['actual_font_sha256'] = 'different-face'
+        self.assertIsNone(_quarter_opacity_black_ink(sides,3,7))
 
     def test_directwrite_white_ink_replays_the_admitted_d3d12_opacity_group(self):
         material = ((64,150,255),struct.pack('<f',.65))
