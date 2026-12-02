@@ -602,6 +602,27 @@ class LayeredTests(unittest.TestCase):
             sides[0]['active'][-3:] = tail
             self.assertIsNone(observed())
 
+    def test_d3d12_popup_option_preserves_the_directwrite_raster_encoding(self):
+        dpr=1.5
+        phase=dict(font=dict(sha256='font',face_index=0,logical_pixel_size=14),display_scale=dpr,
+                   phase=0,padding=0,bearing_x=0,bearing_y=0,coverage_width=1,coverage_height=1)
+        mask=GlyphWitness(0,0,1,1,bytes([81]))
+        priors={'scenario_masks':('directwrite-3x1',{mask_identity('桌',phase):mask})}
+        bounds=box(8/dpr,7/dpr,1/dpr,1/dpr)
+        base=dict(kind='fill',color=(1,)*3,alpha=1,opacity=1,bounds=box(0,0,40,32),radii=(4,)*4,clips=[])
+        web=dict(kind='glyph',color=(0,)*3,alpha=.88,opacity=1,bounds=bounds,web_glyph_mask=(mask,8,7),
+                 outline_source=dict(actual_font_sha256='font',content='桌'))
+        native=dict(web,web_glyph_mask=None,glyph_source=(dict(content='桌'),dict(atlas_source=phase,byte_begin=0,byte_end=3)))
+        sides=[]
+        for glyph,groups in ((web,[('popup',1)]),(native,[])):
+            fill=dict(base,groups=groups)
+            tint=dict(fill,color=(0,)*3,alpha=.04)
+            sides.append(dict(active=[fill,tint,dict(glyph,groups=groups)],variable=[2],coverages=[1]*3))
+        point=(8.5/dpr,7.5/dpr)
+        self.assertEqual(_tinted_raster_ink_codes(sides,priors,point,dpr,'directwrite-3x1'),((183,)*3,(184,)*3))
+        sides[1]['active'][1]['clips']=[box(8.2/dpr,0,9,22)]
+        self.assertIsNone(_tinted_raster_ink_codes(sides,priors,point,dpr,'directwrite-3x1'))
+
     def test_color_coverage_uses_the_observed_canonical_a8_luminance(self):
         color=tuple(channel/255 for channel in (250,173,20))
         self.assertEqual(encoded_coverage(128,color,'directwrite-3x1'),164/255)

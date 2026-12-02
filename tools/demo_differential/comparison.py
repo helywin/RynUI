@@ -2123,8 +2123,8 @@ def _witnessed_black_glyph_over_tint(sides,samples,observations,point,dpr):
     return expected[1] if expected==tuple(observations) else None
 
 
-def _opaque_popup_ink_sides(sides, point):
-    x,y = (math.floor(value) for value in point)
+def _opaque_popup_ink_sides(sides, point, dpr):
+    x,y = (math.floor(value*dpr) for value in point)
     visible = []
     for side in sides:
         rows,coverage = side['active'][-3:],side['coverages'][-3:]
@@ -2133,7 +2133,7 @@ def _opaque_popup_ink_sides(sides, point):
         fill,tint,ink = rows
         if (fill['color']!=(1,)*3 or tint['kind']!='fill' or tint['color']!=(0,)*3 or
                 fill['groups']!=tint['groups'] or tint['groups']!=ink['groups'] or
-                not opaque_pixel_fill(fill,coverage[0],x,y,1) or not pixel_inside_fill(tint,x,y,1)):
+                not opaque_pixel_fill(fill,coverage[0],x,y,dpr) or not pixel_inside_fill(tint,x,y,dpr)):
             return None
         visible.append(dict(active=rows,coverages=coverage,variable=[2]))
     return visible
@@ -2150,8 +2150,8 @@ def _tinted_raster_ink_codes(sides,priors,point,dpr,rasterizer):
     # These material pairs have independently checked text masks and platform
     # color encodings. Other pairs stay in the calibrated color/coverage path.
     active_option = materials == struct.pack('<2f', .04, .88)
-    popup = (_opaque_popup_ink_sides(sides,point)
-             if active_option and dpr==1 and rasterizer=='fontations-skia-a8' else None)
+    popup_raster = (dpr,rasterizer) in ((1,'fontations-skia-a8'),(1.5,'directwrite-3x1'))
+    popup = _opaque_popup_ink_sides(sides,point,dpr) if active_option and popup_raster else None
     if popup is not None:
         # The white popup fill has made this pixel opaque within the group.
         # Earlier material cannot contribute to the tint or glyph encoding.
