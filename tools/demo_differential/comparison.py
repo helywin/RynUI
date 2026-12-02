@@ -1301,30 +1301,42 @@ def _encoded_shadow_pair(sides, observed, x, y):
     return observed[0]
 
 
-def _encoded_white_popup(sides, observed, x, y):
+def _encoded_white_popup(sides, observed, x, y, blend_pixels=None):
     if observed[0] == observed[1] or any(not side['variable'] or side['active'][-1]['kind']!='fill' for side in sides):
         return None
     group = sides[0]['active'][-1].get('white_popup_group')
     if group is None or sides[1]['active'][-1].get('white_popup_group') is not group:
         return None
     count,*witnesses = group
-    backdrops = []
+    prefixes = []
+    variable_backdrop = False
     for side in sides:
         rows,coverages,variable = (side[key] for key in ('active','coverages','variable'))
         first = len(rows)-count
-        if (first<0 or variable[0]<first or variable[-1]!=len(rows)-1 or
+        if (first<0 or variable[-1]!=len(rows)-1 or
                 any(row.get('white_popup_group') is not group for row in rows[first:])):
             return None
-        backdrops.append(_isolated_shadow_backdrop(rows[:first],coverages[:first]))
-    if backdrops == [(240,)*3]*2:
-        expected = _encoded_popup_over_chip(sides, group, x, y)
-        return observed[0] if expected == observed else None
-    if backdrops != [(255,)*3]*2:
+        variable_backdrop |= variable[0]<first
+        prefixes.append(dict(active=rows[:first],coverages=coverages[:first]))
+    white = (255,)*3
+    if not variable_backdrop:
+        backdrops = [_isolated_shadow_backdrop(side['active'],side['coverages']) for side in prefixes]
+        if backdrops == [(240,)*3]*2:
+            expected = _encoded_popup_over_chip(sides, group, x, y)
+            return observed[0] if expected == observed else None
+        if backdrops != [white]*2:
+            return None
+    elif not blend_pixels:
         return None
     for rgb,witness in zip(observed,witnesses,strict=True):
         contrast = _shadow_alpha_at(witness, x, y)
         if contrast is None or rgb != (255-contrast,)*3:
             return None
+    if variable_backdrop:
+        # A rounded outline can provisionally intersect this aperture even
+        # though both independent source rasters leave the backdrop white.
+        return verified_blend(blend_pixels,x,y,1,prefixes,observed,
+                              encode=lambda colors: observed if colors==(white,white) else None)
     return observed[0]
 
 
@@ -3488,7 +3500,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         if encoded is None and inline_search is not None and a!=b and _inline_search_codes(sides,inline_search,x,y)==(a,b):
             encoded=a
         if encoded is None:
-            encoded=_encoded_white_popup(sides,(a,b),x,y)
+            encoded=_encoded_white_popup(sides,(a,b),x,y,blend_pixels)
         if encoded is None and flat_black_rgb8 and dpr==1.5 and sides[0]['active']:
             if 'locked_tint_edge_witness' in sides[0]['active'][-1]:
                 encoded=_encoded_plain_tint_edge(sides,(a,b),x,y,dpr=dpr)

@@ -344,6 +344,25 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         native_shadow['native_shadow_clip_chain'] = [dict(x=2.5,y=1,width=2,height=1)]
         self.assertIsNone(_encoded_white_popup(sides,pair,2,1))
 
+    def test_popup_over_outline_uses_only_a_witnessed_white_backdrop(self):
+        from demo_differential.comparison import _encoded_white_popup
+
+        point = (2,174)
+        white = (255,)*3
+        group = (3,(bytes([18]),1,1,point),(bytes([20]),1,1,point))
+        prefixes = tuple((dict(kind='fill'),dict(kind=kind)) for kind in ('border','outline'))
+        popup = [dict(kind=kind,white_popup_group=group) for kind in ('shadow','shadow','fill')]
+        sides = [dict(active=[*prefix,*popup],coverages=[1,0,.5,.5,0],variable=[1,2,3,4])
+                 for prefix in prefixes]
+        pair = ((237,)*3,(235,)*3)
+        self.assertIsNone(_encoded_white_popup(sides,pair,*point))
+        pixels = {point:[(prefixes,(white,white))]}
+        self.assertEqual(_encoded_white_popup(sides,pair,*point,pixels),pair[0])
+        self.assertIsNone(_encoded_white_popup(sides,(white,pair[1]),*point,pixels))
+        self.assertIsNone(_encoded_white_popup(sides,(pair[0],white),*point,pixels))
+        pixels[point] = [(prefixes,((254,)*3,white))]
+        self.assertIsNone(_encoded_white_popup(sides,pair,*point,pixels))
+
     def test_soft_shadow_replays_an_entire_straight_border_pixel(self):
         from demo_differential.comparison import _encoded_shadow_over_straight_border
 
