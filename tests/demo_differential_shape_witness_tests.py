@@ -557,6 +557,17 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         proof['popup_backdrop']['sha256'] = '0'*64
         unbound = bind_blends((web,native),1,Path.cwd(),mock,cache,split_coverage=True,outline_controls=ctrl)
         self.assertIsNone(verified_blend(unbound,2,163,1,sides,((239,)*3,(241,)*3)))
+        shared = proof.pop('popup_backdrop')
+        shared.update(sha256=white, rgb=base64.b64encode(bytes([236])*(3*260*34)).decode('ascii'))
+        proof['shared_backdrop'] = shared
+        web[1]['source']['actual']['clips'] = []
+        for side in rounded:
+            side['active'][0].update(radii=0,bounds=dict(x=-4,y=129,width=268,height=42),source=dict(backend_node_id=81))
+        bound = bind_blends((web,native),1,Path.cwd(),mock,cache,split_coverage=True,outline_controls=ctrl)
+        self.assertEqual(verified_blend(bound,2,163,1,rounded,((236,)*3,(241,)*3)),(236,)*3)
+        self.assertIsNone(verified_blend(bound,2,163,1,sides,((236,)*3,(241,)*3)))
+        rounded[0]['active'][0]['source']['backend_node_id'] = 80
+        self.assertIsNone(verified_blend(bound,2,163,1,rounded,((236,)*3,(241,)*3)))
 
     def test_soft_shadow_replays_the_independently_matched_hard_edge_below_it(self):
         from demo_differential.comparison import _encoded_shadow_pair

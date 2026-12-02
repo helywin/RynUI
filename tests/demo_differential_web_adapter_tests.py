@@ -480,6 +480,21 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertFalse(evaluate(definition, observed, 'web'))
         self.assert_select_tint_surface(observed['checkpoints']['initial'], output)
         self.assert_select_opaque_outline_controls(observed['checkpoints']['initial'], rows[-1], output)
+        if sys.platform.startswith('linux'):
+            initial_ref = observed['checkpoints']['initial']['resources']['context_tiles'][2]
+            tile = json.loads((output/initial_ref['path']).read_bytes())
+            clear, = (row for row in tile['paint_stack']['layers']
+                      if 'gallery.select.virtual' in row['owner_targets'] and
+                      row.get('opaque_outline_surface',{}).get('shared_backdrop') and
+                      row['actual']['bounds']['width']==24)
+            outline = clear['opaque_outline_surface']
+            backing = outline['shared_backdrop']
+            self.assertIn(backing['node'],clear['ancestry'])
+            self.assertEqual((backing['last_command'],outline['command']),(12,21))
+            self.assertEqual(backing['sha256'],hashlib.sha256(b'\xff'*(24*26*4)).hexdigest())
+            pixel = base64.b64decode(backing['rgb'],validate=True)
+            offset = 3*(21*24+23)
+            self.assertEqual(tuple(pixel[offset:offset+3]),(233,)*3)
         scrolled_ref = observed['checkpoints']['initial']['resources']['context_tiles'][1]
         scrolled = json.loads((output/scrolled_ref['path']).read_bytes())['paint_stack']
         self.assertGreater(scrolled['viewport']['scroll_y'], 0)

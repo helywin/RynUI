@@ -484,10 +484,17 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
     const log=await compositorCommands(cdp,layer,logByLayer);
     const command=geometry.shadow?shadowedOutlineCommand(log,layer,bounds,geometry.radius,matchShape):
       firstPaintOnClearSurface(log,bounds,layer,matchShape);
-    if (command) matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,
-      command,bounds,geometry});
+    if (command) matches.push({layer,log,command});
   }
-  return matches.length===1 ? matches[0] : null;
+  if (matches.length!==1) return null;
+  const {layer,log,command}=matches[0];
+  const result={source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,command,bounds,geometry};
+  if (geometry.shadow && !blue && layer.backendNodeId && layer.backendNodeId!==node.backend_node_id &&
+      node.ancestry.includes(layer.backendNodeId)) {
+    const backdrop=await replayOutlineOnWhite(cdp,layer,log,command,aperture);
+    if (backdrop) result.shared_backdrop={node:layer.backendNodeId,...backdrop};
+  }
+  return result;
 }
 
 async function snapshotColorBytes({png,width,height,crop,opaque=true}) {
@@ -533,24 +540,14 @@ function popupBodyStart(log,receipt) {
     JSON.stringify(body.params.rrect)===JSON.stringify(log[white].params.rrect) ? white+3 : null;
 }
 
-async function observePopupOutline(cdp,node,popup,layer,logByLayer,geometry) {
-  const bounds=node.actual.bounds;
-  const receipt=popup.isolated_shadow_group;
+async function replayOutlineOnWhite(cdp,layer,log,command,aperture) {
   if (layer.width>768 || layer.height>384 || layer.transform?.length!==16) return null;
-  const x=bounds.x-layer.transform[12],y=bounds.y-layer.transform[13];
-  const crop={x,y,width:bounds.width,height:bounds.height+2};
+  const x=aperture.x-layer.transform[12],y=aperture.y-layer.transform[13];
+  const crop={...aperture,x,y};
   if (!Object.values(crop).every(Number.isInteger) || x<0 || y<0 ||
       x+crop.width>layer.width || y+crop.height>layer.height) return null;
-  // The parent's AA clip must fully contain the button's source aperture.
-  if (!popupContainsRect(node,receipt,{...bounds,height:crop.height})) return null;
-  const log=await compositorCommands(cdp,layer,logByLayer);
-  const space=paintSpace(log,layer),first=popupBodyStart(log,receipt);
-  if (!space || first===null) return null;
-  const start=first+(log[first]?.method==='drawTextBlob'?1:0);
-  const left=x-space.dx,top=y-space.dy;
-  const box={left,top,right:left+bounds.width,bottom:top+bounds.height};
-  const command=shadowedOutlineAt(log,start,box,geometry.radius,outlineDrawMatcher(geometry));
-  if (command===null) return null;
+  const last=command-9;
+  if (last<=0) return null;
   const {snapshotId}=await cdp.send('LayerTree.makeSnapshot',{layerId:layer.layerId});
   try {
     const {commandLog}=await cdp.send('LayerTree.snapshotCommandLog',{snapshotId});
@@ -564,18 +561,35 @@ async function observePopupOutline(cdp,node,popup,layer,logByLayer,geometry) {
         expression:`(${snapshotColorBytes.toString()})(${JSON.stringify(input)})`,awaitPromise:true,returnByValue:true});
       return !sample.exceptionDetails && typeof sample.result?.value==='string' ? sample.result.value : null;
     };
-    const prior=await replay(start-1,false);
+    const prior=await replay(last,false);
     if (prior===null) return null;
     const before=Buffer.from(prior,'base64');
     if (before.length!==4*crop.width*crop.height || !before.every(value=>value===255)) return null;
     const rgb=await replay(command,true);
     if (rgb===null) return null;
-    return {source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,command,bounds,geometry,
-      popup_backdrop:{node:popup.backend_node_id,last_command:start-1,
-        sha256:crypto.createHash('sha256').update(before).digest('hex'),rgb}};
+    return {last_command:last,sha256:crypto.createHash('sha256').update(before).digest('hex'),rgb};
   } finally {
     await cdp.send('LayerTree.releaseSnapshot',{snapshotId});
   }
+}
+
+async function observePopupOutline(cdp,node,popup,layer,logByLayer,geometry) {
+  const bounds=node.actual.bounds;
+  const receipt=popup.isolated_shadow_group;
+  const aperture={...bounds,height:bounds.height+2};
+  // The parent's AA clip must fully contain the button's source aperture.
+  if (layer.transform?.length!==16 || !popupContainsRect(node,receipt,aperture)) return null;
+  const log=await compositorCommands(cdp,layer,logByLayer);
+  const space=paintSpace(log,layer),first=popupBodyStart(log,receipt);
+  if (!space || first===null) return null;
+  const start=first+(log[first]?.method==='drawTextBlob'?1:0);
+  const left=bounds.x-layer.transform[12]-space.dx,top=bounds.y-layer.transform[13]-space.dy;
+  const box={left,top,right:left+bounds.width,bottom:top+bounds.height};
+  const command=shadowedOutlineAt(log,start,box,geometry.radius,outlineDrawMatcher(geometry));
+  if (command===null) return null;
+  const backdrop=await replayOutlineOnWhite(cdp,layer,log,command,aperture);
+  return backdrop?{source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,command,bounds,geometry,
+    popup_backdrop:{node:popup.backend_node_id,...backdrop}}:null;
 }
 
 function focusHaloCommand(log,layer,bounds,popup) {

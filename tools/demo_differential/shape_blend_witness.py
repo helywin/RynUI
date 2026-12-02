@@ -87,11 +87,12 @@ def _observed_outline(fill, geometry, color=(217,217,217)):
             type(receipt.get('command')) is int and receipt['command'] > 0 and receipt.get('geometry') == expected):
         return False
     clips = source.get('actual',{}).get('clips',())
-    if not clips:
+    shared = receipt.get('shared_backdrop')
+    if not clips and shared is None:
         return True
-    backdrop = receipt.get('popup_backdrop')
+    backdrop = receipt.get('popup_backdrop') if clips else shared
     width,height = int(geometry[0]),int(geometry[1])+2
-    return (len(clips)==1 and len(geometry)==4 and isinstance(backdrop, dict) and
+    return (len(clips)<=1 and (not clips or shared is None) and len(geometry)==4 and isinstance(backdrop, dict) and
             type(backdrop.get('node')) is int and backdrop['node'] in source.get('ancestry',()) and
             type(backdrop.get('last_command')) is int and backdrop['last_command']==receipt['command']-9 and
             backdrop['last_command']>0 and 0<width<=332 and 0<height<=384 and
@@ -672,9 +673,11 @@ def bind_blends(inventories, dpr, root, binary, cache, *, split_coverage=False,
         control = outline_controls[geometry] if len(spec)>21 and spec[21] else None
         if control and dpr==1:
             fill = layers[0][-2]['source']
-            if fill.get('actual',{}).get('clips'):
+            receipt = fill['opaque_outline_surface']
+            backdrop = receipt.get('popup_backdrop') if fill.get('actual',{}).get('clips') else receipt.get('shared_backdrop')
+            if backdrop is not None:
                 width,height = control[1:]
-                encoded = fill['opaque_outline_surface']['popup_backdrop']['rgb']
+                encoded = backdrop['rgb']
                 try:
                     raw = base64.b64decode(encoded,validate=True)
                 except ValueError as error:
@@ -762,8 +765,13 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
     for layers, expected in pixels.get((x, y), ()):
         web_fill = layers[0][-2] if len(layers[0])==3 else {}
         source = web_fill.get('source',{})
+        outline = source.get('opaque_outline_surface') or {}
+        shared = outline.get('shared_backdrop')
+        if (shared is not None and (not sides[0]['active'] or
+                sides[0]['active'][0]['source'].get('backend_node_id')!=shared.get('node'))):
+            continue
         enclosed = bool(source.get('actual',{}).get('clips') and
-                        ((source.get('opaque_outline_surface') or {}).get('popup_backdrop') is not None or
+                        (outline.get('popup_backdrop') is not None or
                          ((source.get('focus_halo') or {}).get('focus_prefix') or {}).get('popup_backdrop') is not None))
         if (all(admissible(rows,side,enclosed) for rows,side in zip(layers,sides,strict=True)) and
                 (expected if encode is None else encode(expected))==observed):
