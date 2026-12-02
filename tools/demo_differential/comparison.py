@@ -398,6 +398,17 @@ def _glyph_aperture(row, box, dpr):
     return (left,top,right,bottom) if left<right and top<bottom else None
 
 
+def _glyph_mask_ink_pixels(support, aperture):
+    mask, origin_x, origin_y = support
+    left, top, right, bottom = aperture
+    mask_left = origin_x + mask.left
+    mask_top = origin_y + mask.top
+    for y in range(max(top, mask_top), min(bottom, mask_top + mask.height)):
+        for x in range(max(left, mask_left), min(right, mask_left + mask.width)):
+            if mask.at(x - origin_x, y - origin_y):
+                yield x, y
+
+
 def _glyph_in_sampled_region(row, box, dpr):
     aperture = _glyph_aperture(row,box,dpr)
     if aperture is None:
@@ -405,12 +416,9 @@ def _glyph_in_sampled_region(row, box, dpr):
     support=row.get('native_glyph_mask')
     if support is None:
         return True
-    mask,x,y=support
-    left,top,right,bottom=aperture
     # The submitted quad includes transparent atlas padding. A context tile
     # that only intersects that padding cannot independently witness ink.
-    return any(mask.at(px-x,py-y) for py in range(max(top,y),min(bottom,y+mask.height))
-               for px in range(max(left,x),min(right,x+mask.width)))
+    return any(_glyph_mask_ink_pixels(support, aperture))
 
 
 def _glyph_fully_occluded(row, later_layers, dpr):
@@ -446,17 +454,13 @@ def _sampled_glyph_ink_occluded(row, later_layers, box, dpr):
              layer['opacity']==1 and all(opacity==1 for _,opacity in layer['groups'])]
     if not fills:
         return False
-    mask,x,y = support
-    left,top,right,bottom = aperture
-    # The independent raster mask excludes transparent borders and bearings.
+    # The independent raster mask skips transparent padding.
     # Every sampled ink pixel still needs a fully opaque later write.
     found_ink = False
-    for py in range(max(top,y),min(bottom,y+mask.height)):
-        for px in range(max(left,x),min(right,x+mask.width)):
-            if mask.at(px-x,py-y):
-                found_ink = True
-                if not any(opaque_pixel_fill(fill,1,px,py,dpr) for fill in fills):
-                    return False
+    for px,py in _glyph_mask_ink_pixels(support, aperture):
+        found_ink = True
+        if not any(opaque_pixel_fill(fill,1,px,py,dpr) for fill in fills):
+            return False
     return found_ink
 
 

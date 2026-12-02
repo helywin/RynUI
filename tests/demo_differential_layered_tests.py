@@ -703,6 +703,26 @@ class LayeredTests(unittest.TestCase):
         self.assertFalse(_sampled_glyph_ink_occluded(dict(glyph,native_glyph_mask=(mask,-1,2)),[popup],region,1))
         self.assertFalse(_sampled_glyph_ink_occluded(glyph,[popup],(2,0,4,5),1))
 
+    def test_glyph_sampled_ink_respects_signed_bitmap_bearings(self):
+        fill = dict(kind='fill', alpha=1, opacity=1, groups=[], radii=0, clips=[])
+        for offset in (-2, 2):
+            with self.subTest(offset=offset):
+                mask = GlyphWitness(offset, -2, 2, 2, bytes((255, 0, 0, 128)))
+                glyph = dict(bounds=box(7, 7, 8, 6), clips=[], native_glyph_mask=(mask, 10, 10))
+                first_x = 10 + offset
+                first = (first_x, 8, first_x + 1, 9)
+                both = (first_x, 8, first_x + 2, 10)
+                padding = (first_x + 1, 8, first_x + 2, 9)
+                popup = dict(fill, bounds=box(first_x, 8, 1, 1))
+
+                self.assertTrue(_glyph_in_sampled_region(glyph, first, 1))
+                self.assertFalse(_glyph_in_sampled_region(glyph, padding, 1))
+                self.assertTrue(_sampled_glyph_ink_occluded(glyph, [popup], first, 1))
+                self.assertFalse(_sampled_glyph_ink_occluded(glyph, [popup], both, 1))
+                glyph['clips'] = [box(first_x, 9, 2, 1)]
+                self.assertFalse(_glyph_in_sampled_region(glyph, first, 1))
+                self.assertTrue(_glyph_in_sampled_region(glyph, both, 1))
+
     def test_integral_straight_stroke_has_no_transition_at_a_touching_aperture(self):
         from demo_differential.comparison import _layer_coverage
 
