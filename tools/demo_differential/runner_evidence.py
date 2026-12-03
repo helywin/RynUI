@@ -11,6 +11,7 @@ from .protocol import MAX_BYTES, ProtocolError, loads, relative_path, validate
 from .adapters import RunError
 from .device_metrics import stable_device_metrics
 from .pilots import displayed_slot_text
+from .regions import sample_anchor
 
 
 def sha(path):
@@ -25,6 +26,15 @@ def artifact(directory, name):
     return path
 
 
+def _verify_context_anchor(target, side):
+    anchor = target['tokens'].get('sample_anchor')
+    if anchor is None:
+        return
+    sample_anchor(target)
+    if target['bounds'] != anchor['container']:
+        raise IncompleteRun(side + ' context sample bounds differ from its observed host container')
+
+
 def context_tiles(row,case,directory,side,paths,sequence):
     references=row['resources'].get('context_tiles',[])
     if not isinstance(references,list) or len(references)>8:
@@ -34,6 +44,7 @@ def context_tiles(row,case,directory,side,paths,sequence):
         if references:
             raise IncompleteRun(side+' context tiles have no declared sample observation')
         return []
+    _verify_context_anchor(sample, side)
     long_context=sample['bounds']['height']>case['fixture']['viewport']['height']*.75
     if bool(references)!=long_context:
         raise IncompleteRun(side+' required context tile set is absent or exceeds the finite aperture budget')
@@ -68,6 +79,7 @@ def context_tiles(row,case,directory,side,paths,sequence):
         if not exact(reference['capture'],capture):
             raise IncompleteRun(side+' context tile capture changed between the record and its evidence')
         validate('observation',dict(row,targets=[target],captures=[capture]))
+        _verify_context_anchor(target, side)
         offset=tile['offset']
         if (tile['ordinal']!=ordinal or type(offset) not in (int,float) or not math.isfinite(offset) or offset<0 or
                 previous_offset is not None and offset<=previous_offset):

@@ -293,6 +293,13 @@ class RunnerTests(unittest.TestCase):
             context_tiles(anchorless,case,directory,'web',set(),1)
         sample['bounds']['height'] = 24
         sample['scroll']['document_offset'] = 0
+        sample['tokens']['sample_anchor'] = dict(
+            source='fixed-web-wrapper', container=dict(sample['bounds']), content=dict(sample['bounds']),
+            padding=dict(left=0, top=0, right=0, bottom=0))
+        sample['bounds']['height'] = 1
+        with self.assertRaisesRegex(IncompleteRun, 'bounds differ from its observed host container'):
+            context_tiles(checkpoint, case, directory, 'web', set(), 1)
+        sample['bounds']['height'] = 24
         with self.assertRaisesRegex(IncompleteRun, 'tile set is absent'):
             context_tiles(checkpoint, case, directory, 'web', set(), 1)
         image = directory / 'tile.bmp'
