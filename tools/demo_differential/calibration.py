@@ -431,10 +431,10 @@ def evaluate_trials(manifest, paths, root, *, image_module=None, measurements=No
             size=(c['width'],c['height'])
             if (any(type(v) is not int or v <= 0 for v in size) or len(raw) != size[0]*size[1]*4):
                 raise RunError(4,'protocol','raw RGBA extent differs')
-            alphas=raw[3::4]
-            actual=(min(alphas),max(alphas),sum(a==255 for a in alphas),len(alphas))
-            if (c['raw_alpha_available'] is not True or actual != (c['raw_alpha_min'],c['raw_alpha_max'],
-                    c['raw_opaque_pixels'],c['raw_total_pixels']) or actual[:2] != (255,255)):
+            pixels = size[0] * size[1]
+            if (c['raw_alpha_available'] is not True or raw[3::4].count(255) != pixels or
+                    (c['raw_alpha_min'], c['raw_alpha_max'], c['raw_opaque_pixels'], c['raw_total_pixels']) !=
+                    (255, 255, pixels, pixels)):
                 raise RunError(3,'calibration','opaque control lacks measured all-A255 raw alpha')
             with image_module.open(paths[capture_name]) as image:
                 if image.size != size or image.convert('RGBA').tobytes() != raw:
@@ -1784,18 +1784,31 @@ def verify_transparent_probe(prefix,corpus,trial,paths,previous_fence,actual_met
     # geometric edge band may vary in coverage; it still obeys premultiplication.
     dpr=probe['dpr'];rows={}
     for cell in expected:
-        r=cell['rect']
+        r = cell['rect']
+        low = r['x'] * dpr - 1
+        high = (r['x'] + r['width']) * dpr + 1
+        if high < 0 or low >= width:
+            continue
         for y in range(max(0,math.floor(r['y']*dpr)-1),min(height,math.ceil((r['y']+r['height'])*dpr)+1)):
-            rows.setdefault(y,[]).append(cell)
+            rows.setdefault(y, []).append((cell, low, high))
+    clear_pixel = bytes(4)
+    clear_row = clear_pixel * width
     for y in range(height):
-        candidates=rows.get(y,[])
-        for x in range(width):
-            observed=raw[(y*width+x)*4:(y*width+x)*4+4]
+        candidates = rows.get(y, ())
+        left = max(0, math.floor(min((low for _, low, _ in candidates), default=0)))
+        right = min(width, math.ceil(max((high for _, _, high in candidates), default=0)))
+        row = raw[y * width * 4:(y + 1) * width * 4]
+        # The entire gap outside conservative source support must be clear.
+        # The exact pixel-center and distance predicates still own the span.
+        if row[:left * 4] != clear_row[:left * 4] or row[right * 4:] != clear_row[right * 4:]:
+            raise RunError(3, 'calibration', 'transparent control guard is not zero RGBA')
+        for x in range(left, right):
+            observed = row[x * 4:x * 4 + 4]
             near=[(cell,rounded_distance((x+.5)/dpr,(y+.5)/dpr,cell['rect'],0)*dpr)
-                  for cell in candidates if cell['rect']['x']*dpr-1<=x+.5<=(cell['rect']['x']+cell['rect']['width'])*dpr+1]
+                  for cell,low,high in candidates if low<=x+.5<=high]
             near=[pair for pair in near if pair[1]<=1]
             if not near:
-                if observed!=bytes(4):raise RunError(3,'calibration','transparent control guard is not zero RGBA')
+                if observed!=clear_pixel:raise RunError(3,'calibration','transparent control guard is not zero RGBA')
                 continue
             if len(near)!=1:raise ProtocolError('transparent controls overlap')
             cell,distance=near[0];alpha=cell['source_alpha']*cell.get('paint_opacity',1)

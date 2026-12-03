@@ -14,10 +14,11 @@ sys.path.insert(0,str(ROOT/'tools'))
 from demo_differential.calibration import (POLICY,CAPS,candidate_rows,control_cells,mutated_cells,
     png_metadata,verify_profile_evidence,evidence_manifest,outline_point,outline_witness,measure_controls,
     weak_fill_pixel_matches,control_icon_outlines,control_text_origin,software_box_source_over,
-    hard_clip_matches_device_grid,physical_box_coverage,_ProfileProof,canvas_guard)
+    hard_clip_matches_device_grid,physical_box_coverage,_ProfileProof,canvas_guard,sha,verify_transparent_probe)
 from demo_differential.protocol import ProtocolError,FIXTURES,read,validate
 from demo_differential.adapters import RunError
 from demo_differential.glyph_witness import GlyphWitness, place
+from demo_differential.reporting import write_json
 
 
 class CalibrationTests(unittest.TestCase):
@@ -45,6 +46,44 @@ class CalibrationTests(unittest.TestCase):
                 damaged[x*4]^=255
                 self.assertEqual(canvas_guard(corpus,trial,observations,[(bytes(damaged),size),images[1]])[1],
                                  {'guard.complete-canvas'})
+
+    def test_transparent_spans_keep_the_clear_gaps_and_fractional_edges(self):
+        dpr = 1.5
+        width, height = 32, 16
+        source = dict(kind='alpha', rgb=[128, 64, 32], source_alpha=.5)
+        cells = [dict(source, rect=dict(x=x, y=2.5, width=4, height=3)) for x in (3, 13)]
+        paint = bytes([64, 32, 16, 128])
+        raw = bytearray(4 * width * height)
+        for y in range(height):
+            for x in range(width):
+                if any(r['x'] <= (x+.5)/dpr < r['x']+r['width'] and
+                       r['y'] <= (y+.5)/dpr < r['y']+r['height'] for r in (cell['rect'] for cell in cells)):
+                    offset = 4 * (y * width + x)
+                    raw[offset:offset+4] = paint
+        edge = 4 * (5 * width + 3)
+        raw[edge:edge+4] = paint
+        trial = dict(board='train', fault='none')
+        prefix = Path('control')
+
+        with tempfile.TemporaryDirectory() as directory, patch(
+                'demo_differential.calibration.mutated_cells', return_value=cells):
+            data = Path(directory) / 'data.rgba'
+            receipt = Path(directory) / 'transparent-probe.json'
+            paths = {'control/data.rgba':data, 'control/transparent-probe.json':receipt}
+
+            def verify(pixels):
+                data.write_bytes(pixels)
+                write_json(receipt, dict(raw=data.name, raw_sha256=sha(data), width=width, height=height, dpr=dpr,
+                    readback_id=2, fence_id=2, fence_completed=True, cells=cells, clear_rgba=[0]*4,
+                    storage='native-encoded-SDR/premultiplied'))
+                verify_transparent_probe(prefix, {}, trial, paths, 1, (width, height, dpr))
+
+            verify(raw)
+            for x, y in ((0, 5), (15, 5), (31, 5), (8, 0), (10, 15)):
+                with self.subTest(x=x, y=y), self.assertRaisesRegex(RunError, 'guard is not zero RGBA'):
+                    damaged = raw.copy()
+                    damaged[4 * (y * width + x) + 3] = 1
+                    verify(damaged)
 
     def test_calibration_replay_is_once_per_invocation_with_exact_inputs(self):
         profile={'identity':'pilot','metrics':[{'threshold':.25}]}

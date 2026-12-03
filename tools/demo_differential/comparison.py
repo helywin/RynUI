@@ -4206,7 +4206,7 @@ def _read_pair(native,web,directories,image_module,color):
             raise RunError(3,'calibration','Web original PNG alpha differs')
     images=[decoded(image_module,artifact(directories[side],capture['path']),capture)
             for side,capture in zip(('web','native'),captures)]
-    if any(any(a!=255 for a in pixels[3::4]) for pixels,_ in images):
+    if any(pixels[3::4].count(255)!=width*height for pixels,(width,height) in images):
         raise RunError(3,'calibration','pilot decoded capture is not all opaque')
     raw=native['resources'].get('readback',{})
     width,height=images[1][1]
