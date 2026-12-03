@@ -154,15 +154,19 @@ class RoundedWitnessTests(unittest.TestCase):
         native = [dict(row, source={'owner_targets': ['fixture.popup']}, clips=[clip], shadow_filter=1) for row in web]
         spec, (left, top) = shadow_group_request(web, 1.5)
         count = spec[6] * spec[7]
-        witnesses.shadow_groups[spec] = bytes([0, 1]) + bytes(count-2)
+        witnesses.shadow_groups[spec] = bytes([0, 1, 0, 17, 17, 255]) + bytes(count-6)
 
         def bind(origin):
             witnesses.bind_shadow_groups(web, 1.5, native_layers=native, native_rasterizer='skia-rounded-coverage',
-                                         native_origin=origin)
+                                         native_origin=origin, native_overlap_limit=1/255)
 
-        white = bytes([255])*4
+        def gray(code):
+            return bytes((code, code, code, 255))
+
+        white = gray(255)
+        opaque = white*2 + gray(254) + white + gray(246) + bytes(4) + white*(count-6)
         with patch('demo_differential.native_shadow_witness.capture_shadow_plane',
-                   return_value=white*2 + bytes([254,254,254,255]) + white*(count-3)) as capture:
+                   return_value=opaque) as capture:
             bind(dict(origin, x=100.5))
             self.assertNotIn('zero_shadow_pair', web[0])
             native[0]['clips'] = [dict(clip, width=1279)]
@@ -181,6 +185,16 @@ class RoundedWitnessTests(unittest.TestCase):
             self.assertFalse(comparison._bound_shadow_is_transparent(row, left+1, top))
             self.assertFalse(comparison._bound_shadow_is_transparent(row, left+2, top))
             self.assertFalse(comparison._bound_shadow_is_transparent(row, left-1, top))
+
+        sides = [dict(active=rows, variable=[0, 1]) for rows in (web, native)]
+        self.assertEqual(comparison._encoded_d3d12_white_shadow(sides, ((255,)*3, (254,)*3), left+2, top),
+                         (255,)*3)
+        for index, web_code, native_code in ((3, 238, 255), (4, 238, 246), (5, 0, 0)):
+            with self.subTest(web=web_code, native=native_code):
+                self.assertIsNone(comparison._encoded_d3d12_white_shadow(
+                    sides, ((web_code,)*3, (native_code,)*3), left+index, top))
+                self.assertFalse(comparison._native_d3d12_white_shadow_matches(
+                    native, [0, 1], (native_code,)*3, left+index, top))
 
     def test_border_and_outline_share_the_same_physical_geometry(self):
         native = native_outline()
@@ -456,7 +470,8 @@ class RoundedBlendWitnessTests(unittest.TestCase):
             self.assertEqual(color,backing)
             return bytes([22,119,254,255])*2,2,1,point
         group = (3,web_mask,capture)
-        shadow = dict(kind='shadow',d3d12_shadow_backdrop=group)
+        shadow = dict(kind='shadow',d3d12_shadow_backdrop=group,
+                      d3d12_shadow_domain=(bytes([1, 1]), 2, 1, point))
         sides = [dict(active=[border,shadow.copy()]) for border in (web_border,native_border)]
         def compare(x,y,colors=observed):
             return _encoded_shadow_over_straight_border(sides,colors,x,y,dpr=1.5)
@@ -465,6 +480,10 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         self.assertIsNone(compare(1,135))
         self.assertIsNone(compare(*point,colors=((20,118,254),observed[1])))
         self.assertIsNone(compare(*point,colors=(observed[0],(22,119,253))))
+        native_shadow = sides[1]['active'][-1]
+        valid_domain = native_shadow.pop('d3d12_shadow_domain')
+        self.assertIsNone(compare(*point))
+        native_shadow['d3d12_shadow_domain'] = valid_domain
         native_border['clips'] = [dict(x=.2,y=80,width=260,height=20)]
         self.assertIsNone(compare(*point))
 
@@ -485,7 +504,8 @@ class RoundedBlendWitnessTests(unittest.TestCase):
             requested.append(color)
             return bytes((*color,255)),1,1,point
         group = (3,(bytes([1]),1,1,point),capture)
-        shadow = dict(kind='shadow',d3d12_shadow_backdrop=group)
+        shadow = dict(kind='shadow',d3d12_shadow_backdrop=group,
+                      d3d12_shadow_domain=(bytes([1]), 1, 1, point))
         sides = [dict(active=[border,shadow.copy()],variable=[0,1]) for border in (web_border,native_border)]
         proof = (([web_border],[native_border]),expected_prefix)
         samples = {point:[proof]}
@@ -843,6 +863,8 @@ class RoundedBlendWitnessTests(unittest.TestCase):
                 focus = tuple((dict(kind='border',bounds=dict(x=x,y=y),source=dict(owner_targets=['select'])),)
                               for _ in range(2))
                 shadow_source = dict(kind='shadow',source=dict(owner_targets=['select.popup']),**{group_key:group})
+                if dpr == 1.5:
+                    shadow_source['d3d12_shadow_domain'] = shadow_plane
                 shadows = tuple(tuple(dict(shadow_source) for _ in range(2)) for _ in range(2))
                 layers = tuple([*under,*over] for under,over in zip(focus,shadows,strict=True))
 
@@ -863,6 +885,12 @@ class RoundedBlendWitnessTests(unittest.TestCase):
                         erased = list(pair)
                         erased[i] = (255,)*3
                         self.assertIsNone(verified_blend(pixels,*point,dpr,sides,tuple(erased)))
+
+                    if dpr == 1.5:
+                        last_shadow = shadows[0][-1]
+                        last_shadow['d3d12_shadow_domain'] = bytes([0]), 1, 1, point
+                        self.assertIsNone(verified_blend(pixels,*point,dpr,sides,pair))
+                        last_shadow['d3d12_shadow_domain'] = shadow_plane
 
                     self.assertFalse(_bind_focus_popup_shadow(
                         {},(layers[0][::-1],layers[1]),focus,prefix,read_native,dpr=dpr))
@@ -994,7 +1022,8 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         web = bytes([13]),1,1,origin
         native = bytes([239,239,239,255]),1,1,origin
         group = (3,web,lambda color: native if color==(255,)*3 else None)
-        row = dict(kind='shadow',d3d12_shadow_backdrop=group)
+        row = dict(kind='shadow',d3d12_shadow_backdrop=group,
+                   d3d12_shadow_domain=(bytes([1]), 1, 1, origin))
         fill = dict(kind='fill',color=(1,)*3,alpha=1,opacity=1,groups=[])
         sides = [dict(active=[fill,row,row],variable=[1,2]) for _ in range(2)]
         observed = (242,)*3,(239,)*3
@@ -1019,7 +1048,8 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         group = (3,web,lambda color: native if color==(240,)*3 else None)
         tint = dict(kind='fill',color=(0,)*3,alpha=.06,opacity=1,groups=[],clips=[],radii=0,
                     bounds=dict(x=0,y=0,width=10,height=10))
-        shadow = dict(kind='shadow',d3d12_shadow_backdrop=group,d3d12_clear_shadow_prefix_bottom=6)
+        shadow = dict(kind='shadow',d3d12_shadow_backdrop=group,d3d12_clear_shadow_prefix_bottom=6,
+                      d3d12_shadow_domain=(bytes([1]), 1, 1, origin))
         active = [tint,shadow]
         self.assertEqual(_d3d12_chip_shadow(active,[1,1],[1],*origin,web=True),(group,(235,)*3))
         self.assertEqual(_d3d12_chip_shadow(active,[1,1],[1],*origin,web=False),(group,(233,)*3))
@@ -1035,7 +1065,7 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         origin = (3,4)
         browser = bytes([5]),1,1,origin
         native = bytes([248,248,248,255]),1,1,origin
-        group = (4,lambda: browser,lambda: native,(0,0,30,20),6,6)
+        group = (4,lambda: browser,lambda: native,(0,0,30,20),6,6,2)
         white = dict(kind='fill',color=(1,)*3,alpha=1,opacity=1,groups=[])
         shadow = dict(kind='shadow',d3d12_popup_surface=group)
         fill = dict(white,d3d12_popup_surface=group)
@@ -1044,6 +1074,10 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         self.assertEqual(_encoded_d3d12_popup_corner(sides,observed,*origin),observed[0])
         self.assertIsNone(_encoded_d3d12_popup_corner(sides,((255,)*3,observed[1]),*origin))
         self.assertIsNone(_encoded_d3d12_popup_corner(sides,(observed[0],(255,)*3),*origin))
+        normal = native
+        native = bytes([255,255,255,255]),1,1,origin
+        self.assertIsNone(_encoded_d3d12_popup_corner(sides,(observed[0],(255,)*3),*origin))
+        native = normal
         self.assertIsNone(_encoded_d3d12_popup_corner(sides,observed,6,4))
         sides[0]['active'][0] = dict(white,color=(0,)*3,alpha=.06)
         self.assertIsNone(_encoded_d3d12_popup_corner(sides,observed,*origin))
@@ -1057,7 +1091,8 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         captured = bytes([210,222,233,255])*4,1,4,origin
         proof = group,(bytes([230,244,255])*4,1,4,origin),lambda: captured
         halo = dict(kind='shadow',d3d12_focus_halos={id(group):proof})
-        popup = dict(kind='shadow',d3d12_shadow_backdrop=group)
+        popup = dict(kind='shadow',d3d12_shadow_backdrop=group,
+                     d3d12_shadow_domain=(bytes([1])*4, 1, 4, origin))
         sides = [dict(active=[halo,popup],variable=[0,1]) for _ in range(2)]
         actual = (210,223,233),(210,222,233)
         self.assertEqual(_encoded_d3d12_halo_shadow(sides,actual,*origin),actual[0])

@@ -10,7 +10,7 @@ from .adapters import process
 from .protocol import ProtocolError, read, relative_path
 from .reporting import write_json
 from .shape_blend_witness import (_hard_backdrop_source, bind_blends, bind_button_outlines, bind_hard_shadow_backdrops,
-                                  observed_focus_halo)
+                                  neutral_shadow_contribution_matches, observed_focus_halo)
 
 
 def shape_request(row, dpr):
@@ -309,7 +309,8 @@ class ShapeWitnesses:
                                                            backdrop=240,opacity=.45)
         return self.d3d12_chip_codes
 
-    def bind_shadow_groups(self, layers, dpr, *, native_layers=(), native_rasterizer=None, native_origin=None):
+    def bind_shadow_groups(self, layers, dpr, *, native_layers=(), native_rasterizer=None, native_origin=None,
+                           native_overlap_limit=None):
         if dpr==1 and self.paired_shadow_rgb8 and native_rasterizer=='skia-rounded-coverage':
             bind_hard_shadow_backdrops(layers,native_layers,self.root,self.binary,self.blend_samples)
         owned = {}
@@ -327,8 +328,10 @@ class ShapeWitnesses:
             for row in rows:
                 row['isolated_shadow_witness'] = witness
             if (self.flat_black_rgb8 and dpr == 1.5 and native_rasterizer == 'skia-rounded-coverage' and
-                    native_origin is not None and (native := _native_shadow_group(rows,native_layers))):
-                self._bind_native_shadow_aperture(rows,native,spec,shift,witness,native_origin,layers,native_layers)
+                    native_origin is not None and native_overlap_limit is not None and
+                    (native := _native_shadow_group(rows,native_layers))):
+                self._bind_native_shadow_aperture(rows,native,spec,shift,witness,native_origin,layers,native_layers,
+                                                  native_overlap_limit)
             if (self.paired_shadow_rgb8 and native_rasterizer == 'skia-rounded-coverage' and
                     (opaque := self.shadow_opaque.get(spec)) is not None and
                     (staged := _native_shadow_group(rows, native_layers))):
@@ -357,7 +360,8 @@ class ShapeWitnesses:
             for row in (*web_rows,*native_rows):
                 row['white_popup_group'] = group
 
-    def _bind_native_shadow_aperture(self, web, native, spec, shift, witness, origin, web_layers, native_layers):
+    def _bind_native_shadow_aperture(self, web, native, spec, shift, witness, origin, web_layers, native_layers,
+                                     overlap_limit):
         from .native_shadow_witness import capture_shadow_plane
 
         metrics = self.manifest['environment']['metrics']
@@ -393,6 +397,14 @@ class ShapeWitnesses:
             return
         rgba = opaque[0]
         plane = bytes(0 if rgba[i:i+4] == b'\xff'*4 else 255 for i in range(0,len(rgba),4)),width,height,shift
+        # A live native control can inherit the same rendering defect as the
+        # scenario. Bound its shadow contribution against the independent Web
+        # control on white before using it to explain an RGB8 encoding.
+        code_limit = overlap_limit * 255
+        valid = bytes(a == 255 and neutral_shadow_contribution_matches(alpha, (r, g, b), code_limit)
+                      for alpha, r, g, b, a in
+                      zip(witness[0], rgba[0::4], rgba[1::4], rgba[2::4], rgba[3::4], strict=True))
+        domain = valid, width, height, shift
         backdrop = (len(native),witness,readback)
         source = web[0]['source']['isolated_shadow_group']
         clear_bottom = source.get('clear_prefix_bottom')
@@ -403,6 +415,7 @@ class ShapeWitnesses:
         for row in (*web,*native):
             row['zero_shadow_pair'] = (witness,plane)
             row['d3d12_shadow_backdrop'] = backdrop
+            row['d3d12_shadow_domain'] = domain
             if clear_bottom is not None:
                 row['d3d12_clear_shadow_prefix_bottom'] = clear_bottom
         if (clear_bottom is not None and (web_fill := _white_popup_fill(web,web_layers,web=True)) is not None and
@@ -418,7 +431,7 @@ class ShapeWitnesses:
                 return readback((255,)*3,include_caster=True)
 
             physical = tuple(round(bounds[key]*dpr) for key in ('x','y','width','height'))
-            surface = (len(native)+1,web_surface,native_surface,physical,round(radius*dpr),clear_bottom)
+            surface = (len(native)+1,web_surface,native_surface,physical,round(radius*dpr),clear_bottom,code_limit)
             for row in (*web,web_fill,*native,native_fill):
                 row['d3d12_popup_surface'] = surface
 

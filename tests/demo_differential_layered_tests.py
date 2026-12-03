@@ -1258,7 +1258,8 @@ class LayeredTests(unittest.TestCase):
         full = [252]
         combined = (2, (bytes([6]),1,1,(0,0)), lambda background: (pixel(full[0]), 1, 1, (0, 0)))
         ordered = (lambda: (bytes([3]), bytes([1])), lambda: (pixel(253), pixel(254)), 1, 1, (0, 0))
-        shadow = dict(d3d12_shadow_backdrop=combined, d3d12_ordered_shadow_sources=ordered)
+        shadow = dict(d3d12_shadow_backdrop=combined, d3d12_ordered_shadow_sources=ordered,
+                      d3d12_shadow_domain=(bytes([1]), 1, 1, (0, 0)))
         sides = [dict(active=[shadow, shadow], variable=[0, 1], coverages=[.1, .2]) for _ in range(2)]
         observed = ((251,)*3, (252,)*3)
         self.assertEqual(_witnessed_d3d12_ordered_shadows(sides, observed, 0, 0, 1.5, None), ((251,)*3, None))

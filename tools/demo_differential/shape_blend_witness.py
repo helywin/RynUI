@@ -723,7 +723,7 @@ def _bind_focus_popup_shadow(pixels, inventories, layers, focus, read_native, *,
         for x in range(max(left,shadow_x),min(left+width,shadow_x+span)):
             shadow = alpha[(y-shadow_y)*span+x-shadow_x]
             index = 3*((y-top)*width+x-left)
-            if shadow:
+            if shadow and (dpr == 1 or d3d12_shadow_domain_contains(web_shadows[0], x, y)):
                 color = rgb[index:index+3]
                 colors[x,y] = index,tuple(code*(256-shadow)//256 for code in color)
     if not colors or (readback := read_native(layers[1],popup=native_shadows)) is None:
@@ -948,6 +948,19 @@ def opaque_pixel_fill(row, coverage, x, y, dpr, *, rounded_core=False):
             pixel_inside_fill(row,x,y,dpr,rounded_core=rounded_core))
 
 
+def neutral_shadow_contribution_matches(web_alpha, native_rgb, code_limit):
+    r, g, b = native_rgb
+    return r == g == b and abs(255 - r - web_alpha) <= code_limit
+
+
+def d3d12_shadow_domain_contains(row, x, y):
+    if (domain := row.get('d3d12_shadow_domain')) is None:
+        return False
+    mask, width, height, (left, top) = domain
+    dx, dy = x - left, y - top
+    return 0 <= dx < width and 0 <= dy < height and bool(mask[dy * width + dx])
+
+
 def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
     if observed[0] == observed[1]:
         return None
@@ -957,7 +970,8 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
         group_key = 'bound_shadow_pair' if dpr==1 else 'd3d12_shadow_backdrop'
         group = allowed[-1].get(group_key)
         if group is not None and (not active or active[-1].get(group_key) is not group or
-                all(row.get(group_key) is group for row in active)):
+                all(row.get(group_key) is group for row in active) or
+                dpr != 1 and not d3d12_shadow_domain_contains(allowed[-1], x, y)):
             return False
         if ((dpr == 1 or popup is not None or button_tail) and len(active) > 1 and
                 not any(active[0] is row for row in allowed) and
