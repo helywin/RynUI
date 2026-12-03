@@ -10,6 +10,23 @@ import tempfile
 import time
 
 
+def stop_group(process, grace):
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        pass
+    # The session leader may have exited before its children.
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--log-dir", type=Path, default=Path("out/background-wayland"))
@@ -51,21 +68,9 @@ def main():
                     print("Background test timed out; no desktop fallback was started.", flush=True)
                     return 124
                 finally:
-                    if test.poll() is None:
-                        os.killpg(test.pid, signal.SIGTERM)
-                        try:
-                            test.wait(timeout=3)
-                        except subprocess.TimeoutExpired:
-                            os.killpg(test.pid, signal.SIGKILL)
-                            test.wait()
+                    stop_group(test, 3)
             finally:
-                if compositor.poll() is None:
-                    os.killpg(compositor.pid, signal.SIGTERM)
-                    try:
-                        compositor.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(compositor.pid, signal.SIGKILL)
-                        compositor.wait()
+                stop_group(compositor, 5)
 
 
 if __name__ == "__main__":

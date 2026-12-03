@@ -2,11 +2,15 @@
 from copy import deepcopy
 import hashlib
 import json
+import os
 import platform
 from pathlib import Path
+import signal
 import struct
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -392,6 +396,42 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaises(RunError) as error:
             process([sys.executable, '-B', '-c', 'import time;time.sleep(30)'], self.directory / 'process', .1)
         self.assertEqual(error.exception.code, 4)
+
+
+@unittest.skipUnless(sys.platform=='linux', 'Wayland process groups require Linux')
+class WaylandCleanupTests(unittest.TestCase):
+    def test_exited_leader_does_not_leave_a_term_ignoring_descendant(self):
+        from run_background_wayland import stop_group
+
+        child_code = 'import signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); print("ready",flush=True); time.sleep(10)'
+        leader_code = ('import subprocess,sys\n'
+                       'child=subprocess.Popen([sys.executable,"-c",sys.argv[1]],stdout=subprocess.PIPE,text=True)\n'
+                       'assert child.stdout.readline().strip()=="ready"\n'
+                       'print(child.pid,flush=True)\n'
+                       'sys.exit(4)\n')
+        leader = subprocess.Popen([sys.executable, '-c', leader_code, child_code], start_new_session=True,
+                                  stdout=subprocess.PIPE, text=True)
+        stdout,_ = leader.communicate(timeout=5)
+        child = int(stdout)
+
+        def child_is_live():
+            try:
+                status = Path(f'/proc/{child}/stat').read_text().rsplit(') ',1)[1].split()
+            except FileNotFoundError:
+                return False
+            return int(status[2]) == leader.pid and status[0] not in ('X','Z')
+
+        try:
+            self.assertEqual(leader.returncode,4)
+            self.assertTrue(child_is_live())
+            stop_group(leader,1)
+            deadline = time.monotonic()+1
+            while child_is_live() and time.monotonic()<deadline:
+                time.sleep(.01)
+            self.assertFalse(child_is_live())
+        finally:
+            if child_is_live():
+                os.killpg(leader.pid,signal.SIGKILL)
 
 
 if __name__ == '__main__':
