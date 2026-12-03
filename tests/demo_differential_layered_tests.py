@@ -541,15 +541,14 @@ class LayeredTests(unittest.TestCase):
         soft=dict(kind='shadow',blur=16,alpha=.2,opacity=1,groups=[],color=(0,0,0))
         layers=[hard,soft]
         coverages=[0.,.12]
-        predicted=_composite_point(layers,coverages)
 
         def pixel(hard_coverage, soft_coverage):
             return tuple(round(channel*255) for channel in
                          _composite_point(layers,[hard_coverage,soft_coverage]))
 
-        self.assertTrue(_matches_soft_shadow_rgb(layers,coverages,[0,1],pixel(.4,.12),predicted))
-        self.assertFalse(_matches_soft_shadow_rgb(layers,coverages,[0,1],pixel(.4,0),predicted))
-        self.assertFalse(_matches_soft_shadow_rgb(layers,coverages,[1],pixel(.4,.12),predicted))
+        self.assertTrue(_matches_soft_shadow_rgb(layers,coverages,[0,1],pixel(.4,.12)))
+        self.assertFalse(_matches_soft_shadow_rgb(layers,coverages,[0,1],pixel(.4,0)))
+        self.assertFalse(_matches_soft_shadow_rgb(layers,coverages,[1],pixel(.4,.12)))
 
     def test_chromium_range_floor_exposes_only_admitted_horizontal_glyph_phases(self):
         directwrite='directwrite-3x1'

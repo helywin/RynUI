@@ -635,7 +635,6 @@ def _layer_coverage(layer,point,dpr):
         # The rounded edge may reach the pixel diagonal, but it cannot
         # contribute outside the aperture of its axis-aligned bounds.
         return 0,False
-    distance=_shape_distance(point,b,r)
     # A hard shape can partially cover a unit pixel only if an edge reaches
     # its square aperture. The half diagonal bounds every edge direction.
     pixel_reach=_PIXEL_DIAGONAL_REACH
@@ -643,7 +642,9 @@ def _layer_coverage(layer,point,dpr):
         if (kind=='shadow' and layer.get('knockout') and layer['blur']==0 and layer['spread']==0 and
                 not any(layer['offset'])):
             return 0,False
-        if kind=='inset-shadow' and distance>0:return 0,abs(distance)*dpr<=1
+        if kind=='inset-shadow':
+            distance=_shape_distance(point,b,r)
+            if distance>0:return 0,abs(distance)*dpr<=1
         caster_distance = math.inf
         if kind == 'shadow' and layer.get('knockout'):
             inset = layer.get('caster_inset', 0)
@@ -685,6 +686,7 @@ def _layer_coverage(layer,point,dpr):
         return 0.,(
             _rounded_stroke_transition(outer,outer_radius,point,dpr,od) or
             _rounded_stroke_transition(inner,inner_radius,point,dpr,ind))
+    distance=_shape_distance(point,b,r)
     if kind=='border':
         inner=_inset(b,layer['widths']);inner_r=tuple(max(0,v-max(layer['widths'])) for v in r)
         inner_distance=_shape_distance(point,inner,inner_r) if inner['width'] and inner['height'] else math.inf
@@ -1183,12 +1185,12 @@ def _paint_endpoints(layers,coverages,variable):
         yield _composite_point(layers,candidate)
 
 
-def _matches_soft_shadow_rgb(layers,coverages,variable,observed,predicted):
+def _matches_soft_shadow_rgb(layers,coverages,variable,observed):
     from .color_metrics import contribution_domain,in_contribution_domain
 
     hard=[position for position in variable if layers[position]['blur']==0]
     if not hard:
-        expected=tuple(round(channel*255) for channel in predicted)
+        expected=tuple(round(channel*255) for channel in _composite_point(layers,coverages))
         return max(abs(a-b) for a,b in zip(observed,expected,strict=True))<=2
     # Only the hard edge has unknown aperture coverage. Keep every soft
     # source fixed at its independent profile and test the possible RGB
@@ -3545,10 +3547,9 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             variable=[position for position in variable if not any(i not in variable and coverages[i]==1 and
                 active[i]['alpha']*active[i]['opacity']==1 and (active[i]['groups']==active[position]['groups'] or
                     opaque_pixel_fill(active[i],coverages[i],x,y,dpr)) for i in range(position+1,len(active)))]
-            predicted=_composite_point(active,coverages)
             observed=tuple(crops[side][index*4:index*4+3])
             if not variable:
-                flat=tuple(round(v*255) for v in predicted)
+                flat=tuple(round(v*255) for v in _composite_point(active,coverages))
                 opacity_fill=_flat_opacity_fill(active,coverages) if opacity_surfaces else None
                 deferred_black=flat_black_rgb8 and bool(active) and active[-1]['alpha']==.5 and opacity_fill is None
                 if opacity_fill is None and not deferred_black:
@@ -3567,7 +3568,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 basis_cache[basis_key]=_bounded_paint_basis(active,coverages,variable)
             basis=basis_cache[basis_key]
             if basis['mode']=='flat':
-                error=rgb8_delta_e00(observed,tuple(round(v*255) for v in predicted))
+                flat=tuple(round(v*255) for v in _composite_point(active,coverages))
+                error=rgb8_delta_e00(observed,flat)
                 if error>thresholds['color.flat_delta_e00']:fail('visual','source-identical flat paint differs',side=side,pixel=point,actual=error)
                 sides.append(dict(active=active,coverages=coverages,variable=[],kind='flat',values=()))
                 continue
@@ -3580,12 +3582,11 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             if len(variable)>8:raise RunError(3,'calibration','more than eight simultaneous finite coverage interfaces')
             coordinates=lambda solution:tuple(solution['contributions']) if solution['contributions'] is not None else (solution['joint_contrast'],)
             if basis['mode']=='visible-contribution':
-                domain_key=(key,tuple(variable),tuple(0 if i in variable else c for i,c in enumerate(coverages)))
-                if domain_key not in domain_cache:
+                if basis_key not in domain_cache:
                     endpoints=tuple(_paint_endpoints(active,coverages,variable))
                     vertices=[coordinates(solve_visible_contributions(endpoint,basis)) for endpoint in endpoints]
-                    domain_cache[domain_key]=(contribution_domain(vertices),_hard_shadow_box_domain(active,endpoints))
-                domain,rounded_box=domain_cache[domain_key]
+                    domain_cache[basis_key]=(contribution_domain(vertices),_hard_shadow_box_domain(active,endpoints))
+                domain,rounded_box=domain_cache[basis_key]
                 if rounded_box is None:
                     inside=in_contribution_domain(values,domain,basis['quantization_bounds'])
                 else:
@@ -3597,12 +3598,11 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 if not inside:
                     domain_failures.append(side)
             if basis['mode']=='joint-collinear':
-                domain_key=('collinear',key,tuple(variable),tuple(0 if i in variable else c for i,c in enumerate(coverages)))
-                if domain_key not in domain_cache:
+                if basis_key not in domain_cache:
                     endpoints=[solve_visible_contributions(endpoint,basis)['joint_contrast']
                                for endpoint in _paint_endpoints(active,coverages,variable)]
-                    domain_cache[domain_key]=(min(endpoints),max(endpoints))
-                low,high=domain_cache[domain_key]
+                    domain_cache[basis_key]=(min(endpoints),max(endpoints))
+                low,high=domain_cache[basis_key]
                 eps=solve_visible_contributions(tuple(v/255 for v in observed),basis)['quantization_bound']
                 if not low-eps<=values[0]<=high+eps:
                     collinear_domain_failures.append(side)
@@ -3626,7 +3626,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                     else:
                         fail('visual','shadow over chip differs from independent replay',
                              side=side,pixel=point,expected=chip[1],actual=observed)
-                elif (not _matches_soft_shadow_rgb(active,coverages,variable,observed,predicted) and
+                elif (not _matches_soft_shadow_rgb(active,coverages,variable,observed) and
                         not _matches_isolated_shadow_rgb(active,coverages,variable,observed,x,y) and
                         not (side==1 and flat_black_rgb8 and dpr==1.5 and
                              _native_d3d12_white_shadow_matches(active,variable,observed,x,y))):
