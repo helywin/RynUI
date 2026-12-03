@@ -1,6 +1,6 @@
 # Tasks
 
-规划已进入 apply；完成状态仅以各项实现与自动验证为准。每阶段通过相应自动验证后可独立 Conventional Commit；不能以采集成功、source review 或本规划通过来勾选。阶段 5 的真实三例 pilot 必须先于阶段 6–9 的全量扩展，遇到真实 native 差异先修复并按同参考复跑，不能放宽 oracle。平台通用任务只在一个受支持平台记录一次；Linux 和 Windows 集成项分别完成、分别提交。
+完成状态以实现与自动验证为准。阶段 5 的真实三例 pilot 先于阶段 6–9 的全量扩展。将实际差异按证据确认的底层原因合批修复，先验证代表性正负例，再集中运行受影响的生产调用路径和阶段验收。复跑使用固定 Ant Design 参考、校准阈值与覆盖集合。每阶段按仓库规则提交，平台通用证据记录一次，Linux 和 Windows 集成项分别完成并提交。
 
 下列为待实现命令/target，详细 CLI/schema/退出码见 design。`PYTEST` 指 `python -B -m unittest discover -s tests -p 'demo_differential_*_tests.py'`，允许按文件缩小到本阶段。`CORE` 指正式 `linux-gcc-headless` 或 `windows-msvc-headless` 配置，构建相关 `rynui_demo_differential_tests` 等 target，Debug/Release 定向运行 `ctest --preset <headless-build-preset> --no-tests=error -R '^rynui\.demo_differential_'`。实际所用 OS/preset 必须写入短结论。每阶段文档运行 `openspec doctor --json`、`openspec validate --all --strict --no-interactive`、`git diff --check`；C++/HLSL 修改另运行 clang-format 22.x 的 `python scripts/format-code.py --check`。不为本 change 重跑无关 105/106 平台余项或全部 CTest。
 
@@ -47,13 +47,15 @@
 
 ## 6. 平台通用：完整视觉层与自动校准
 
+对布局、字形及渲染合成的共享修复，通过不同受影响组件的正常入口验证。有真实独立对照的栅格差异按实测来源及环境判定，未证明的差异保留失败。组件特有配置继续由公开 Props、Theme 或 Component Token 表达。
+
 - [ ] 6.1 完成布局/spacing/alignment/clip/overflow、长样例 tiles 覆盖和 window-layer popup ROI；通过缺 tile、错误裁图、自报过小 bounds、边缘外漏与错误刚性原点的正负控制，禁止图像缩放配准。
 - [ ] 6.2 完成实际文本/font face/run/line/baseline、Icon identity 与局部墨迹/轮廓比较；用 Latin/CJK/bidi/ligature/选区确定性输入测试检出缺字、错字体、裁字和图标实际漏绘，不能只检查 metadata。
 - [ ] 6.3 完成平坦颜色/边框/圆角/gradient/阴影/alpha 分层指标及显式 SDR/channel/color profile；用双背景透明校准、错通道/色域/硬断点/重复 alpha 负例验证，不能用 SSIM 或全图均值单独通过。
 - [ ] 6.4 实现 pinned-font 与 system-font profile、font hash/face/fallback 检查；测试缺字/意外 fallback/系统字体错配失败，保留旧 page acceptance 的 system_fonts 合同与普通 Gallery 默认字体行为。
 - [ ] 6.5 实现重复正控制、留出 corpus、最小负控制与 hard cap 的自动校准；通过 1/1.25/1.5/2 的数学输入、噪声过大不可分离、阈值自动放宽和过量 mask 负例，校准失败不能出 pass。
 - [ ] 6.6 补齐真实 fault corpus：颜色、圆角、裁切、正式图标缺失、错字体/字号、clip/alpha，连同第 4 阶段故障明确所需检出层；通过单元/meta 协议测试，实际 GPU 红绿留在对应平台项验收。
-- [ ] 6.7 写比较算法/度量单位/阈值来源/字体与色域边界文档，运行该阶段 PYTEST 和 CORE 定向测试，记录硬上限与未校准环境，不将输入数学测试冒称平台 GPU 覆盖。
+- [ ] 6.7 记录比较算法、度量单位、阈值来源及硬上限、字体与色域边界。运行该阶段 PYTEST 和 CORE 定向测试，验证共享路径的代表性正负例及实际受影响的组件，记录未校准环境和平台 GPU 证据范围。
 
 ## 7. 平台通用：完整行为、时钟和生命周期
 
@@ -82,7 +84,7 @@
 - [ ] 9.1 完善 visual/layout/typography/token/state/input/logic/lifecycle/environment/reference drift 分类、首次分歧、source/Token 对应与完整 build/renderer/font/source 指纹；通过错误归类和 dirty-source 未重建等 report/provenance 负例。
 - [ ] 9.2 实现 `replay --failure --affected` 与 case 依赖闭包，保存旧失败及新 run；用组件/共享 Input/Theme/font/renderer、rename/delete/新增 case/未知路径测试精确或保守选择，缺失依赖不能静默漏测。
 - [ ] 9.3 实现独立 reference migration/lock 与 profile/meta 检查，拒绝用 native 输出更新 baseline；通过更换 Web source/fixture/expected 的漂移负例及同参考重跑测试。
-- [ ] 9.4 接入仓库 CI 的 targeted、pilot/meta 和显式 full shards、资源/超时预算与取消报告；通过 CI 配置/选择器测试证明未执行非绿、不强迫每次全 CTest/GUI、不创建用户定时任务，发布操作命令及 cold/warm 统计口径。
+- [ ] 9.4 接入仓库 CI 的 targeted、pilot/meta 和显式 full shards、资源/超时预算与取消报告。发布命令、冷/热分阶段统计和实测瓶颈。用 CI 配置/选择器测试验证影响集合及未执行结果，验证任何对照或比较复用均保持判定输入、覆盖和负例检出。
 
 ## 10. Linux：扩展后实际 GPU 自动验收
 

@@ -29,6 +29,8 @@ root 的交接澄清：main writer 也是 114/490，112 是旧 test 字面值；
 
 **Goals:** 让同一命令给出可复现的机器 pass/fail；每个失败都有确定的 case、检查点、证据和重跑范围；先证明小 pilot 真能抓住故障，再扩展。覆盖集合与实际二进制相互校验，数据源不靠 Agent 每次重新判断。
 
+用锁定的 Ant Design 参考和已校准阈值验证 RynUI 的可观察视觉与交互合同。共享机制的真实差异优先在产生问题的通用层修复，并由实际受影响的消费者共同验证。
+
 **Non-Goals:** 不承诺任意 HTML 与 native 完全等价，不比较官网文档壳，不让截图感知模型充当裁判；不改变正式组件视觉入口、生产 Core 依赖、帧泵或上传框架；不把合成 IME/DOM 事件写成系统 IME/AT/实际桌面呈现验证。
 
 ## Decisions
@@ -263,13 +265,19 @@ provenance 包括 source HEAD、working diff hash、相关 source/generated/lock
 
 report 保存首次分歧 step、最小失败 ROI 和上下文、两侧 observed/expected、阈值、原始 trace与归一化 trace、声明的 repro argv；`replay --failure ... --affected` 固定旧 case/参考/profile，检测新二进制/adapter/source，自动选择失败集加依赖闭包并生成全新 run。若 fixture/oracle 本身被改，标为测试定义迁移，必须连同旧合同回归与 meta tests，不能伪称同条件修复成功。
 
-正常修复由 Sol 根据报告定位/改代码/复跑，机器结果才决定通过。普通问题不等待 root 派设计 review；确有未解决机制、数值或架构冲突时再由 root 决定 NEW Astra 工作。reference migration 是独立命令/提交，禁止 `--update-snapshots-from-native` 或 native fail 自动重建 expected；更新参考版本须更新 source lock、映射、profile/meta tests 以及受影响范围，不与普通修复混合。
+从首次分歧比较两端实际输入、布局与字体、绘制几何与提交顺序、读回编码及回执，定位最早能被独立正负例证实的环节。将同一根因在不同分块、检查点和组件中的诊断合在一个修复批次。框架问题在已有的布局、字形、场景、renderer 或输入机制内修复，遵守公开 Props、Theme、Component Token 与平台合同。组件局部改动需要能证明原因属于该组件自己的合同。
+
+比较器的问题在公共证据链修复。材料、图层、颜色、坐标、字形与顺序来自实际观测，栅格及读回差异由适用环境中的独立对照证明。固定测试数据继续作为回归输入，用例身份仅用于选择和报告。每项归一化仍须通过位移、缺失、错误叠加或相应最小故障的负例。证据不足的差异保留失败及复现。
+
+参考迁移走独立命令和提交，更新来源锁、映射、profile/meta tests 与受影响范围。普通修复使用原参考、校准阈值和覆盖要求。
 
 ### 14. 选择策略、CI、预算与平台分离
 
 每个 case 依赖记录 source function/public headers、组件实现、Theme domains、font/renderer/input 家族和 adapter/oracle/profile。`--changed-files` 来自明确基线到目标 revision 的差量与 working changes；不 fetch/rebase，不猜未提供的旧基线。普通组件改动选依赖 case 与复合消费者；Input/Focus/Popup/Theme/font/renderer 选家族全适用集和跨组件哨兵；schema/comparator/source lock/unknown shared change 选全适用集合。选择器本身 meta tests 覆盖依赖漏边、rename/delete、新 case、same-count 换身份、未知路径保守扩大。
 
-频率：每次局部修改先 targeted，PR/集成 CI 跑 pilot+机制负例+影响集；显式 full job/既有发布 CI 跑当前完整 baseline 集合和从零 cache 构建。可以为仓库已有 CI 设计周期间隔，但本 change 不创建用户调度器、监控或定时任务，也不在每小修后跑全 CTest/GUI 矩阵。每个阶段独立验证/提交，最后收口只汇总已完成平台结果。
+先用完整取证的一组代表性正负例定位共享原因。修复后一次验证相关回归和依赖闭包，有多个受影响组件时覆盖不同组件的生产调用路径。阶段或集成 CI 运行 pilot、机制负例和影响集，显式 full job 与既有发布 CI 验证完整适用集合和从零 cache 构建。定期运行仅使用仓库已有 CI。每阶段独立验证并提交，最终汇总实际完成的平台结果。
+
+用冷、热运行的分阶段耗时定位重复开销，优先复用具有相同来源、环境和判定输入的独立对照或纯比较结果。复用前校验影响判定的全部输入，仍逐次验证动作、覆盖、采集与绑定。用同一实际输入核对优化前后 verdict、诊断、覆盖和负例检出。
 
 预算是实现起始约束，后续实测填写，不冒称性能已达标：单 native GPU worker、单 browser worker，比较器最多 2 CPU jobs；冷准备预算 10 分钟，warm pilot 目标 5 分钟内、targeted 10 分钟内、full shard 30 分钟；单 case 默认 30 秒/最多 120 秒、动作最多 4096/检查点最多 256（都是防失控上限，可显式审计扩展，**不是 inventory 总量上限**）。超时/磁盘预算耗尽记录余下 not-run 并非零；禁止截掉 case 让 CI 变绿。报告 wall/CPU、峰值 RSS、artifact bytes、各阶段耗时和 cache hit，冷/热分别统计，单次诊断重跑不能覆盖首次失败。
 
@@ -281,7 +289,7 @@ Linux：正式 `linux-gcc`/`linux-gcc-release`、Ninja Multi-Config、实际 Vul
 
 109 新机制主要位于新 `tools/demo_differential/`、`tools/demo_reference_web/`、`tests/fixtures/demo-differential/` 和小型 Gallery 内部 adapter 文件；主协调者只协调接口/提交顺序，Sol 实施。`gallery_pages_runtime.cpp`、`token_gallery_definition.cpp`、`gallery_test_inventory.cpp`、CMake 登记、目录/Theme 由当前 owner 先冻结相关改动；109 只作最小 include/call/参数 hook，不整体搬移旧 acceptance 巨函数或批量重写样例。
 
-Progress 数值分支可贡献明确冻结的独立 oracle/negative case，109 不读取或改写其未冻结 source、cap 实现或故障产物。Listy/Table 与 Other 的新样例由实际 writer 自动进入缺口报告，不能为了维持旧 count 删除。实施者交付记录 base SHA、精确增量身份/顺序、局部命令结果与未测边界；本设计分支只做本地 Conventional Commit，无 upstream、push、fetch、rebase、reset、PR 或 archive。
+Progress 数值分支可贡献明确冻结的独立 oracle/negative case，109 不读取或改写其未冻结 source、cap 实现或故障产物。Listy/Table 与 Other 的新样例由实际 writer 自动进入缺口报告，不能为了维持旧 count 删除。实施者记录 base SHA、精确增量身份与顺序、自动验证结果和证据边界，并按仓库规则逐阶段提交、同步和核对远端。
 
 ## Risks / Trade-offs
 
