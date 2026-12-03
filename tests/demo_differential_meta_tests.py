@@ -465,7 +465,6 @@ class MetaTests(unittest.TestCase):
 
     def test_cli_dispatches_real_meta_and_acceptance_only_fault_option(self):
         import run_demo_differential as cli
-        from demo_differential import calibration
         arguments = ['tools/run_demo_differential.py', 'meta-test', '--suite', 'pilot',
                      '--binary', 'unit-binary', '--preset', 'windows-msvc-release',
                      '--profile-file', 'unit-profile', '--output', str(self.directory / 'cli')]
@@ -475,10 +474,9 @@ class MetaTests(unittest.TestCase):
             self.assertEqual(meta.call_args.args[0]['suite'], 'pilot')
         arguments[1] = 'run'
         arguments += ['--fault', 'duplicate-callback']
-        with patch.object(sys, 'argv', arguments), patch.object(cli, 'run', return_value=1) as ordinary, \
-                patch.object(calibration, 'preflight_profile', side_effect=lambda options: options) as preflight:
+        with patch.object(sys, 'argv', arguments), patch.object(cli, 'run', return_value=1) as ordinary:
             self.assertEqual(cli.main(), 1)
-            self.assertEqual(preflight.call_args.args[0]['profile_file'], Path('unit-profile'))
+            self.assertEqual(ordinary.call_args.args[0]['profile_file'], Path('unit-profile'))
             self.assertEqual(ordinary.call_args.args[0]['fault'], 'duplicate-callback')
         arguments[-1] = 'invented-hook'
         with patch.object(sys, 'argv', arguments), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
