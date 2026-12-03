@@ -3523,6 +3523,12 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 if value==0 and not transition:continue
                 active.append(row);coverages.append(value)
                 if transition:variable.append(len(active)-1)
+            if shape_witnesses is not None:
+                # A fixed edge can have a measured fractional coverage even
+                # when a different layer still requires an inverse solution.
+                for position,row in enumerate(active):
+                    if coverages[position]==1 and 'locked_edge_witness' in row and position not in variable:
+                        coverages[position]=locked_edge_value(row,point,dpr,coverages[position])
             # A white interface over provably white lower content has no visible
             # degree of freedom. Keep its source identity, geometry and order;
             # do not let it create a fictitious second coverage unknown.
@@ -3534,10 +3540,6 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             variable=[position for position in variable if not any(i not in variable and coverages[i]==1 and
                 active[i]['alpha']*active[i]['opacity']==1 and (active[i]['groups']==active[position]['groups'] or
                     opaque_pixel_fill(active[i],coverages[i],x,y,dpr)) for i in range(position+1,len(active)))]
-            if not variable and shape_witnesses is not None:
-                # Correct known material predictions only. Variable interfaces
-                # continue through the same independently calibrated inverse.
-                coverages=[locked_edge_value(row,point,dpr,value) for row,value in zip(active,coverages)]
             predicted=_composite_point(active,coverages)
             observed=tuple(crops[side][index*4:index*4+3])
             if not variable:

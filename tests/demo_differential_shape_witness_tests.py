@@ -28,6 +28,19 @@ def native_outline():
 
 
 class RoundedWitnessTests(unittest.TestCase):
+    def test_mask_limit_counts_the_physical_mask_and_its_guard(self):
+        native = native_outline()
+        native['bounds'] = dict(native['bounds'],width=338)
+        web = dict(native,kind='border',side='web',bounds=dict(x=0,y=132,width=340,height=32),
+                   widths=(1,)*4,radii=(6,)*4)
+        native_spec,native_shift = shape_request(native,1.5)
+        web_spec,web_shift = shape_request(web,1.5)
+        self.assertEqual(native_spec[1:],web_spec[1:])
+        self.assertEqual(native_shift,web_shift)
+        self.assertEqual(native_spec[3],507)
+        self.assertIsNone(shape_request(dict(web,bounds=dict(web['bounds'],width=341)),1.5))
+        self.assertIsNone(shape_request(dict(native,bounds=dict(native['bounds'],width=339)),1.5))
+
     def test_isolated_black_shadows_require_actual_clip_order_and_exact_rgb(self):
         bounds = dict(x=0, y=1460, width=340, height=204)
         measured = [dict(offset=[0, 9], spread=8), dict(offset=[0, 6], spread=0)]

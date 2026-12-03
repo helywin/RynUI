@@ -47,12 +47,18 @@ def shape_request(row, dpr):
     # The physical source has to survive normalization without a phase change.
     if not all(value * 4 == round(value * 4) for value in (x, y, w, h, radius, width, offset)):
         return None
-    pad = math.ceil(width + offset) + 2
-    if max(w, h) + 2 * pad + 2 > 512 or width + offset > 32 or radius > 256:
-        return None
+    outset = width + offset
+    pad = math.ceil(outset) + 2
     dx, dy = math.floor(x) - pad, math.floor(y) - pad
+    px, py = x - dx, y - dy
+    # The rasterizer caps the drawn mask with its one-pixel guard.
+    # Normalization padding is outside that mask.
+    if (outset > 32 or radius > 256 or px + w > 512 or py + h > 512 or
+            any(math.ceil(start + span + outset + 1) - math.floor(start - outset - 1) > 512
+                for start, span in ((px,w),(py,h)))):
+        return None
     dark = sum(component * weight for component, weight in zip(row['color'], (.2126, .7152, .0722))) < .5
-    return (kind, x - dx, y - dy, w, h, radius, width, offset, dark), (dx, dy)
+    return (kind, px, py, w, h, radius, width, offset, dark), (dx, dy)
 
 
 def edge_samples(entry):
