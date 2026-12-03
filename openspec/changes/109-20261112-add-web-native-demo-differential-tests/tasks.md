@@ -42,7 +42,7 @@
 ## 5. Linux：最先完成真实三例 pilot
 
 - [x] 5.1 使用正式 linux-gcc-release 构建 Gallery，在私有 Wayland/DBus、隐藏窗口/Vulkan 与独立 headless browser 上运行 `run --suite pilot --reference locked`；三例必须得到完整同语义动作/几何/状态/trace/实际 GPU 图及机器 verdict，记录 compositor/GPU/font/scale 指纹与 desktop_fallback=false。
-- [ ] 5.2 运行 `meta-test --suite pilot`，证明真实 padding 故障和真实逻辑故障各自非零且分类正确，去故障后同命令三例全绿；当前 native 正常路径若存在差异，修复相应实现并保留修复前后证据，不改官方 baseline 消红。
+- [x] 5.2 运行 `meta-test --suite pilot`，证明真实 padding 故障和真实逻辑故障各自非零且分类正确，去故障后同命令三例全绿；当前 native 正常路径若存在差异，修复相应实现并保留修复前后证据，不改官方 baseline 消红。
 - [ ] 5.3 对 pilot 自动测空采集、错版本、漏 case、crash、跳过动作与宽松 mask；确认报告非零、进程树/私有 socket 清理、无桌面输入，记录简短 Linux pilot 结果和实际 cold/warm 耗时，原始文件仅 out。
 
 ## 6. 平台通用：完整视觉层与自动校准
