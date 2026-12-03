@@ -172,6 +172,11 @@ def run(options, definitions, *, adapters=None, comparator=None, coverage_docume
         binary = Path(options['binary']).resolve()
         if not binary.is_file() or not 1 <= options['timeout'] <= 180:
             raise ProtocolError('a built binary and timeout in 1..180 seconds are required')
+        if isinstance(adapters, RealAdapters) and comparator is None and options.get('profile_proof') is None:
+            from .calibration import preflight_profile
+            stage('preflight')
+            options = preflight_profile(options)
+            stage('select')
         binary_hash = runner_evidence.sha(binary)
         manifest = source_manifest(ROOT)
         actual = adapters.inventory(binary, directory / 'inventory.json')

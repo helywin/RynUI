@@ -74,8 +74,7 @@ def main():
                                'execution': 'not-run'} for case in select(pilots.definitions(), vars(args))], indent=2))
             return 0
         if args.command == 'run':
-            from demo_differential.calibration import preflight_profile
-            return run(preflight_profile(vars(args)), pilots.definitions())
+            return run(vars(args), pilots.definitions())
         if args.command == 'meta-test':
             result = run_pilot_meta(vars(args), pilots.definitions())
             print(json.dumps({'meta_report': str(result.report_path), 'exit_code': result.exit_code}))
@@ -99,8 +98,7 @@ def main():
                     raise ProtocolError('case/fixture/oracle changed; replay requires an explicit definition migration')
             options.update(cases=cases, output=args.output, binary=args.binary or options['binary'],
                            preset=args.preset or options['preset'], command='run')
-            from demo_differential.calibration import preflight_profile
-            return run(preflight_profile(options), definitions)
+            return run(options, definitions)
         output = output_path(args.output)
         if output.exists():
             raise ProtocolError('output already exists; use a fresh directory')

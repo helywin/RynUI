@@ -260,6 +260,20 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn('profile_proof', report['provenance']['options'])
         self.assertIs(self.options['profile_proof'], proof)
 
+    def test_real_run_records_invalid_profile_before_inventory_or_adapter_start(self):
+        profile = read(self.profile)
+        write_json(self.profile,dict(profile,schema_version=2))
+        cases = pilots.definitions()
+        with patch.object(runner.RealAdapters,'inventory') as inventory:
+            code = runner.run(self.options,cases)
+        inventory.assert_not_called()
+        report = validate('report',read(self.options['output'] / 'report.json'))
+        self.assertEqual((code,report['exit_code'],report['status']),(2,2,'error'))
+        self.assertEqual(report['selected'],[case['identity'] for case in cases])
+        self.assertTrue(all(case['verdict']=='not-run' for case in report['cases']))
+        self.assertEqual(report['errors'][0]['category'],'protocol')
+        self.assertIn('schema_version',report['errors'][0]['message'])
+
     def test_tile_reference_requires_its_original_sidecar_bytes(self):
         case = control_case()
         adapter = AdapterControl()
