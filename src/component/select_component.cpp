@@ -15,6 +15,7 @@
 #include "runtime/prop_connection.hpp"
 #include "theme/input_tokens.hpp"
 #include "theme/select_scrollbar_tokens.hpp"
+#include "theme/theme_algorithms.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1022,15 +1023,13 @@ void SelectComponentHost::update_theme(runtime::ComponentId id, bool geometry) {
     const float item_padding = map.size_xs * .5F;
     const float height =
         std::min(density.control_height - 2 * item_padding, density.control_height - 2 * input.border_width);
-    const bool dark = std::ranges::find(theme.algorithms(), ThemeAlgorithm::Dark) != theme.algorithms().end();
-    const auto ink = map.color_text_base;
+    const bool dark = uses_dark_palette(theme.algorithms());
+    const auto fills = neutral_fills(map.color_text_base, dark);
     const auto radius = size == ControlSize::Small   ? map.border_radius_small * .5F
                         : size == ControlSize::Large ? map.border_radius
                                                      : map.border_radius_small;
     TagTokenOverride chip;
-    chip.default_background = variant == InputVariant::Filled
-                                  ? alias.color_background_container
-                                  : Color{ink.red(), ink.green(), ink.blue(), dark ? .12F : .06F};
+    chip.default_background = variant == InputVariant::Filled ? alias.color_background_container : fills.secondary;
     chip.default_border =
         variant == InputVariant::Filled && !s->disabled ? alias.color_split : Color::rgba8(0, 0, 0, 0);
     chip.default_color = alias.color_text;

@@ -1,3 +1,4 @@
+#include "theme/input_tokens.hpp"
 #include "theme/theme_runtime.hpp"
 #include <iostream>
 #include <limits>
@@ -24,6 +25,24 @@ void defaults_and_inheritance() {
               root->snapshot().skeleton().metrics.title_height == 14 &&
               root->snapshot().skeleton().metrics.paragraph_margin_top == 20,
           "Skeleton dark/compact recipe failed");
+
+    *config = ThemeConfig{};
+    config->algorithms = {ThemeAlgorithm::Dark, ThemeAlgorithm::Default, ThemeAlgorithm::Compact};
+    root->update(*config);
+    const auto& light = root->snapshot();
+    const Color fill(0, 0, 0, .15F);
+    const Color secondary(0, 0, 0, .06F);
+    const Color tertiary(0, 0, 0, .04F);
+    check(light.map().color_text_base == Color::rgba8(0, 0, 0) &&
+              light.alias().color_background_container == Color::rgba8(255, 255, 255) &&
+              light.skeleton().colors.background == secondary && light.skeleton().colors.gradient_to == fill &&
+              light.skeleton().metrics.title_height == 14 && light.rate().colors.background == secondary &&
+              light.segmented().colors.hover_background == secondary &&
+              light.segmented().colors.active_background == fill &&
+              light.select().colors.option_active_background == tertiary &&
+              detail::derive_input_tokens(light).colors.filled_hover_background == secondary,
+          "Default must reset the palette before Compact across aliases and neutral fills");
+
     *config = ThemeConfig{};
     config->skeleton.tokens.background = Color::rgba8(10, 20, 30);
     config->skeleton.tokens.avatar_gap = dp(9);

@@ -1,4 +1,5 @@
 #include "theme/segmented_theme.hpp"
+#include "theme/theme_algorithms.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -6,15 +7,15 @@
 namespace ryn::detail {
 SegmentedThemeToken derive_segmented(const AntDesignDefaultSeed& seed, const ThemeMapToken& map,
                                      const ThemeAliasToken& alias, std::span<const ThemeAlgorithm> algorithms) {
-    const bool dark = std::find(algorithms.begin(), algorithms.end(), ThemeAlgorithm::Dark) != algorithms.end();
-    const auto base = map.color_text_base;
+    const bool dark = uses_dark_palette(algorithms);
+    const auto fills = neutral_fills(map.color_text_base, dark);
     SegmentedThemeToken t;
     // Locked 6.6.5 segmented/style/index.ts: prepareComponentToken and size recipes.
     t.colors = {dark ? Color::rgba8(0, 0, 0) : Color::rgba8(245, 245, 245),
                 alias.color_text_secondary,
                 alias.color_text,
-                Color(base.red(), base.green(), base.blue(), dark ? 0.12F : 0.06F),
-                Color(base.red(), base.green(), base.blue(), dark ? 0.18F : 0.15F),
+                fills.secondary,
+                fills.fill,
                 alias.color_text,
                 alias.color_background_elevated,
                 alias.color_text_disabled,

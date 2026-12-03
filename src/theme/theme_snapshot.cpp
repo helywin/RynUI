@@ -1,6 +1,7 @@
 #include <ryn/theme.hpp>
 #include "theme/input_tokens.hpp"
 #include "theme/semantic_background.hpp"
+#include "theme/theme_algorithms.hpp"
 #include "theme/segmented_theme.hpp"
 #include "theme/date_picker_theme.hpp"
 #include "theme/calendar_theme.hpp"
@@ -390,10 +391,6 @@ void apply_compact(ThemeMapToken& map, const AntDesignDefaultSeed& seed) {
     map.control_height_large = map.control_height * 1.25F;
 }
 
-[[nodiscard]] bool contains_dark(std::span<const ThemeAlgorithm> algorithms) {
-    return std::find(algorithms.begin(), algorithms.end(), ThemeAlgorithm::Dark) != algorithms.end();
-}
-
 [[nodiscard]] ThemeMapToken derive_map(const AntDesignDefaultSeed& seed, std::span<const ThemeAlgorithm> algorithms) {
     ThemeMapToken map = derive_default_map(seed);
     for (const ThemeAlgorithm algorithm : algorithms) {
@@ -416,7 +413,7 @@ void apply_compact(ThemeMapToken& map, const AntDesignDefaultSeed& seed) {
 
 [[nodiscard]] ThemeAliasToken derive_alias(const AntDesignDefaultSeed& seed, const ThemeMapToken& map,
                                            std::span<const ThemeAlgorithm> algorithms) {
-    const bool dark = contains_dark(algorithms);
+    const bool dark = detail::uses_dark_palette(algorithms);
     const auto& shadows = ant_design_default_shadows();
     ThemeAliasToken alias{
         .color_text = dark ? Color(1.0F, 1.0F, 1.0F, 0.85F) : Color(0.0F, 0.0F, 0.0F, 0.88F),
@@ -486,7 +483,8 @@ void apply_alias_override(ThemeAliasToken& alias, const AliasTokenOverride& over
                                                        const ThemeAliasToken& alias,
                                                        std::span<const ThemeAlgorithm> algorithms) {
     auto input = detail::derive_input_tokens(seed, map);
-    const bool dark = contains_dark(algorithms);
+    const bool dark = detail::uses_dark_palette(algorithms);
+    const auto fills = detail::neutral_fills(map.color_text_base, dark);
     const Color surface = Color::rgba8(20, 20, 20);
 
     struct Palette {
@@ -536,8 +534,8 @@ void apply_alias_override(ThemeAliasToken& alias, const AliasTokenOverride& over
         alias.color_text,
         error.active,
         warning.active,
-        Color(map.color_text_base.red(), map.color_text_base.green(), map.color_text_base.blue(), dark ? 0.08F : 0.04F),
-        Color(map.color_text_base.red(), map.color_text_base.green(), map.color_text_base.blue(), dark ? 0.12F : 0.06F),
+        fills.tertiary,
+        fills.secondary,
         error.background,
         dark ? mix(surface, palette_variant(seed.color_error, 1, false), 0.25F)
              : palette_variant(seed.color_error, 4, true),
@@ -621,7 +619,7 @@ InputTokenOverride mentions_input_override(const detail::InputTokenSet& input) {
 InputNumberThemeToken derive_input_number(const AntDesignDefaultSeed& seed, const ThemeMapToken& map,
                                           const ThemeAliasToken& alias, std::span<const ThemeAlgorithm> algorithms) {
     // Ant Design 6.6.5 components/input-number/style/token.ts.
-    const bool dark = contains_dark(algorithms);
+    const bool dark = detail::uses_dark_palette(algorithms);
     return {90,
             map.control_height_small - 2 * seed.line_width,
             map.font_size / 2,
@@ -1009,7 +1007,7 @@ void apply_divider_override(DividerThemeToken& token, const DividerTokenOverride
         .primary_shadow = shadows.button_primary,
         .danger_shadow = shadows.button_danger,
     };
-    const bool dark = contains_dark(algorithms);
+    const bool dark = detail::uses_dark_palette(algorithms);
     auto& variant = result.variants;
     const Color neutral = map.color_text_base;
     const auto alpha = [neutral](float value) {
@@ -1220,7 +1218,7 @@ RadioThemeToken derive_radio(const AntDesignDefaultSeed& seed, const ThemeMapTok
     token.button_background = alias.color_background_container;
     token.button_checked_background = alias.color_background_container;
     token.button_color = alias.color_text;
-    const bool dark = std::ranges::find(algorithms, ThemeAlgorithm::Dark) != algorithms.end();
+    const bool dark = detail::uses_dark_palette(algorithms);
     token.button_checked_background_disabled =
         Color(map.color_text_base.red(), map.color_text_base.green(), map.color_text_base.blue(), dark ? 0.18F : 0.15F);
     token.button_checked_color_disabled = alias.color_text_disabled;
@@ -1342,7 +1340,7 @@ void apply_radio_override(RadioThemeToken& token, const RadioTokenOverride& over
 
 SliderThemeToken derive_slider(const AntDesignDefaultSeed& seed, const ThemeMapToken& map, const ThemeAliasToken& alias,
                                std::span<const ThemeAlgorithm> algorithms) {
-    const bool dark = std::find(algorithms.begin(), algorithms.end(), ThemeAlgorithm::Dark) != algorithms.end();
+    const bool dark = detail::uses_dark_palette(algorithms);
     const auto with_alpha = [](Color value, float alpha) {
         return Color(value.red(), value.green(), value.blue(), alpha);
     };
@@ -1364,7 +1362,7 @@ SliderThemeToken derive_slider(const AntDesignDefaultSeed& seed, const ThemeMapT
 
 TooltipThemeToken derive_tooltip(const AntDesignDefaultSeed& seed, const ThemeMapToken& map,
                                  const ThemeAliasToken& alias, std::span<const ThemeAlgorithm> algorithms) {
-    const bool dark = std::find(algorithms.begin(), algorithms.end(), ThemeAlgorithm::Dark) != algorithms.end();
+    const bool dark = detail::uses_dark_palette(algorithms);
     if (seed.z_index_popup_base > std::numeric_limits<std::int32_t>::max() - 70) {
         throw std::invalid_argument("Tooltip z-index exceeds the supported integer range");
     }
@@ -1386,7 +1384,7 @@ TooltipThemeToken derive_tooltip(const AntDesignDefaultSeed& seed, const ThemeMa
 
 ModalThemeToken derive_modal(const AntDesignDefaultSeed& seed, const ThemeMapToken& map, const ThemeAliasToken& alias,
                              std::span<const ThemeAlgorithm> algorithms) {
-    const bool dark = contains_dark(algorithms);
+    const bool dark = detail::uses_dark_palette(algorithms);
     ModalThemeToken token;
     token.colors = {
         alias.color_background_elevated,
@@ -1621,7 +1619,7 @@ void apply_drawer_override(DrawerThemeToken& token, const DrawerTokenOverride& o
 TabsThemeToken derive_tabs(const AntDesignDefaultSeed& seed, const ThemeMapToken& map, const ThemeAliasToken& alias,
                            std::span<const ThemeAlgorithm> algorithms) {
     TabsThemeToken token;
-    const bool dark = contains_dark(algorithms);
+    const bool dark = detail::uses_dark_palette(algorithms);
     token.colors = {
         alias.color_text,
         map.color_primary,
@@ -1959,7 +1957,7 @@ CollapseThemeToken derive_collapse(const AntDesignDefaultSeed& seed, const Theme
                                    const ThemeAliasToken& alias, std::span<const ThemeAlgorithm> algorithms) {
     CollapseThemeToken t;
     t.colors = {Color(map.color_text_base.red(), map.color_text_base.green(), map.color_text_base.blue(),
-                      contains_dark(algorithms) ? 0.04F : 0.02F),
+                      detail::uses_dark_palette(algorithms) ? 0.04F : 0.02F),
                 alias.color_background_container,
                 alias.color_text,
                 alias.color_text,
@@ -2224,26 +2222,26 @@ void apply_card_override(CardThemeToken& token, const CardTokenOverride& o) {
 
 SelectThemeToken derive_select(const AntDesignDefaultSeed& seed, const ThemeMapToken& map, const ThemeAliasToken& alias,
                                std::span<const ThemeAlgorithm> algorithms) {
-    const bool dark = std::ranges::find(algorithms, ThemeAlgorithm::Dark) != algorithms.end();
+    const bool dark = detail::uses_dark_palette(algorithms);
+    const auto fills = detail::neutral_fills(map.color_text_base, dark);
     if (seed.z_index_popup_base > std::numeric_limits<std::int32_t>::max() - 50) {
         throw std::invalid_argument("Select z-index exceeds the supported integer range");
     }
     const auto primary_palette = button_palette(seed.color_primary, dark, alias.color_background_container);
     SelectThemeToken token;
-    token.colors = {
-        alias.color_background_elevated,
-        alias.color_text,
-        alias.color_text_disabled,
-        alias.color_text,
-        primary_palette.light,
-        Color(map.color_text_base.red(), map.color_text_base.green(), map.color_text_base.blue(), dark ? 0.08F : 0.04F),
-        alias.color_background_container,
-        Color::rgba8(0, 0, 0, 0),
-        map.color_primary_hover,
-        map.color_primary,
-        get_alpha_color(primary_palette.light, alias.color_background_container),
-        primary_palette.light_hover,
-        alias.color_background_container_disabled};
+    token.colors = {alias.color_background_elevated,
+                    alias.color_text,
+                    alias.color_text_disabled,
+                    alias.color_text,
+                    primary_palette.light,
+                    fills.tertiary,
+                    alias.color_background_container,
+                    Color::rgba8(0, 0, 0, 0),
+                    map.color_primary_hover,
+                    map.color_primary,
+                    get_alpha_color(primary_palette.light, alias.color_background_container),
+                    primary_palette.light_hover,
+                    alias.color_background_container_disabled};
     token.typography = {seed.font_family, map.font_size, map.font_size * map.line_height, 400, 600};
     token.metrics = {map.control_height,
                      map.size_small,
@@ -2851,7 +2849,7 @@ void apply_button_override(ButtonThemeToken& button, const ButtonTokenOverride& 
 TagThemeToken derive_tag(const AntDesignDefaultSeed& seed, const ThemeMapToken& map, const ThemeAliasToken& alias,
                          std::span<const ThemeAlgorithm> algorithms) {
     TagThemeToken token;
-    const bool dark = contains_dark(algorithms);
+    const bool dark = detail::uses_dark_palette(algorithms);
     auto& c = token.colors;
     c.normal = {mix(alias.color_background_container, map.color_text_base, dark ? 0.08F : 0.04F), alias.color_border,
                 alias.color_text};
@@ -2918,7 +2916,7 @@ AlertThemeToken derive_alert(const AntDesignDefaultSeed& seed, const ThemeMapTok
                              std::span<const ThemeAlgorithm> algorithms) {
     AlertThemeToken t;
     const auto palette = [&](Color base, Color icon) {
-        const bool dark = contains_dark(algorithms);
+        const bool dark = detail::uses_dark_palette(algorithms);
         return AlertPalette{dark ? mix(Color::rgba8(20, 20, 20), palette_variant(base, 2, false), .15F)
                                  : palette_variant(base, 5, true),
                             dark ? mix(Color::rgba8(20, 20, 20), palette_variant(base, 1, false), .65F)
@@ -3010,7 +3008,7 @@ ProgressThemeToken derive_progress(const AntDesignDefaultSeed& seed, const Theme
     ProgressThemeToken t;
     const auto base = map.color_text_base;
     t.colors = {map.color_info, map.color_success, map.color_error,
-                Color(base.red(), base.green(), base.blue(), contains_dark(algorithms) ? .12F : .06F),
+                Color(base.red(), base.green(), base.blue(), detail::uses_dark_palette(algorithms) ? .12F : .06F),
                 alias.color_text};
     t.metrics.font_family = seed.font_family;
     t.metrics.font_size = map.font_size;
@@ -4274,7 +4272,7 @@ Color detail::palette_lightest(Color primary) {
 
 Color detail::semantic_status_background(const ThemeSnapshot& theme, InputStatus status) {
     const auto base = status == InputStatus::Error ? theme.seed().color_error : theme.seed().color_warning;
-    const bool dark = std::ranges::find(theme.algorithms(), ThemeAlgorithm::Dark) != theme.algorithms().end();
+    const bool dark = detail::uses_dark_palette(theme.algorithms());
     return dark ? mix(Color::rgba8(20, 20, 20), palette_variant(base, 2, false), 0.15F)
                 : palette_variant(base, 5, true);
 }
@@ -6017,7 +6015,7 @@ ThemeSnapshot resolve_theme(const ThemeConfig& config, const ThemeSnapshot* pare
         config.algorithms.empty()) {
         table = parent->table();
     } else {
-        const bool dark = contains_dark(algorithms);
+        const bool dark = detail::uses_dark_palette(algorithms);
         const auto alter =
             mix(alias.color_background_container,
                 Color(map.color_text_base.red(), map.color_text_base.green(), map.color_text_base.blue(), 1),
@@ -6395,9 +6393,9 @@ ThemeSnapshot resolve_theme(const ThemeConfig& config, const ThemeSnapshot* pare
             auto component_seed = seed;
             apply_seed_override(component_seed, config.skeleton.seed);
             const auto component_map = derive_map(component_seed, algorithms);
-            *token = detail::derive_skeleton(component_seed, component_map);
+            *token = detail::derive_skeleton(component_seed, component_map, detail::uses_dark_palette(algorithms));
         } else {
-            *token = detail::derive_skeleton(seed, map);
+            *token = detail::derive_skeleton(seed, map, detail::uses_dark_palette(algorithms));
         }
         detail::apply_skeleton_override(*token, config.skeleton.tokens);
     }();
@@ -6518,7 +6516,7 @@ ThemeSnapshot resolve_theme(const ThemeConfig& config, const ThemeSnapshot* pare
         const bool inherit = parent && config.inherit && config.seed == SeedTokenOverride{} &&
                              config.alias == AliasTokenOverride{} && config.algorithms.empty() &&
                              !config.rate.algorithm;
-        const bool dark = std::ranges::find(algorithms, ThemeAlgorithm::Dark) != algorithms.end();
+        const bool dark = detail::uses_dark_palette(algorithms);
         if (inherit) {
             *token = parent->rate();
         } else if (config.rate.algorithm) {
@@ -6737,8 +6735,8 @@ ThemeSnapshot resolve_theme(const ThemeConfig& config, const ThemeSnapshot* pare
             }
             const auto component_map = derive_map(component_seed, algorithms);
             const auto a = derive_alias(component_seed, component_map, algorithms);
-            const auto body_background =
-                contains_dark(algorithms) ? component_map.color_background_base : Color::rgba8(245, 245, 245);
+            const auto body_background = detail::uses_dark_palette(algorithms) ? component_map.color_background_base
+                                                                               : Color::rgba8(245, 245, 245);
             token->colors = {body_background,
                              Color::rgba8(0, 21, 41),
                              a.color_text,

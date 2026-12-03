@@ -7,6 +7,7 @@
 #include "component/space_compact.hpp"
 #include "runtime/layout_style_adapter.hpp"
 #include "runtime/prop_connection.hpp"
+#include "theme/theme_algorithms.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1297,7 +1298,7 @@ void ButtonComponentHost::update_visuals(ButtonComponentState& state) {
     if (state.search_variant == InputVariant::Filled) {
         const auto& input = derive_input_tokens(theme);
         const auto neutral = theme.map().color_text_base;
-        const bool dark = std::ranges::find(theme.algorithms(), ThemeAlgorithm::Dark) != theme.algorithms().end();
+        const bool dark = uses_dark_palette(theme.algorithms());
         visual.background = !state.disabled && state.press.pressed()
                                 ? Color(neutral.red(), neutral.green(), neutral.blue(), dark ? 0.18F : 0.15F)
                             : !state.disabled && state.hovered ? input.colors.filled_hover_background

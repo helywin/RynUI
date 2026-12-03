@@ -1,4 +1,5 @@
 #include "theme/rate_theme.hpp"
+#include "theme/theme_algorithms.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -10,8 +11,7 @@ RateThemeToken derive_rate(const AntDesignDefaultSeed& seed, const ThemeMapToken
     RateThemeToken t;
     // Locked 6.6.5 yellow6: dark palette index 6 blends seed yellow with #141414 at .85.
     t.colors.star = dark ? Color::rgba8(216, 189, 20) : Color::rgba8(250, 219, 20);
-    t.colors.background =
-        Color(map.color_text_base.red(), map.color_text_base.green(), map.color_text_base.blue(), dark ? .12F : .06F);
+    t.colors.background = neutral_fills(map.color_text_base, dark).secondary;
     t.metrics = {map.control_height * .625F,
                  map.control_height_small * .625F,
                  map.control_height_large * .625F,

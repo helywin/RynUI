@@ -1,15 +1,15 @@
 #include "theme/skeleton_theme.hpp"
+#include "theme/theme_algorithms.hpp"
 #include <cmath>
 #include <stdexcept>
 
 namespace ryn::detail {
-SkeletonThemeToken derive_skeleton(const AntDesignDefaultSeed& seed, const ThemeMapToken& map) {
+SkeletonThemeToken derive_skeleton(const AntDesignDefaultSeed& seed, const ThemeMapToken& map, bool dark) {
     SkeletonThemeToken t;
     // Locked 6.6.5 Skeleton uses colorFillContent = colorFillSecondary.
-    const auto base = map.color_text_base;
-    const bool dark = base.red() + base.green() + base.blue() > 1.5F;
-    t.colors.background = Color(base.red(), base.green(), base.blue(), dark ? .12F : .06F);
-    t.colors.gradient_to = Color(base.red(), base.green(), base.blue(), dark ? .18F : .15F);
+    const auto fills = neutral_fills(map.color_text_base, dark);
+    t.colors.background = fills.secondary;
+    t.colors.gradient_to = fills.fill;
     t.colors.image = Color::rgba8(191, 191, 191);
     auto& m = t.metrics;
     m.title_height = map.control_height / 2;

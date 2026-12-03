@@ -1,4 +1,5 @@
 #include "theme/descriptions_theme.hpp"
+#include "theme/theme_algorithms.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -10,7 +11,7 @@ DescriptionsThemeToken derive_descriptions(const AntDesignDefaultSeed& seed, con
     DescriptionsThemeToken token;
     const auto base = map.color_text_base;
     // Locked 6.6.5 descriptions/style/index.ts prepareComponentToken and size recipes.
-    const bool dark = std::ranges::find(algorithms, ThemeAlgorithm::Dark) != algorithms.end();
+    const bool dark = uses_dark_palette(algorithms);
     token.colors = {Color(base.red(), base.green(), base.blue(), dark ? .04F : .02F),
                     Color(base.red(), base.green(), base.blue(), .45F),
                     alias.color_text_secondary,
