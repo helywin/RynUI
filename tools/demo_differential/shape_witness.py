@@ -561,8 +561,8 @@ class ShapeWitnesses:
                     self._shadow_batch([filled])
                 return self.shadow_groups[filled],width,height,shift
 
-            def native_surface():
-                return readback((255,)*3,include_caster=True)
+            def native_surface(backdrop=(255,)*3):
+                return readback(backdrop,include_caster=True)
 
             physical = tuple(round(bounds[key]*dpr) for key in ('x','y','width','height'))
             surface = (len(native)+1,web_surface,native_surface,physical,round(radius*dpr),clear_bottom,code_limit)

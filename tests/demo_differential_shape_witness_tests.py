@@ -1314,6 +1314,29 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         sides[0]['active'][0] = dict(white,color=(0,)*3,alpha=.06)
         self.assertIsNone(_encoded_d3d12_popup_corner(sides,observed,*origin))
 
+        tinted = bytes((235,235,235,255)),1,1,origin
+
+        def read_native(backdrop=(255,)*3):
+            self.assertIn(backdrop,((255,)*3,(240,)*3))
+            return native if backdrop==(255,)*3 else tinted
+
+        group = (4,lambda: browser,read_native,(0,0,30,20),6,6,2)
+        box = dict(x=0,y=0,width=30,height=20)
+        shadow['d3d12_popup_surface'] = group
+        fill.update(d3d12_popup_surface=group,clips=[],locked_edge_witness=({origin:15/255},(0,0)))
+        backing = dict(white,bounds=box,radii=0,clips=[])
+        tint = dict(backing,color=(0,)*3,alpha=.06)
+        sides = [dict(active=[backing,tint,shadow,fill],coverages=[1,1,.2,.3],variable=[2,3]),
+                 dict(active=[backing,tint.copy(),shadow],coverages=[1,1,.2],variable=[2])]
+        observed = (236,)*3,(235,)*3
+        self.assertEqual(_encoded_d3d12_popup_corner(sides,observed,*origin),observed[0])
+        self.assertIsNone(_encoded_d3d12_popup_corner(sides,(observed[0],(255,)*3),*origin))
+        fill['locked_edge_witness'] = ({},(0,0))
+        self.assertIsNone(_encoded_d3d12_popup_corner(sides,observed,*origin))
+        fill['locked_edge_witness'] = ({origin:15/255},(0,0))
+        sides[1]['active'][1]['alpha'] = .05
+        self.assertIsNone(_encoded_d3d12_popup_corner(sides,observed,*origin))
+
     def test_d3d12_uses_shared_halo_proof_only_above_the_actual_focus_box(self):
         from demo_differential.comparison import _encoded_d3d12_halo_shadow
 

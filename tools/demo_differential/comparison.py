@@ -1715,14 +1715,36 @@ def _encoded_d3d12_popup_corner(sides, observed, x, y):
     dy = min(y-top,top+height-y-1)
     if not (0<=dx<radius and 0<=dy<radius and y+2<=clear_bottom):
         return None
-    if any(not _white_backdrop_prefix(side['active'],side['coverages'],side['variable'],first,x,y)
+    ink = _shadow_alpha_at(read_web(),x,y)
+    if ink is None:
+        return None
+    if all(_white_backdrop_prefix(side['active'],side['coverages'],side['variable'],first,x,y)
            for side,(first,_) in zip(sides,suffixes,strict=True)):
+        if (255-ink,)*3!=observed[0] or not neutral_shadow_contribution_matches(ink,observed[1],code_limit):
+            return None
+        return observed[0] if _opaque_shadow_pixel(read_native(),x,y)==observed[1] else None
+
+    prefixes = [dict(active=side['active'][:first],coverages=side['coverages'][:first])
+                for side,(first,_) in zip(sides,suffixes,strict=True)]
+    matte = _d3d12_black_fill_colors(prefixes,x,y,1)
+    fill = sides[0]['active'][-1]
+    if matte is None or not (witness := fill.get('locked_edge_witness')):
         return None
-    alpha = _shadow_alpha_at(read_web(),x,y)
-    if (alpha is None or (255-alpha,)*3!=observed[0] or
-            not neutral_shadow_contribution_matches(alpha, observed[1], code_limit)):
+    edge,(edge_x,edge_y) = witness
+    coverage = edge.get((x-edge_x,y-edge_y))
+    if coverage is None or any(not _covers_pixel(clip,x,y,1.5) for clip in fill['clips']):
         return None
-    return observed[0] if _opaque_shadow_pixel(read_native(),x,y)==observed[1] else None
+    web_matte,native_matte,_ = matte
+    # The mask records alpha minus premultiplied white. The independent
+    # fill edge supplies the white channel and completes the source alpha.
+    white = round(coverage*255)
+    if white+ink>255 or (white+web_matte*(256-white-ink)//256,)*3!=observed[0]:
+        return None
+    reference = _opaque_shadow_pixel(read_native(),x,y)
+    if reference is None or not neutral_shadow_contribution_matches(ink,reference,code_limit):
+        return None
+    tinted = _opaque_shadow_pixel(read_native((native_matte,)*3),x,y)
+    return observed[0] if tinted==observed[1] else None
 
 
 def _web_opaque_shadow_codes(codes, alphas):
@@ -2076,20 +2098,21 @@ def _black_transmission_rgb8(alpha, coverage):
     return math.floor(255-alpha*coverage+.5)
 
 
-def _encoded_d3d12_black_fills(sides,observed,x,y):
-    if observed[0]==observed[1] or any(len(side['active'])<3 for side in sides):
+def _d3d12_black_fill_colors(sides,x,y,count):
+    if any(len(side['active'])<=count for side in sides):
         return None
     dpr = 1.5
+    backing_index = -count-1
     for side in sides:
-        backing = side['active'][-3]
+        backing = side['active'][backing_index]
         if backing['color']!=(1,)*3 or not opaque_pixel_fill(
-                backing,side['coverages'][-3],x,y,dpr,rounded_core=True):
+                backing,side['coverages'][backing_index],x,y,dpr,rounded_core=True):
             return None
     from .glyph_witness import black_a8_ink
 
     web = native = 255
     partial = False
-    for pair in zip(*(side['active'][-2:] for side in sides),strict=True):
+    for pair in zip(*(side['active'][-count:] for side in sides),strict=True):
         reference, submitted = pair
         alpha = reference['alpha']
         if (not 0<alpha<1 or struct.pack('<f',alpha)!=struct.pack('<f',submitted['alpha']) or
@@ -2106,6 +2129,13 @@ def _encoded_d3d12_black_fills(sides,observed,x,y):
         web = web*(256-black_a8_ink(coverage,alpha))//256
         transmission = _black_transmission_rgb8(submitted['alpha'],coverage)
         native = (native*transmission+127)//255
+    return web,native,partial
+
+
+def _encoded_d3d12_black_fills(sides,observed,x,y):
+    if observed[0]==observed[1] or (colors := _d3d12_black_fill_colors(sides,x,y,2)) is None:
+        return None
+    web,native,partial = colors
     return observed[0] if partial and observed==((web,)*3,(native,)*3) else None
 
 
