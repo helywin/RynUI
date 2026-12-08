@@ -104,7 +104,7 @@
 - [ ] 11.3 在上述 Windows 真实路径完成全部 visual/logic faults 的红绿与错版本/漏图/漏动作/crash/timeout/宽 mask 负例，确认不弹桌面错误框、不移动物理光标、子进程清理和非零失败传播。
 - [ ] 11.4 验证 Windows cold-cache 准备、targeted/replay 与受影响旧 page 入口，独立写简短 Windows 结果及预算；不重复要求平台通用逻辑 CTest，也不把 105/106 的旧平台余项强塞进每次 109 回归。
 
-首次恢复后的实采、失败与边框根因回放见 [Windows pilot](evidence/292-windows-pilot-outline-replay.md)。
+首次恢复后的实采、失败与边框根因回放见 [Windows pilot](evidence/292-windows-pilot-outline-replay.md)。正式复跑与普通系统字体合同见 [Windows 后审查回归](evidence/299-windows-pilot-and-system-font-entry.md)。
 
 ## 12. 平台通用：最终一致性与边界文档
 

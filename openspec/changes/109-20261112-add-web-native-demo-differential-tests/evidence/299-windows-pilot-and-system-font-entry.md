@@ -1,0 +1,6 @@
+# Windows 锁定配对复跑与普通系统字体入口
+
+- `2545b31d` 使用 `windows-msvc-release`、锁定覆盖渲染、D3D12/DXIL、Chromium 141、DPR 1.5 和七件锁定字体。独立校准生成 16 个指标；`rynui.demo_differential_native_observation` 与 `rynui.effect_paint_d3d12_hidden` 2/2 通过。
+- `run --suite pilot --reference locked` 执行并完成三例，Button 和 Input 通过。Select 保留 668 条诊断，其中视觉 611 条、文字 57 条，计数包含分块。整体退出码 1。总耗时 2146.682 秒，其中 preflight 467.373 秒、执行 290.046 秒、比较 1281.066 秒。此提交早于宽阴影渲染修复和 RGB8 弱覆盖修复。
+- 同一构建使用 `tools/run_gallery_page_acceptance.py` 的普通系统字体入口复跑 Button、Input、Select，3/3 通过，完成 89 项检查和 46 次帧提交，确认系统字体、宿主输入区域与光标同步，无桌面回退。
+- 三例另以系统字体路径采集 17 个检查点。留存的实际文字选择包括 Segoe UI Variable face 0 和 Microsoft YaHei UI collection face 1，均来自系统文件并经 FreeType 光栅化。系统字体的 Web 侧精确匹配、独立校准、OS IME 与辅助技术保持待验证。
