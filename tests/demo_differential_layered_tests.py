@@ -738,6 +738,39 @@ class LayeredTests(unittest.TestCase):
         web['web_glyph_alternates']=((other,0,0),)
         self.assertIsNone(_tinted_raster_ink_codes(sides,priors,(.5,.5),1,'directwrite-3x1'))
 
+    def test_translucent_fill_replays_two_bound_glyph_writes_in_order(self):
+        from demo_differential.comparison import _encoded_d3d12_overlapping_tinted_ink
+
+        phase = dict(font=dict(sha256='font',face_index=0,logical_pixel_size=14),display_scale=1.5,
+                     phase=0,padding=0,bearing_x=0,bearing_y=0,coverage_width=1,coverage_height=1)
+        opaque = dict(kind='fill',color=(1,)*3,alpha=1,opacity=1,bounds=box(0,0,40,32),radii=4,clips=[],groups=[])
+        tint = dict(opaque,color=(0,)*3,alpha=.04)
+        x,y = 10,20
+        web,native = [],[]
+        masks = {}
+        for letter,coverage in (('r',25),('y',19)):
+            mask = GlyphWitness(0,0,1,1,bytes([coverage]))
+            masks[mask_identity(letter,phase)] = mask
+            ink = dict(tint,kind='glyph',alpha=.88,bounds=box(x/1.5,y/1.5,1,1))
+            web.append(dict(ink,web_glyph_mask=(mask,x,y),outline_source=dict(actual_font_sha256='font',content=letter)))
+            native.append(dict(ink,source=dict(actual=dict(coverage_transfer=1)),
+                               glyph_source=(dict(content=letter),dict(atlas_source=phase,byte_begin=0,byte_end=1))))
+        sides = [dict(active=[opaque,tint,*inks],variable=[2,3],coverages=[1]*4) for inks in (web,native)]
+        priors = dict(scenario_masks=('directwrite-3x1',masks))
+        observed = (211,)*3,(213,)*3
+
+        def compare(actual=observed):
+            return _encoded_d3d12_overlapping_tinted_ink(sides,actual,priors,x,y,1.5)
+
+        self.assertEqual(compare(),observed[0])
+        self.assertIsNone(compare(((225,)*3,observed[1])))
+        self.assertIsNone(compare((observed[0],(226,)*3)))
+        native[1]['clips'] = [box(7,13,4,2)]
+        self.assertIsNone(compare())
+        native[1]['clips'] = []
+        sides[1]['active'][2:] = native[::-1]
+        self.assertIsNone(compare())
+
     def test_popup_option_ink_requires_an_opaque_same_group_fill_under_the_tint(self):
         phase=dict(font=dict(sha256='font',face_index=0,logical_pixel_size=14),display_scale=1,
                    phase=0,padding=0,bearing_x=0,bearing_y=0,coverage_width=1,coverage_height=1)

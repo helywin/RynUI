@@ -2755,17 +2755,22 @@ def _opaque_popup_ink_sides(sides, point, dpr):
     x,y = (math.floor(value*dpr) for value in point)
     visible = []
     for index,side in enumerate(sides):
-        rows,coverage = side['active'][-3:],side['coverages'][-3:]
-        if len(rows)!=3 or coverage[:2]!=[1,1]:
+        variable = side['variable']
+        if not variable or variable[0]<2 or variable!=list(range(variable[0],len(side['active']))):
             return None
-        fill,tint,ink = rows
+        start = variable[0]-2
+        rows,coverage = side['active'][start:],side['coverages'][start:]
+        if coverage[:2]!=[1,1]:
+            return None
+        fill,tint,*inks = rows
         if (fill['color']!=(1,)*3 or tint['kind']!='fill' or tint['color']!=(0,)*3 or
                 not opaque_pixel_fill(fill,coverage[0],x,y,dpr) or not pixel_inside_fill(tint,x,y,dpr)):
             return None
-        if (fill['groups']!=tint['groups'] or tint['groups']!=ink['groups']) and (
-                index!=0 or not _observed_opaque_popup_option(fill,tint,ink,x,y,dpr)):
-            return None
-        visible.append(dict(active=rows,coverages=coverage,variable=[2]))
+        for ink in inks:
+            if (fill['groups']!=tint['groups'] or tint['groups']!=ink['groups']) and (
+                    index!=0 or not _observed_opaque_popup_option(fill,tint,ink,x,y,dpr)):
+                return None
+        visible.append(dict(active=rows,coverages=coverage,variable=list(range(2,len(rows)))))
     return visible
 
 
@@ -2850,7 +2855,7 @@ def _paired_black_glyph_alpha(sides, priors, point, dpr, *, white_backing=False,
     return backdrop, black_a8_ink(coverage,struct.unpack('<f',opacity)[0])
 
 
-def _d3d12_overlapping_glyph_mattes(sides,priors,x,y,dpr):
+def _d3d12_overlapping_glyph_mattes(sides,priors,x,y,dpr,*,backdrop=(255,255)):
     variables = [side['variable'] for side in sides]
     if len(variables[0])!=len(variables[1]) or any(
             len(indices)<2 or indices[0]==0 or indices!=list(range(indices[0],len(side['active'])))
@@ -2858,7 +2863,7 @@ def _d3d12_overlapping_glyph_mattes(sides,priors,x,y,dpr):
         return None
     point = ((x+.5)/dpr,(y+.5)/dpr)
     fills = [indices[0]-1 for indices in variables]
-    web = native = 255
+    web,native = backdrop
     for positions in zip(*variables,strict=True):
         pair = [dict(active=[side['active'][fill],side['active'][glyph]],variable=[1],
                      coverages=[side['coverages'][fill],side['coverages'][glyph]])
@@ -2871,6 +2876,26 @@ def _d3d12_overlapping_glyph_mattes(sides,priors,x,y,dpr):
         web = web*(256-ink)//256
         native = (native*(255-ink)+127)//255
     return web,native
+
+
+def _encoded_d3d12_overlapping_tinted_ink(sides,observed,priors,x,y,dpr):
+    if any(len(side['variable'])<2 for side in sides):
+        return None
+    point = ((x+.5)/dpr,(y+.5)/dpr)
+    visible = _opaque_popup_ink_sides(sides,point,dpr)
+    if visible is None:
+        return None
+    backgrounds = [dict(active=side['active'][:2],coverages=side['coverages'][:2]) for side in visible]
+    backdrop = _d3d12_black_fill_colors(backgrounds,x,y,1)
+    if backdrop is None:
+        return None
+    # The tint has already been encoded. Keep the actual opaque fill and
+    # ordered glyph identities for the existing independent A8 witnesses.
+    inks = [dict(active=[side['active'][0],*side['active'][2:]],
+                 coverages=[side['coverages'][0],*side['coverages'][2:]],
+                 variable=[index-1 for index in side['variable']]) for side in visible]
+    values = _d3d12_overlapping_glyph_mattes(inks,priors,x,y,dpr,backdrop=backdrop[:2])
+    return observed[0] if values is not None and tuple((code,)*3 for code in values)==observed else None
 
 
 def _opaque_backdrop_glyph_codes(sides,priors,point,dpr,*,rasterizer='fontations-skia-a8'):
@@ -4393,6 +4418,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             encoded=a
         if encoded is None and d3d12_opacity_ink and a!=b:
             encoded=_encoded_d3d12_opacity_ink(sides,(a,b),x,y,shape_witnesses.d3d12_opacity_palette,dpr=dpr)
+            if encoded is None:
+                encoded=_encoded_d3d12_overlapping_tinted_ink(sides,(a,b),glyph_priors,x,y,dpr)
         if encoded is None:
             encoded=_encoded_white_popup(sides,(a,b),x,y,blend_pixels)
         if encoded is None and flat_black_rgb8 and dpr==1.5 and sides[0]['active']:
