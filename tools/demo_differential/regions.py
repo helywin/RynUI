@@ -22,6 +22,18 @@ def relative(value, sample_origin):
     return {**value, 'x': value['x'] - origin['x'], 'y': value['y'] - origin['y']}
 
 
+def web_sample_paint_root(stack, sample):
+    roots = [node['backend_node_id'] for node in stack.get('roots', ()) if node['identity'] == sample]
+    return roots[0] if len(roots) == 1 and type(roots[0]) is int and roots[0] > 0 else None
+
+
+def _is_window_paint(row, web_sample_root):
+    source = row['source']
+    if row['side'] == 'native':
+        return source.get('window_layer') is True
+    return source['backend_node_id'] != web_sample_root and web_sample_root not in source['ancestry']
+
+
 def union(reference, native):
     reference, native = rect(reference), rect(native)
     x = min(reference['x'], native['x'])

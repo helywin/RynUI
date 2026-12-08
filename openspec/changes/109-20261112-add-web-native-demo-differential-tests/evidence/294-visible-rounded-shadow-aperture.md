@@ -5,3 +5,4 @@
 - 在相同 Windows D3D12/DXIL 设备上单独替换渲染单元，四个宽度均提交 4 次 R8 绘制，近侧同一区域的 4,032 个像素逐字节一致。340 宽度与同一台机器的锁定 Chromium 141 独立对照的最大偏差由 2 降至 1 个 RGB8 码值。
 - 使用 `windows-msvc` 的 Release 实际运行 `rynui.composition_d3d12_hidden`，1/1 通过，包含宽度切换、分数硬裁边界、原有根绘制与局部合成。
 - 在 `161b5887` 使用 WSL2 Linux、GCC 13.3、正式 `linux-gcc-release` preset 和私有 Wayland，开启锁定覆盖构建后运行 `ctest --preset linux-gcc-release -R '^rynui\.composition_vulkan_private$' --output-on-failure`。实际 Vulkan 读回 1/1 通过，用时 8.60 秒，使用软件渲染。完整 Select 配对和实体 Linux GPU 结果另行记录。
+- Windows `0c181f65` 与 `2545b31d` 同一 Select 用例的原生读回对照中，原来集中在同组阴影的 276 条诊断，其最大 RGB8 码差均由 3 降为 2。对同一观测几何生成整组透明掩码和逐层量化两套独立输出，逐像素分别重现锁定 Chromium 与修复后 D3D12 的实际色值。剩余色差来自逐层写入的舍入，继续计入正式比较。

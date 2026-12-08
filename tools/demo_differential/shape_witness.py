@@ -8,6 +8,7 @@ import uuid
 
 from .adapters import process
 from .protocol import ProtocolError, read, relative_path
+from .regions import _is_window_paint
 from .reporting import write_json
 from .shape_blend_witness import (_hard_backdrop_source, bind_blends, bind_button_outlines, bind_hard_shadow_backdrops,
                                   neutral_shadow_contribution_matches, observed_focus_halo)
@@ -121,35 +122,47 @@ def _shared_shadow_geometry(row):
             struct.pack('<f', row['alpha']))
 
 
-def _native_shadow_group(web_rows, native_layers):
-    owner = {name for name in web_rows[0]['source'].get('owner_targets', ()) if name.endswith('.popup')}
+def _common_paint_targets(rows):
+    targets = set(rows[0]['source'].get('owner_targets', ()))
+    for row in rows[1:]:
+        targets.intersection_update(row['source'].get('owner_targets', ()))
+    return targets
+
+
+def _native_shadow_group(web_rows, native_layers, web_sample_root, sample):
+    if web_sample_root is None or not all(_is_window_paint(row,web_sample_root) for row in web_rows):
+        return ()
+    owners = _common_paint_targets(web_rows) - {sample}
+    if not owners:
+        return ()
     geometry = [_shared_shadow_geometry(row) for row in web_rows]
     width = len(web_rows)
     matches = []
     for start, row in enumerate(native_layers):
-        if row['kind'] != 'shadow' or not owner.intersection(row['source'].get('owner_targets', ())):
+        if row['kind'] != 'shadow' or not owners.intersection(row['source'].get('owner_targets', ())):
             continue
         rows = native_layers[start:start + width]
         if len(rows) == width and all(
                 item['kind'] == 'shadow' and item.get('knockout') and item.get('shadow_filter') == 1 and
                 item['color'] == (0, 0, 0) and item['opacity'] == 1 and not item['groups'] and
-                owner.intersection(item['source'].get('owner_targets', ())) for item in rows):
-            if [_shared_shadow_geometry(item) for item in rows] == geometry:
+                _is_window_paint(item,web_sample_root) for item in rows):
+            if owners.intersection(_common_paint_targets(rows)) and [_shared_shadow_geometry(item) for item in rows] == geometry:
                 matches.append(rows)
     return matches[0] if len(matches) == 1 else ()
 
 
-def _white_popup_fill(shadows, layers, *, web):
+def _white_popup_fill(shadows, layers, *, web, sample=None):
     source = shadows[0]['source']
-    owner = {name for name in source['owner_targets'] if name.endswith('.popup')}
+    owners = _common_paint_targets(shadows) - {sample}
     last = next(i for i, row in enumerate(layers) if row is shadows[-1])
     start = last + 1 - len(shadows)
-    if not owner or last+1>=len(layers) or any(layers[start+i] is not row for i,row in enumerate(shadows)):
+    if not owners or last+1>=len(layers) or any(layers[start+i] is not row for i,row in enumerate(shadows)):
         return None
     fill = layers[last+1]
     if (fill['kind'] != 'fill' or fill['alpha'] != 1 or fill['opacity'] != 1 or fill['color'] != (1,)*3 or
             fill['bounds'] != shadows[0]['bounds'] or fill['clips'] or fill['groups'] != shadows[0]['groups'] or
-            not owner.intersection(fill['source']['owner_targets'])):
+            not owners.intersection(fill['source']['owner_targets']) or
+            not web and fill['source'].get('window_layer') is not True):
         return None
     radii = fill['radii'] if web else (fill['radii'],)*4
     if not isinstance(radii, (tuple,list)) or tuple(radii) != (shadows[0]['radii'],)*4:
@@ -312,7 +325,7 @@ class ShapeWitnesses:
         return self.d3d12_chip_codes
 
     def bind_shadow_groups(self, layers, dpr, *, native_layers=(), native_rasterizer=None, native_origin=None,
-                           native_overlap_limit=None):
+                           native_overlap_limit=None, web_sample_root=None, sample=None):
         if dpr==1 and self.paired_shadow_rgb8 and native_rasterizer=='skia-rounded-coverage':
             bind_hard_shadow_backdrops(layers,native_layers,self.root,self.binary,self.blend_samples)
         owned = {}
@@ -329,28 +342,27 @@ class ShapeWitnesses:
             witness = self.shadow_groups[spec], spec[6], spec[7], shift
             for row in rows:
                 row['isolated_shadow_witness'] = witness
-            if (self.flat_black_rgb8 and dpr == 1.5 and native_rasterizer == 'skia-rounded-coverage' and
-                    native_origin is not None and native_overlap_limit is not None and
-                    (native := _native_shadow_group(rows,native_layers))):
+            if not (native_rasterizer=='skia-rounded-coverage' and (self.flat_black_rgb8 or self.paired_shadow_rgb8) and
+                    (native:=_native_shadow_group(rows,native_layers,web_sample_root,sample))):
+                continue
+            if (self.flat_black_rgb8 and dpr == 1.5 and native_origin is not None and native_overlap_limit is not None):
                 self._bind_native_shadow_aperture(rows,native,spec,shift,witness,native_origin,layers,native_layers,
-                                                  native_overlap_limit)
-            if (self.paired_shadow_rgb8 and native_rasterizer == 'skia-rounded-coverage' and
-                    (opaque := self.shadow_opaque.get(spec)) is not None and
-                    (staged := _native_shadow_group(rows, native_layers))):
+                                                  native_overlap_limit,sample=sample)
+            if self.paired_shadow_rgb8 and (opaque := self.shadow_opaque.get(spec)) is not None:
                 native_witness = opaque, spec[6], spec[7], shift
                 binding = (object(), len(rows), witness, native_witness)
-                for row in (*rows, *staged):
+                for row in (*rows, *native):
                     row['bound_shadow_pair'] = binding
-                clip_chain = tuple(clip for shadow in staged for clip in shadow['clips'])
-                for row in staged:
+                clip_chain = tuple(clip for shadow in native for clip in shadow['clips'])
+                for row in native:
                     row['native_shadow_witness'] = native_witness
                     row['native_shadow_clip_chain'] = clip_chain
                     if spec in self.shadow_sources:
                         row['native_shadow_sources'] = self.shadow_sources[spec], spec[6], spec[7], shift
                 if (dpr == 1 and all(value == int(value) for value in spec[:5]) and
-                        (web_fill := _white_popup_fill(rows,layers,web=True)) is not None and (
-                        native_fill := _white_popup_fill(staged,native_layers,web=False)) is not None):
-                    white_groups.append(((*spec,True),shift,(*rows,web_fill),(*staged,native_fill)))
+                        (web_fill := _white_popup_fill(rows,layers,web=True,sample=sample)) is not None and (
+                        native_fill := _white_popup_fill(native,native_layers,web=False,sample=sample)) is not None):
+                    white_groups.append(((*spec,True),shift,(*rows,web_fill),(*native,native_fill)))
         needed = list(dict.fromkeys(spec for spec,_,_,_ in white_groups if spec not in self.shadow_groups))
         for start in range(0, len(needed), 8):
             self._shadow_batch(needed[start:start+8])
@@ -363,7 +375,7 @@ class ShapeWitnesses:
                 row['white_popup_group'] = group
 
     def _bind_native_shadow_aperture(self, web, native, spec, shift, witness, origin, web_layers, native_layers,
-                                     overlap_limit):
+                                     overlap_limit, *, sample):
         from .native_shadow_witness import capture_shadow_plane
 
         metrics = self.manifest['environment']['metrics']
@@ -420,8 +432,8 @@ class ShapeWitnesses:
             row['d3d12_shadow_domain'] = domain
             if clear_bottom is not None:
                 row['d3d12_clear_shadow_prefix_bottom'] = clear_bottom
-        if (clear_bottom is not None and (web_fill := _white_popup_fill(web,web_layers,web=True)) is not None and
-                (native_fill := _white_popup_fill(native,native_layers,web=False)) is not None):
+        if (clear_bottom is not None and (web_fill := _white_popup_fill(web,web_layers,web=True,sample=sample)) is not None
+                and (native_fill := _white_popup_fill(native,native_layers,web=False,sample=sample)) is not None):
             filled = (*spec,True)
 
             def web_surface():

@@ -76,7 +76,7 @@ class RoundedWitnessTests(unittest.TestCase):
         fact = dict(source='Chromium LayerTree.snapshotCommandLog', layer_id='5', bounds=bounds, radius=8,
                     shadows=[dict(offset=[0, 9], spread=8), dict(offset=[0, 6], spread=0)])
         source = dict(source_material_id='layer', isolated_shadow_group=fact, actual=dict(bounds=bounds),
-                      owner_targets=['fixture.popup'])
+                      backend_node_id=33, ancestry=[1], owner_targets=['fixture.overlay'])
         base = dict(kind='shadow', bounds=bounds, color=(0, 0, 0), clips=[], opacity=1,
                     caster_inset=1, knockout=True, groups=[], radii=8, blur=16, alpha=.05)
         manifest = {'tools': {'control_binary': 'out/bin/mock'}, 'environment': {
@@ -86,8 +86,9 @@ class RoundedWitnessTests(unittest.TestCase):
         witnesses = ShapeWitnesses(manifest, Path.cwd())
 
         def candidates():
-            web = [dict(base, source=source, **shadow) for shadow in fact['shadows']]
-            native = [dict(row, source={'owner_targets': ['fixture.popup']}, shadow_filter=1) for row in web]
+            web = [dict(base, side='web', source=source, **shadow) for shadow in fact['shadows']]
+            native = [dict(row, side='native', source={'owner_targets': ['fixture.overlay'], 'window_layer': True},
+                           shadow_filter=1) for row in web]
             return web, native
 
         spec, (left, top) = shadow_group_request(candidates()[0], 1)
@@ -97,7 +98,8 @@ class RoundedWitnessTests(unittest.TestCase):
         colors = ((242,)*3, (240,)*3)
 
         def sample(web, native, *, rasterizer='skia-rounded-coverage', observed=colors):
-            witnesses.bind_shadow_groups(web, 1, native_layers=native, native_rasterizer=rasterizer)
+            witnesses.bind_shadow_groups(web, 1, native_layers=native, native_rasterizer=rasterizer,
+                                         web_sample_root=15, sample='fixture')
             sides = [dict(active=rows, coverages=[.5]*len(rows), variable=list(range(len(rows)))) for rows in (web, native)]
             return comparison._encoded_shadow_pair(sides, observed, left, top)
 
@@ -132,12 +134,22 @@ class RoundedWitnessTests(unittest.TestCase):
         native[0]['source'] = {'owner_targets': ['other.popup']}
         self.assertIsNone(sample(web, native))
         web, native = candidates()
+        native[0]['source']['window_layer'] = False
+        self.assertIsNone(sample(web, native))
+        web, native = candidates()
+        for row in web:
+            row['source'] = dict(source,ancestry=[1,15],owner_targets=['fixture.overlay.popup'])
+        for row in native:
+            row['source']['owner_targets'] = ['fixture.overlay.popup']
+        self.assertIsNone(sample(web, native))
+        web, native = candidates()
         self.assertIsNone(sample(web, native+deepcopy(native)))
 
     def test_d3d12_zero_shadow_requires_both_readbacks_and_an_exact_device_aperture(self):
         bounds = dict(x=0, y=0, width=60, height=38)
         shadows = [dict(offset=[0, 9], spread=8), dict(offset=[0, 6], spread=0)]
-        source = dict(source_material_id='popup', actual=dict(bounds=bounds), owner_targets=['fixture.popup'],
+        source = dict(source_material_id='popup', actual=dict(bounds=bounds), owner_targets=['fixture.overlay'],
+                      backend_node_id=33, ancestry=[1],
                       isolated_shadow_group=dict(source='Chromium LayerTree.snapshotCommandLog',
                                                  layer_id='5', bounds=bounds, radius=8, shadows=shadows))
         metrics = dict(logical_width=1280, logical_height=900, pixel_width=1920, pixel_height=1350, dpr=1.5)
@@ -150,15 +162,17 @@ class RoundedWitnessTests(unittest.TestCase):
         clip = dict(x=-100, y=-100, width=1280, height=900)
         base = dict(kind='shadow', bounds=bounds, color=(0, 0, 0), clips=[], opacity=1,
                     caster_inset=1, knockout=True, groups=[], radii=8, blur=16, alpha=.05)
-        web = [dict(base, source=source, **shadow) for shadow in shadows]
-        native = [dict(row, source={'owner_targets': ['fixture.popup']}, clips=[clip], shadow_filter=1) for row in web]
+        web = [dict(base, side='web', source=source, **shadow) for shadow in shadows]
+        native = [dict(row, side='native', source={'owner_targets': ['fixture.overlay'], 'window_layer': True},
+                       clips=[clip], shadow_filter=1) for row in web]
         spec, (left, top) = shadow_group_request(web, 1.5)
         count = spec[6] * spec[7]
         witnesses.shadow_groups[spec] = bytes([0, 1, 0, 17, 17, 255]) + bytes(count-6)
 
         def bind(origin):
             witnesses.bind_shadow_groups(web, 1.5, native_layers=native, native_rasterizer='skia-rounded-coverage',
-                                         native_origin=origin, native_overlap_limit=1/255)
+                                         native_origin=origin, native_overlap_limit=1/255,
+                                         web_sample_root=15, sample='fixture')
 
         def gray(code):
             return bytes((code, code, code, 255))
@@ -331,12 +345,13 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         from demo_differential.shape_witness import _white_popup_fill
 
         bounds = dict(x=0,y=0,width=60,height=38)
-        owner = {'owner_targets':['select.popup'],'isolated_shadow_group':{'white_fill_command':22}}
+        owner = {'owner_targets':['floating-layer'],'isolated_shadow_group':{'white_fill_command':22}}
         shadow = dict(kind='shadow',source=owner,radii=8,bounds=bounds,groups=[])
         fill = dict(kind='fill',source=owner,radii=(8,)*4,bounds=bounds,groups=[],clips=[],
                     alpha=1,opacity=1,color=(1,)*3)
         web = [shadow.copy(),shadow.copy(),fill]
-        native = [shadow.copy(),shadow.copy(),dict(fill,radii=8)]
+        native_owner = dict(owner,window_layer=True)
+        native = [dict(row,source=native_owner) for row in (shadow,shadow,dict(fill,radii=8))]
         self.assertIs(_white_popup_fill(web[:2],web,web=True),fill)
         self.assertIs(_white_popup_fill(native[:2],native,web=False),native[-1])
         owner['isolated_shadow_group'].clear()

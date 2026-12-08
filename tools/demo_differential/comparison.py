@@ -21,7 +21,7 @@ from .adapters import RunError
 from .oracle import exact
 from .protocol import ROOT, ProtocolError, validate
 from .regions import (crop_rgba, geometry, physical_box, raster_metrics, rect, relative, union, sample_anchor, paired_text_groups,
-                      capture_aperture, vertical_capture_slices)
+                      capture_aperture, vertical_capture_slices, _is_window_paint, web_sample_paint_root)
 from .runner_evidence import artifact, metrics
 from .calibration import CAPS, gaussian_rounded_shadow, rounded_distance
 from .pilots import displayed_slot_text
@@ -3547,7 +3547,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         shape_witnesses.bind([*web_layers,*native_layers],dpr)
         shape_witnesses.bind_shadow_groups(web_layers,dpr,native_layers=native_layers,
                                           native_rasterizer=native.get('provenance',{}).get('shape_rasterizer'),
-                                          native_origin=origins[1],
+                                          native_origin=origins[1],web_sample_root=web_sample_paint_root(web_stack,sample),
+                                          sample=sample,
                                           native_overlap_limit=thresholds['overlap.contribution_max_error'])
         if getattr(shape_witnesses,'opacity_surface_rgb8',False):
             nodes={node['backend_node_id']:node for node in web_stack['layers']}
@@ -4356,13 +4357,6 @@ def _context_tile_pairs(native,web,sides,context,directories,image_module,color,
     return [(*frames[index],region) for index,region in slices]
 
 
-def _is_window_paint(row, web_sample_root):
-    source = row['source']
-    if row['side'] == 'native':
-        return source.get('window_layer') is True
-    return source['backend_node_id'] != web_sample_root and web_sample_root not in source['ancestry']
-
-
 def compare(case, native, web, directories, profile, image_module, *, profile_proof=None):
     expected = binding(case, native, web)
     thresholds = profile_thresholds(profile, expected, case['profile'],image_module=image_module,proof=profile_proof,
@@ -4424,10 +4418,9 @@ def compare(case, native, web, directories, profile, image_module, *, profile_pr
             web_rows, web_stack = _web_paint_inventory(w, origins[0], dpr)
             web_rows = _web_shaped_layers(web_rows, glyph_priors.get('web_shaped_clusters'))
             native_rows,_=_native_paint_inventory(n,origins[1],dpr)
-            roots = [node['backend_node_id'] for node in web_stack['roots'] if node['identity'] == context['target']]
-            if len(roots) != 1 or type(roots[0]) is not int or roots[0] <= 0:
+            web_sample_root = web_sample_paint_root(web_stack, context['target'])
+            if web_sample_root is None:
                 raise RunError(4, 'capture-coverage', 'tiled Web context lacks its actual sample paint root')
-            web_sample_root = roots[0]
             overlay=[]
             for row in (*web_rows,*native_rows):
                 if _is_window_paint(row, web_sample_root):
