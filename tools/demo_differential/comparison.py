@@ -3603,7 +3603,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         point=((x+.5)/dpr,(y+.5)/dpr)
         sides=[]
         domain_failures=[];color_domain_failures=[];collinear_domain_failures=[]
-        flat_color_failures=[]
+        flat_color_failures=[];local_material_failures=[]
         soft_shadow_failures=[]
         for side,indexed in enumerate(bins):
             active=[];coverages=[];variable=[]
@@ -3732,7 +3732,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                         value=unmixed['coverage']
                         uncertainty=unmixed['quantization_bound']
                 except ProtocolError:
-                    fail('typography' if row['kind'] in ('glyph','caret') else 'visual','known local material pixel differs',side=side,pixel=point)
+                    local_material_failures.append((side,'typography' if row['kind'] in ('glyph','caret') else 'visual'))
                     value=None
                 if value is not None:
                     # Quantization-safe integration only; invalid model pixels
@@ -3761,8 +3761,16 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         a,b=[tuple(data[index*4:index*4+3]) for data in crops]
         corner = (_encoded_d3d12_popup_corner(sides,(a,b),x,y)
                   if flat_black_rgb8 and dpr==1.5 and a!=b else None)
-        if (flat_color_failures or soft_shadow_failures) and corner is None and (
-                not blend_pixels or verified_blend(blend_pixels,x,y,dpr,sides,(a,b)) is None):
+        failed_model = local_material_failures or (corner is None and (flat_color_failures or soft_shadow_failures))
+        replayed_material = (verified_blend(blend_pixels,x,y,dpr,sides,(a,b))
+                             if failed_model and blend_pixels else None)
+        if replayed_material is None:
+            # A nearly opaque upper layer can make the lower coverage
+            # unidentifiable. Only an exact, independently replayed stack can
+            # establish both observed RGB8 pixels without the local inverse.
+            for side,category in local_material_failures:
+                fail(category,'known local material pixel differs',side=side,pixel=point)
+        if (flat_color_failures or soft_shadow_failures) and corner is None and replayed_material is None:
             # Independently replayed RGB8 can establish a transition or
             # shadow composition that the continuous paint model cannot.
             for side,error in flat_color_failures:

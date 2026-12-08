@@ -351,6 +351,32 @@ class LayeredTests(unittest.TestCase):
         web_stack['layers'][1]['style']['background-color'] = 'rgba(0, 0, 0, 0)'
         self.assertEqual(compare(127, 128), [])
 
+    def test_low_contrast_underpaint_needs_exact_replay_when_unmix_cannot_identify_it(self):
+        case, declaration, native, web, _, caps, origins = synthetic()
+        common = dict(kind='fill', radii=0, clips=[], groups=[], opacity=1., alpha=1., source={})
+        backdrop = dict(common, identity='base', bounds=box(0,0,20,20), color=(1.,0.,0.))
+        edge = dict(common, identity='edge', bounds=box(5.5,0,14.5,20), color=(0.,0.,1.))
+        face = dict(common, identity='face', bounds=box(0,0,20,20), color=(0.,.5,0.))
+        native_rows = [backdrop, edge, dict(face, locked_edge_witness=({(5,5):254/255},(0,0)))]
+        web_rows = [dict(backdrop),dict(edge),face]
+        witness = ShapeWitnesses({'tools':{'control_binary':'unused'}},ROOT)
+        web_pixel, native_pixel = (0,128,0), (1,127,0)
+        blends = {(5,5):[((web_rows,native_rows),(web_pixel,native_pixel))]}
+
+        def failures(actual, replay):
+            images = [(bytes((*rgb,255))*(80*60),(80,60)) for rgb in (web_pixel,actual)]
+            with patch('demo_differential.comparison._web_paint_inventory',return_value=(web_rows,{'layers':[]})), \
+                    patch('demo_differential.comparison._native_paint_inventory',
+                          return_value=(native_rows,native['resources']['paint_stack'])), \
+                    patch.object(witness,'bind'),patch.object(witness,'blend_pixels',return_value=replay):
+                return _layered_context(case,declaration,native,web,images,caps,origins,
+                                        physical_region=(5,5,6,6),shape_witnesses=witness)[0]
+
+        self.assertEqual(failures(native_pixel,blends),[])
+        for actual,replay in ((native_pixel,{}),((0,127,0),blends),((255,255,255),blends)):
+            self.assertTrue(any(report['message']=='known local material pixel differs'
+                                for report in failures(actual,replay)))
+
     def test_native_glyph_presence_is_checked_only_where_sampled(self):
         glyph=dict(bounds=box(0,9,4,2),clips=[box(0,10,4,2)])
         self.assertFalse(_glyph_in_sampled_region(glyph,(0,0,6,15),1.5))
