@@ -1546,9 +1546,18 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         placement = dict(x=0,y=990,width=260,height=1024,leading=[260,32,6])
         key = _outline_control_key(geometry,gray,1.5,placement)
         self.assertNotEqual(key,_outline_control_key(geometry,gray,1.5))
+        root_key = _outline_control_key(geometry,gray,1.5,root_surface=True)
+        self.assertNotEqual(root_key,_outline_control_key(geometry,gray,1.5))
+        self.assertNotEqual(root_key,_outline_control_key(geometry,(64,150,255),1.5,root_surface=True))
+        with self.assertRaises(ProtocolError):
+            _outline_control_key(geometry,gray,1.5,placement,root_surface=True)
         self.assertNotEqual(key,_outline_control_key(geometry,gray,1.5,dict(placement,leading=[122,32,6])))
+        shifted = dict(placement,x=2,width=264,leading_offset=[2,0])
+        self.assertNotEqual(_outline_control_key(geometry,gray,1.5,shifted),
+                            _outline_control_key(geometry,gray,1.5,dict(shifted,leading_offset=[0,0])))
         for wrong in (dict(placement,x=1),dict(placement,height=1026),dict(placement,leading=[262,32,6]),
-                      dict(placement,leading=[260,990,6])):
+                      dict(placement,leading=[260,990,6]),dict(shifted,leading_offset=[6,0]),
+                      dict(shifted,leading_offset=[2,970])):
             with self.subTest(wrong=wrong),self.assertRaises(ProtocolError):
                 _outline_control_key(geometry,gray,1.5,wrong)
 

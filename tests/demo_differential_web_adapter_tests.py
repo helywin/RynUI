@@ -239,7 +239,9 @@ class WebBrowserTests(unittest.TestCase):
             geometry = dict(width=260,height=24,radius=4,stroke=1,color=[64,150,255],shadow=True)
             self.assertEqual(proof['geometry'],geometry)
             self.assertEqual(proof['bounds'],owner['actual']['bounds'])
+            self.assertIs(proof['root_surface'],True)
         control, = (row for row in rows[-1]['resources']['opaque_outline_controls'] if row['geometry']==geometry)
+        self.assertIs(control['root_surface'],True)
         png = base64.b64decode(control['png'],validate=True)
         self.assertEqual(hashlib.sha256(png).hexdigest(),control['sha256'])
         self.assertEqual((int.from_bytes(png[16:20]),int.from_bytes(png[20:24])),(390,39))
@@ -966,6 +968,17 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
                 self.assertEqual(hashlib.sha256(png).hexdigest(),control['sha256'])
                 self.assertEqual((int.from_bytes(png[16:20],'big'),int.from_bytes(png[20:24],'big')),
                                  (pixel_width,51))
+            closed = next(row for row in rows if row['type']=='checkpoint' and row['step']=='closed')
+            ref = closed['resources']['context_tiles'][2]
+            closed_layers = json.loads((output/ref['path']).read_bytes())['paint_stack']['layers']
+            owner, = (row for row in closed_layers if row['node_name']=='BUTTON' and
+                      'gallery.select.dynamic-options' in row['owner_targets'])
+            outline = owner['opaque_outline_surface']
+            placement = dict(x=2,y=990,width=264,height=1024,leading=[260,32,6],leading_offset=[2,0])
+            self.assertEqual(outline['composited_placement'],placement)
+            geometry = dict(outline['geometry'],composited_placement=placement)
+            self.assertEqual(sum(control['geometry']==geometry
+                                 for control in rows[-1]['resources']['opaque_outline_controls']),1)
             for step, identity in (('virtual-mounted', 'virtual'), ('virtual-drafted', 'virtual'), ('async-mounted', 'async'),
                                    ('async-delivered', 'async')):
                 checkpoint = next(row for row in rows if row['type']=='checkpoint' and row['step']==step)

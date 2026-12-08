@@ -668,8 +668,10 @@ try {
           const outline=layer.opaque_outline_surface;
           if (!outline || [...outlineSources.values()].filter(value=>value.shadow===outline.geometry.shadow).length>=16)
             continue;
-          const input=outline.composited_placement?{...outline.geometry,composited_placement:outline.composited_placement}:
-            outline.geometry;
+          const input={...outline.geometry,
+            ...(outline.composited_placement?{composited_placement:outline.composited_placement}:{}),
+            ...(outline.root_surface?{root_surface:true}:{}),
+            ...(outline.popup_backdrop?{opaque_backdrop:true}:{})};
           outlineSources.set(JSON.stringify(input),input);
         }
         expect(screenshot.readUInt32BE(16) === Math.round(fixture.viewport.width * fixture.viewport.dpr), 'capture width/DPR mismatch');

@@ -36,7 +36,13 @@ _GRAY_OUTLINE = (217,)*3
 _BLUE_OUTLINE = (64,150,255)
 
 
-def _outline_control_key(geometry, color, dpr, placement=None, layout_offset=None, layout_clip=None):
+def _outline_control_key(geometry, color, dpr, placement=None, layout_offset=None, layout_clip=None, *, root_surface=False):
+    if type(root_surface) is not bool:
+        raise ProtocolError('invalid independent Chromium outline surface')
+    if root_surface:
+        if dpr!=1.5 or len(geometry)!=4 or any(value is not None for value in (placement,layout_offset,layout_clip)):
+            raise ProtocolError('independent Chromium outline root conflicts with its placement')
+        return (*geometry,color,'root')
     # A gray and blue button can share the same dimensions.
     distinct_color = _BLUE_OUTLINE if dpr==1 else _GRAY_OUTLINE
     key = (*geometry,color) if len(geometry)==4 and color==distinct_color else geometry
@@ -61,18 +67,27 @@ def _outline_control_key(geometry, color, dpr, placement=None, layout_offset=Non
     if placement is None:
         return key
     coords = ('x','y','width','height')
+    fields = {*coords,'leading'}
     if (dpr!=1.5 or len(geometry)!=4 or color!=_GRAY_OUTLINE or not isinstance(placement,dict) or
-            set(placement)!={*coords,'leading'} or any(type(placement[k]) is not int or placement[k]%2 for k in coords)):
+            set(placement)-{'leading_offset'}!=fields or any(type(placement[k]) is not int or placement[k]%2 for k in coords)):
         raise ProtocolError('invalid independent Chromium outline placement')
     x,y,width,height = (placement[k] for k in coords)
     leading = placement['leading']
     if (not isinstance(leading,list) or len(leading)!=3 or any(type(v) is not int for v in leading)):
         raise ProtocolError('invalid independent Chromium leading outline')
+    leading_offset = placement.get('leading_offset',[0,0])
+    if (not isinstance(leading_offset,list) or len(leading_offset)!=2 or
+            any(type(v) is not int or v<0 for v in leading_offset)):
+        raise ProtocolError('invalid independent Chromium leading outline position')
+    lead_x,lead_y = leading_offset
     lead_w,lead_h,radius = leading
     if (x<0 or x+geometry[0]>width or width>768 or y+geometry[1]+2!=height or height>2048 or
-            not 1<radius<=16 or 2*radius>min(lead_w,lead_h) or lead_w>width or lead_h+2>y):
+            not 1<radius<=16 or 2*radius>min(lead_w,lead_h) or lead_x+lead_w>width or lead_y+lead_h+2>y):
         raise ProtocolError('invalid independent Chromium outline layer bounds')
-    return (*key,(x,y,width,height,*leading))
+    layer_box = (x,y,width,height,*leading)
+    if lead_x or lead_y:
+        layer_box += (lead_x,lead_y)
+    return (*key,layer_box)
 
 
 def opaque_outline_controls(rows, dpr, image_module):
@@ -102,7 +117,8 @@ def opaque_outline_controls(rows, dpr, image_module):
                 not isinstance(g['color'],list) or tuple(g['color']) not in colors):
             raise ProtocolError('invalid independent Chromium outline geometry')
         geometry = (g['width'],g['height'],g['radius']) + ((True,) if shadow else ())
-        key = _outline_control_key(geometry,tuple(g['color']),dpr,placement,offset,clip)
+        key = _outline_control_key(geometry,tuple(g['color']),dpr,placement,offset,clip,
+                                   root_surface=row.get('root_surface',False))
         encoded = row.get('png')
         counts[shadow] += 1
         if not isinstance(encoded, str) or len(encoded) > 87384 or key in controls or counts[shadow] > 16:
@@ -173,6 +189,10 @@ def _observed_outline(fill, geometry, color=(217,217,217)):
         return False
     shared = receipt.get('shared_backdrop')
     root = receipt.get('root_backdrop')
+    if 'root_surface' in receipt and not (
+            receipt['root_surface'] is True and len(geometry)==4 and root is None and shared is None and
+            not clips and not receipt.get('composited_placement') and 'layout_offset' not in rendered):
+        return False
     if root is not None:
         width,height = map(int,geometry[:2])
         return (not clips and shared is None and len(geometry)==3 and isinstance(root,dict) and
@@ -286,7 +306,8 @@ def bind_button_outlines(pixels, inventories, controls, read_native):
         outline = layers[0][1]['source']['opaque_outline_surface']
         offset = outline['geometry'].get('layout_offset')
         composited = outline.get('composited_placement')
-        key = _outline_control_key(geometry,color,1.5,composited,offset,outline['geometry'].get('layout_clip'))
+        key = _outline_control_key(geometry,color,1.5,composited,offset,outline['geometry'].get('layout_clip'),
+                                   root_surface=outline.get('root_surface',False))
         if key not in controls:
             continue
         web,width,height = controls[key]

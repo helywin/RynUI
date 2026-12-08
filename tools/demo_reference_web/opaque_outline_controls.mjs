@@ -191,10 +191,10 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
       await cdp.send('LayerTree.enable');
     }
     const controls=[];
-    for (const geometry of sources.values()) {
+    for (const {root_surface,opaque_backdrop,...geometry} of sources.values()) {
       const {width:w,height:h,radius,stroke,color,shadow,composited_placement:placement,
         layout_offset:offset,layout_clip:parentClip}=geometry;
-      const isolated=color[0]!==64 && !placement && !offset;
+      const isolated=!root_surface && !opaque_backdrop && !placement && !offset;
       const boxShadow=shadow?'rgba(0, 0, 0, 0.02) 0px 2px 0px 0px':'none';
       const apertureHeight=h+(shadow?2:0);
       const scroll=placement?Math.max(0,placement.y-anchorY):0;
@@ -202,8 +202,9 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
       const top=placement?placement.y-scroll:anchorY+(offset?.[1]??0);
       if (left+w>=width || top+apertureHeight>=height) continue;
       const edge=`border:${stroke}px solid rgb(${color.join(',')});background:white;`;
+      const [leadingX,leadingY]=placement?.leading_offset??[0,0];
       const layer=placement? `<div id="outline-layer" style="left:${anchorX}px;top:0;width:${placement.width}px;
-        height:${placement.height}px;transform:translateZ(0)"><div style="left:0;top:0;width:${placement.leading[0]}px;
+        height:${placement.height}px;transform:translateZ(0)"><div style="left:${leadingX}px;top:${leadingY}px;width:${placement.leading[0]}px;
         height:${placement.leading[1]}px;border-radius:${placement.leading[2]}px;${edge}"></div>`:parentClip?
         `<div style="left:${left+parentClip.x}px;top:${top+parentClip.y}px;width:${parentClip.width}px;
           height:${parentClip.height}px;border-radius:${parentClip.radius}px;background:white;overflow:hidden">`:'';
@@ -245,6 +246,7 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
         throw new Error('independent opaque outline RGB8 aperture differs');
       }
       controls.push({geometry,dpr,source:'independent Chromium composited outline',png:png.toString('base64'),
+        ...(root_surface?{root_surface}:{}),
         ...(offset?{aperture:Object.fromEntries(Object.entries(clip).map(([key,value])=>[key,value*dpr]))}:{}),
         sha256:crypto.createHash('sha256').update(png).digest('hex')});
     }
