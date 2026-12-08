@@ -294,6 +294,10 @@ def bind_button_outlines(pixels, inventories, controls, read_native):
         native,native_width,native_height = read_native(*geometry[:3],color,**placement)
         if ((native_width,native_height)!=(width,height) or len(native)!=len(web) or len(web)!=3*width*height):
             raise ProtocolError('independent button outline apertures differ')
+        if offset is not None:
+            aperture = layers,web,native,width,height,(left,top)
+            for row in layers[0]:
+                row['verified_outline_aperture'] = aperture
         phase_y = (offset[1]*1.5)%1 if offset is not None else 0
         first_tail = width*math.ceil(1.5*geometry[1]+phase_y)
         shadow_floor = 255-math.ceil(layers[0][0]['alpha']*255)

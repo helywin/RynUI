@@ -1835,10 +1835,13 @@ def _encoded_d3d12_halo_shadow(sides, observed, x, y):
 
 
 def _encoded_d3d12_shadow_over_outline(pixels, sides, observed, x, y):
-    if observed[0]==observed[1] or (x,y) not in pixels:
+    if observed[0]==observed[1] or ((x,y) not in pixels and
+            not any('verified_outline_aperture' in row for row in sides[0]['active'])):
         return None
     prefixes,groups,borders = [],[],[]
     ordered = None
+    aperture = None
+    separate = False
     for index,side in enumerate(sides):
         active = side['active']
         suffix = _d3d12_shadow_suffix(active,side['variable'],x,y)
@@ -1848,9 +1851,13 @@ def _encoded_d3d12_shadow_over_outline(pixels, sides, observed, x, y):
         row = active[first-1]
         if index == 0:
             source = row.get('source', {})
-            if (source.get('opaque_outline_surface',{}).get('geometry',{}).get('layout_offset') is not None and
-                    source.get('backend_node_id') in active[-1].get('d3d12_shadow_outline_prefix',())):
-                ordered = active[-1].get('d3d12_ordered_shadow_sources')
+            if source.get('opaque_outline_surface',{}).get('geometry',{}).get('layout_offset') is not None:
+                overlay = active[-1]
+                aperture = row.get('verified_outline_aperture')
+                same_layer = source.get('backend_node_id') in overlay.get('d3d12_shadow_outline_prefix',())
+                separate = aperture is not None and not same_layer and _d3d12_shadow_prefix_is_clear(overlay,x,y)
+                if same_layer or separate:
+                    ordered = overlay.get('d3d12_ordered_shadow_sources')
         if ordered is None:
             border = _border_aperture(row,x,y,web=index==0,dpr=1.5,partial=True)
             if border is None or border[-1]!=(22,119,255):
@@ -1870,7 +1877,13 @@ def _encoded_d3d12_shadow_over_outline(pixels, sides, observed, x, y):
         if not (0<=px<width and 0<=py<height):
             return None
         at = py*width+px
-        alphas = tuple(plane[at] for plane in read_web())
+        if separate:
+            alpha = _shadow_alpha_at(web_mask,x,y)
+            if alpha is None:
+                return None
+            alphas = (alpha,)
+        else:
+            alphas = tuple(plane[at] for plane in read_web())
 
         def encode_ordered(expected):
             web,native = expected
@@ -1879,6 +1892,13 @@ def _encoded_d3d12_shadow_over_outline(pixels, sides, observed, x, y):
                 return None
             return web,_d3d12_ordered_shadow_codes(native,read_sources(),at)
 
+        if aperture is not None:
+            layers,web,native,width,height,(left,top) = aperture
+            if not (left<=x<left+width and top<=y<top+height):
+                return None
+            start = 3*((y-top)*width+x-left)
+            expected = tuple(web[start:start+3]),tuple(native[start:start+3])
+            pixels = {(x,y):[(layers,expected)]}
         return verified_blend(pixels,x,y,1.5,prefixes,observed,encode=encode_ordered)
     if borders[0]!=borders[1]:
         return None

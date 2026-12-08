@@ -694,10 +694,11 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
   const bounds=node.actual.bounds;
   const paintBounds={...bounds,width:geometry.width};
   const blue=geometry.color[0]===64;
+  const phased=geometry.shadow && dpr===1.5 && ![bounds.x,bounds.y].every(value=>Number.isInteger(value*dpr));
   const matchShape=outlineDrawMatcher(geometry);
   const matches=[];
   const aperture={...paintBounds,height:bounds.height+(geometry.shadow?2:0)};
-  const layers=blue?rootCompositorSurfaces(compositorLayers).filter(layer=>layer.rootSurface):compositorLayers;
+  const layers=blue && !phased?rootCompositorSurfaces(compositorLayers).filter(layer=>layer.rootSurface):compositorLayers;
   for (const layer of compositingLayersForBounds(layers,aperture)) {
     const log=await compositorCommands(cdp,layer,logByLayer);
     const command=geometry.shadow?outlineCommandInPaintSpace(log,layer,paintBounds,geometry,matchShape):
@@ -707,14 +708,18 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
   if (matches.length!==1) return null;
   const {layer,log,command}=matches[0];
   const result={source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,command,bounds,geometry};
-  if (dpr===1.5 && geometry.shadow && !blue) {
+  if (dpr===1.5 && geometry.shadow && !blue && !phased) {
     const placement=outlineCompositorPlacement(log,layer,command,paintBounds,geometry,dpr);
     if (placement) result.composited_placement=placement;
   }
-  if (geometry.shadow && !blue && layer.backendNodeId && layer.backendNodeId!==node.backend_node_id &&
+  if (geometry.shadow && (!blue || phased) && layer.backendNodeId && layer.backendNodeId!==node.backend_node_id &&
       node.ancestry.includes(layer.backendNodeId)) {
     const backdrop=await replayOutlineOnWhite(cdp,layer,log,command,aperture);
     if (backdrop) result.shared_backdrop={node:layer.backendNodeId,...backdrop};
+  }
+  if (phased) {
+    if (!result.shared_backdrop) return null;
+    result.geometry=opaqueOutlineControlGeometry(geometry,bounds,dpr);
   }
   return result;
 }
@@ -1552,7 +1557,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
         const surface=await observeIsolatedSvg(cdp,layer,svgLayers.get(layer.ancestry[1]),compositorLayers,layerLogs);
         if (surface) layer.isolated_svg_surface=surface;
       }
-      const outline=opaqueOutlineGeometry(layer,liveViewport.dpr);
+      const outline=opaqueOutlineGeometry(layer,liveViewport.dpr,false,undefined,true);
       if (outline) {
         const witness=await observeOpaqueOutline(cdp,layer,compositorLayers,layerLogs,outline,liveViewport.dpr);
         if (witness) layer.opaque_outline_surface=witness;

@@ -890,6 +890,18 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         trigger_context = contexts['gallery.select.virtual']
         self.assertEqual((popup_context['direction'], trigger_context['direction']), ('rtl', 'ltr'))
         self.assertNotEqual(popup_context['config_scope'], trigger_context['config_scope'])
+        if sys.platform=='win32':
+            layers = drafted['resources']['paint_stack']['layers']
+            outline, = (row for row in layers if 'gallery.select.prefix' in row['owner_targets'] and
+                        row.get('opaque_outline_surface',{}).get('shared_backdrop'))
+            popup, = (row for row in layers if 'gallery.select.virtual.popup' in row['owner_targets'] and
+                      row.get('isolated_shadow_group'))
+            placed = outline['opaque_outline_surface']
+            shadow = popup['isolated_shadow_group']
+            self.assertIn(placed['shared_backdrop']['node'],outline['ancestry'])
+            self.assertEqual(placed['geometry']['layout_offset'],[placed['bounds'][key]%2 for key in ('x','y')])
+            self.assertNotEqual(placed['layer_id'],shadow['layer_id'])
+            self.assertIn('clear_prefix_bottom',shadow)
         delivered = next(row for row in rows if row['type'] == 'checkpoint' and row['step'] == 'async-delivered')
         stack = delivered['resources']['paint_stack']
         popup_id = next(root['backend_node_id'] for root in stack['roots'] if root['identity'] == 'gallery.select.async.popup')

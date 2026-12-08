@@ -647,7 +647,7 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         native_border['clips'] = [dict(x=1,y=70,width=258,height=28)]
         self.assertIsNone(compare(samples,sides,observed,*point))
 
-    def test_d3d12_shadow_over_sampled_outline_requires_the_observed_same_layer(self):
+    def test_d3d12_shadow_over_sampled_outline_uses_the_observed_layer_order(self):
         from demo_differential.comparison import _encoded_d3d12_shadow_over_outline
 
         point = (0, 1)
@@ -682,6 +682,16 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         native['clips'] = []
         web_shadow['d3d12_shadow_outline_prefix'] = {10}
         self.assertIsNone(compare())
+
+        web['verified_outline_aperture'] = prefixes,b'\xde'*3,b'\xde'*3,1,1,point
+        web_shadow['d3d12_clear_shadow_prefix_bottom'] = 3
+        separate = (216,)*3,(217,)*3
+        self.assertEqual(_encoded_d3d12_shadow_over_outline({},sides,separate,*point),separate[0])
+        self.assertIsNone(_encoded_d3d12_shadow_over_outline({},sides,observed,*point))
+        for erased in (((249,)*3,separate[1]), (separate[0],(249,)*3)):
+            self.assertIsNone(_encoded_d3d12_shadow_over_outline({},sides,erased,*point))
+        web_shadow['d3d12_clear_shadow_prefix_bottom'] = 2
+        self.assertIsNone(_encoded_d3d12_shadow_over_outline({},sides,separate,*point))
 
     def test_popup_shadow_replays_a_verified_colored_prefix_at_both_encodings(self):
         from demo_differential.comparison import _encoded_shadow_over_blend
