@@ -1254,7 +1254,7 @@ class LayeredTests(unittest.TestCase):
         proof['viewport'] = box(452,121,14,14)
         self.assertIsNone(_observed_svg_viewport(row,nodes))
 
-    def test_integral_svg_keeps_the_submitted_raster_mode(self):
+    def test_svg_subpixel_phases_keep_the_submitted_raster_mode(self):
         from demo_differential.formal_icon_source import resource
         from demo_differential.glyph_witness import layout_icon_key, place_layout_icon
 
@@ -1271,7 +1271,14 @@ class LayeredTests(unittest.TestCase):
         mask = GlyphWitness(0, 0, 2, 2, bytes((0, 252, 0, 0)))
         masks = {key: mask}
         self.assertEqual(place_layout_icon(masks, ink, box(4, 6, 4, 4), 1), (mask, 5, 7))
-        source['phase'] = 1
+        source.update(phase=1, phase_y=2, coverage_width=3, coverage_height=3)
+        fractional_key = layout_icon_key(ink)
+        self.assertEqual(fractional_key, (glyph, 2, 1, 2, False))
+        fractional_mask = GlyphWitness(0, 0, 3, 3, bytes((0, 252, 0, 0, 0, 0, 0, 0, 0)))
+        masks[fractional_key] = fractional_mask
+        self.assertEqual(place_layout_icon(masks, ink, box(4, 6, 5, 5), 1), (fractional_mask, 5, 7))
+        self.assertIsNone(place_layout_icon(masks, ink, box(4, 6, 4, 5), 1))
+        source['phase'] = 4
         self.assertIsNone(layout_icon_key(ink))
         source['phase'] = 0
         source.pop('svg_layout_snap')

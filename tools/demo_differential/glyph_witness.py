@@ -439,7 +439,7 @@ def quarter_icon_masks(manifest, root, texts):
 
 
 def layout_icon_key(ink):
-    from .formal_icon_source import official, resource, single_path_for_glyph
+    from .formal_icon_source import official, single_path_for_glyph
 
     _, source_manifest, _ = official()
     source = ink['atlas_source']
@@ -451,21 +451,14 @@ def layout_icon_key(ink):
             or font['source'] != 'bundled-icon' or font['raster_policy']['rasterizer'] != 'skia-svg-a8'
             or not 0 < em <= 128):
         return None
-    key = source['glyph_id'], em, source['phase'], source['phase_y']
+    phase = source['phase'], source['phase_y']
+    if any(type(value) is not int or not 0 <= value <= 3 for value in phase):
+        return None
+    key = source['glyph_id'], em, *phase
     if source.get('svg_layout_snap') is True:
         return key
-    if source.get('svg_layout_snap') is False and em == int(em) and single_path_for_glyph(source['glyph_id']):
-        if key[2:] == (0, 0):
-            return (*key, False)
-        icon = None
-        if em == 21 and key[2:] in ((0,2),(2,0)):
-            icon = 'SearchOutlined'
-        elif em == 15 and key[2:] == (2, 2):
-            icon = 'CloseOutlined'
-        if icon is not None:
-            entry, _, _, cmap = resource(icon)
-            if key[0] == cmap[entry['layers'][0]['codepoint']]:
-                return (*key, False)
+    if source.get('svg_layout_snap') is False and single_path_for_glyph(source['glyph_id']):
+        return (*key, False)
     return None
 
 
