@@ -531,6 +531,13 @@ class LayeredTests(unittest.TestCase):
         editor['focused']=True
         del node['compositor_caret']
         self.assertIsNone(_empty_select_compositor_caret(node,viewport))
+        node['composition_group_path']=[dict(opacity='0.25')]
+        editor['caret_color']='rgba(17, 19, 23, 0)'
+        self.assertIsNone(_empty_select_compositor_caret(node,viewport))
+        node['compositor_caret']=dict(source='Chromium LayerTree.snapshotCommandLog',compositor_layer_id='7',
+                                     bounds=source,argb='#E0000000')
+        with self.assertRaises(ProtocolError):
+            _empty_select_compositor_caret(node,viewport)
 
     def test_rtl_editor_caret_binds_actual_paint_when_range_reports_the_other_edge(self):
         viewport=box(0,0,100,60)

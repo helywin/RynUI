@@ -840,10 +840,21 @@ def _native_paint_inventory(checkpoint,origin,dpr=1):
     return sorted(result,key=lambda row:row['order']),stack
 
 
+def _observed_editor_paints_caret(node):
+    editor=node['actual'].get('editor',{})
+    style=node['style']
+    color=editor.get('caret_color')
+    return (editor.get('focused') and editor.get('read_only') is not True and editor.get('disabled') is not True and
+            style.get('display')!='none' and style.get('visibility') not in ('hidden','collapse') and
+            style.get('opacity')!='0' and all(group['opacity']!='0' for group in node.get('composition_group_path',())) and
+            color!='transparent' and not (isinstance(color,str) and
+                re.fullmatch(r'rgba\([^,]+,[^,]+,[^,]+,\s*0(?:\.0+)?\s*\)',color)))
+
+
 def _empty_select_compositor_caret(node,viewport):
     actual=node['actual'];editor=actual.get('editor',{})
     fact=node.get('compositor_caret')
-    if (actual.get('attributes',{}).get('role')!='combobox' or not editor.get('focused') or
+    if (actual.get('attributes',{}).get('role')!='combobox' or not _observed_editor_paints_caret(node) or
             editor.get('value')!='' or any(editor.get('selection_'+end)!=0 for end in ('start','end')) or
             editor.get('caret_animation')!='manual'):
         if fact is not None:raise ProtocolError('empty Select caret is not bound to its focused DOM owner')
@@ -879,7 +890,7 @@ def _rtl_editor_caret(node,owner,viewport):
     visible=box and box['x']>=0 and box['y']>=0 and box['x']+box['width']<=viewport.get('width',0) and (
         box['y']+box['height']<=viewport.get('height',0))
     eligible=(owner and owner['actual'].get('tag')=='INPUT' and owner['style'].get('direction')=='rtl' and
-              editor.get('focused') and editor.get('value') and editor['value']==text.get('content') and
+              _observed_editor_paints_caret(owner) and editor.get('value') and editor['value']==text.get('content') and
               editor.get('selection_start')==editor.get('selection_end') and editor.get('caret_animation')=='manual' and
               node.get('node_type')==3 and owner['backend_node_id'] in node['ancestry'] and
               text.get('caret') and len(text.get('boxes',()))==1 and visible)

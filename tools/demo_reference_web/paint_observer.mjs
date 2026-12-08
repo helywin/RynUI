@@ -80,7 +80,7 @@ function actualNode() {
   if(element.matches('input,textarea')) {
     const focused=document.activeElement===element;
     const selection=getComputedStyle(element,'::selection');
-    result.editor={focused,value:element.value,placeholder:element.placeholder,
+    result.editor={focused,read_only:element.readOnly,disabled:element.disabled,value:element.value,placeholder:element.placeholder,
       selection_start:element.selectionStart,selection_end:element.selectionEnd,
       selection_direction:element.selectionDirection,selection_color:selection.color,
       selection_background:selection.backgroundColor,caret_color:getComputedStyle(element).caretColor,
@@ -121,9 +121,19 @@ async function readActualNodes(cdp, nodes) {
   return records;
 }
 
+function editorPaintsCaret(layer) {
+  const {editor}=layer.actual;
+  const style=layer.style;
+  const color=editor?.caret_color;
+  return editor?.focused && !editor.read_only && !editor.disabled && style.display!=='none' &&
+    !['hidden','collapse'].includes(style.visibility) && style.opacity!=='0' &&
+    !layer.composition_group_path.some(group=>group.opacity==='0') && color!=='transparent' &&
+    !/^rgba\([^,]+,[^,]+,[^,]+,\s*0(?:\.0+)?\s*\)$/.test(color);
+}
+
 async function observeEmptySelectCaret(cdp, layer, compositorLayers, viewport) {
   const {editor,attributes,bounds}=layer.actual;
-  if (attributes?.role!=='combobox' || !editor?.focused || editor.value!=='' || editor.selection_end!==0 ||
+  if (attributes?.role!=='combobox' || !editorPaintsCaret(layer) || editor.value!=='' || editor.selection_end!==0 ||
       editor.selection_start!==0 || editor.caret_animation!=='manual') return;
   const required=layer.composition_group_path.some(group=>Number(group.opacity)>0 && Number(group.opacity)<1);
   const rtl=layer.style.direction==='rtl';
@@ -163,7 +173,7 @@ async function observeEmptySelectCaret(cdp, layer, compositorLayers, viewport) {
 
 async function observeRtlEditorCaret(cdp, owner, layers, compositorLayers, viewport) {
   const {editor,tag}=owner.actual;
-  if (tag!=='INPUT' || owner.style.direction!=='rtl' || !editor.value ||
+  if (tag!=='INPUT' || !editorPaintsCaret(owner) || owner.style.direction!=='rtl' || !editor.value ||
       editor.selection_start!==editor.selection_end || editor.caret_animation!=='manual') return;
   const fragments=layers.filter(node=>node.node_type===3 && node.ancestry.includes(owner.backend_node_id) &&
     node.actual.text?.caret && node.actual.text.content===editor.value && node.actual.text.boxes.length===1);

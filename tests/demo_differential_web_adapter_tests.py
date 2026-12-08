@@ -309,6 +309,11 @@ class WebBrowserTests(unittest.TestCase):
         state = next(t['state'] for t in final['targets'] if t['identity'] == target)
         self.assertEqual(state['value'], 'b')
         self.assertFalse(state['open'])
+        read_only = [layer for record in records if record['type'] == 'checkpoint'
+                     for layer in record['resources']['paint_stack']['layers']
+                     if (editor := layer['actual'].get('editor', {})).get('focused') and editor.get('read_only')]
+        self.assertTrue(read_only)
+        self.assertFalse(any('compositor_caret' in layer for layer in read_only))
 
     def test_cache_hit_reexecutes_and_environment_key_changes(self):
         req = request(controls={'button': {'component': 'Button'}}, slots={'button': {'content': 'Fixed'}})
