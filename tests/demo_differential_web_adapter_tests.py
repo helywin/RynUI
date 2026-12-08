@@ -859,14 +859,17 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         initial = next(row for row in rows if row['type'] == 'checkpoint' and row['step'] == 'initial')
         self.assert_select_tint_surface(initial, output)
         self.assert_select_opaque_outline_controls(initial, rows[-1], output)
-        controls = rows[-1]['resources']['inline_search_controls']
-        self.assertEqual(sorted(tuple(control['phase']) for control in controls), [(0,2),(2,0)])
+        controls = rows[-1]['resources']['inline_svg_controls']
+        placements = {(row['label'], row['size'], row['opacity'], tuple(row['offset'])) for row in controls}
+        self.assertIn(('search', 14, .88, (0, 1)), placements)
+        self.assertIn(('search', 14, .88, (1, 0)), placements)
+        self.assertGreater(len({(row['label'], row['size'], row['opacity']) for row in controls}), 2)
         for control in controls:
             self.assertEqual(control['source'], 'independent Chromium inline SVG')
             png = base64.b64decode(control['png'],validate=True)
             self.assertEqual(hashlib.sha256(png).hexdigest(),control['sha256'])
             self.assertEqual([int.from_bytes(png[pos:pos+4],'big') for pos in (16,20)],
-                             [21+3*(phase==2) for phase in control['phase']])
+                             [3 * math.ceil((control['size'] + value) / 2) for value in control['offset']])
         drafted = next(row for row in rows if row['type'] == 'checkpoint' and row['step'] == 'virtual-drafted')
         contexts = drafted['resources']['actual_inputs']['contexts']
         popup_context = contexts['gallery.select.popup-note']

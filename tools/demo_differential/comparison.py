@@ -1752,8 +1752,8 @@ def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors, *, svg_
             owner = prefixes[1]['active'][-1]['identity']
             if _d3d12_shadow_prefix_text_shares_layer(shadow,prefixes[0]['active'][-1],x,y):
                 transparent_ink = paint[1]
-        elif clear_prefix and (ink := _inline_search_codes(
-                prefixes, (priors or {}).get('inline_search_control'), x, y)) is not None:
+        elif clear_prefix and (ink := _inline_svg_codes(
+                prefixes, (priors or {}).get('inline_svg_controls'), svg_palette, x, y)) is not None:
             # The measured Chromium source takes precedence when its clip and phase bind.
             web_matte,native_matte = (rgb[0] for rgb in ink)
             owner = prefixes[1]['active'][-1]['identity']
@@ -3066,7 +3066,9 @@ def _white_backing_svg_codes(sides, x, y):
 def _d3d12_svg_shadow_mattes(sides, shadow, x, y, dpr, read_palette, *, clear_prefix):
     from .glyph_witness import black_a8_ink
 
-    if read_palette is None or not _opaque_white_svg_backing(sides) or any(
+    if read_palette is None or not (clear_prefix or shadow.get('d3d12_shadow_svg_prefix')):
+        return None
+    if not _opaque_white_svg_backing(sides) or any(
             not opaque_pixel_fill(side['active'][-2], side['coverages'][-2], x, y, dpr, rounded_core=True)
             for side in sides):
         return None
@@ -3088,22 +3090,28 @@ def _d3d12_svg_shadow_mattes(sides, shadow, x, y, dpr, read_palette, *, clear_pr
     return 255 - black_a8_ink(coverage, web['alpha']), read_palette(native['alpha'])[coverage]
 
 
-def _read_inline_search_control(row, image_module):
+def _read_inline_svg_control(row, image_module):
     from .formal_icon_source import stationary_svg_glyph
 
     if (not isinstance(row, dict) or row.get('source') != 'independent Chromium inline SVG' or
+            not isinstance(label := row.get('label'), str) or not re.fullmatch('[a-z0-9-]{1,64}', label) or
             not isinstance(path := row.get('path'), str) or not 0 < len(path) <= 4096 or
-            not isinstance(encoded := row.get('png'), str) or not 0 < len(encoded) <= 10924 or
-            (phase := row.get('phase')) not in ([0,2],[2,0])):
+            not isinstance(view_box := row.get('view_box'), str) or not 0 < len(view_box) <= 64 or
+            (fill_rule := row.get('fill_rule')) not in ('nonzero', 'evenodd') or
+            type(size := row.get('size')) is not int or not 0 < size * 1.5 <= 128 or
+            type(opacity := row.get('opacity')) not in (int, float) or not 0 < opacity < 1 or
+            not isinstance(offset := row.get('offset'), list) or len(offset) != 2 or
+            any(type(value) not in (int, float) or not 0 <= value < 2 or value * 6 != round(value * 6) for value in offset) or
+            not isinstance(encoded := row.get('png'), str) or not 0 < len(encoded) <= 43692):
         raise ProtocolError('invalid independent inline SVG source')
-    signature = (re.sub(r'\s+', '', path), 'nonzero', '64 64 896 896')
-    glyph = stationary_svg_glyph('search', signature)
+    signature = (re.sub(r'\s+', '', path), fill_rule, view_box)
+    glyph = stationary_svg_glyph(label, signature)
     if glyph is None:
-        raise ProtocolError('independent inline SVG differs from the official SearchOutlined path')
-    width, height = (21 + 3*(axis == 2) for axis in phase)
+        return None
+    width, height = (3 * math.ceil((size + value) / 2) for value in offset)
     try:
         png = base64.b64decode(encoded, validate=True)
-        if len(png)>8192 or hashlib.sha256(png).hexdigest()!=row.get('sha256'):
+        if len(png)>32768 or hashlib.sha256(png).hexdigest()!=row.get('sha256'):
             raise ValueError('inline SVG digest differs')
         with image_module.open(io.BytesIO(png)) as picture:
             if picture.format!='PNG' or picture.mode!='RGB' or picture.size!=(width,height):
@@ -3113,35 +3121,39 @@ def _read_inline_search_control(row, image_module):
         raise ProtocolError('malformed inline SVG control PNG') from error
     if all(c==255 for c in colors) or colors[::3]!=colors[1::3] or colors[::3]!=colors[2::3]:
         raise ProtocolError('independent inline SVG lacks black ink')
-    return tuple(phase), (glyph, colors[::3])
+    phase = tuple(round(value * 6) % 4 for value in offset)
+    aperture_origin = tuple(math.floor(value * 1.5) for value in offset)
+    key = glyph, size * 1.5, phase, struct.pack('<f', opacity)
+    return key, (colors[::3], width, height, aperture_origin)
 
 
-def _inline_search_codes(sides, control, x, y):
-    if control is None or not _opaque_white_svg_backing(sides):
+def _inline_svg_codes(sides, controls, read_palette, x, y):
+    if not controls or read_palette is None or not _opaque_white_svg_backing(sides):
         return None
     web, native = (side['active'][-1] for side in sides)
     shape = native.get('native_glyph_mask')
     if (not shape or not web.get('formal_svg') or web.get('web_svg_support') is not shape or
-            any(row['kind']!='glyph' or row['groups'] or row['color']!=(0,)*3 or
-                struct.pack('<f',row['alpha']*row['opacity'])!=struct.pack('<f',.88) or
+            any(row['kind']!='glyph' or row['groups'] or row['color']!=(0,)*3 or row['opacity']!=1 or
                 any(not _covers_pixel(clip,x,y,1.5) for clip in row.get('clips',())) for row in (web,native))):
+        return None
+    alpha_key = struct.pack('<f', native['alpha'])
+    if alpha_key != struct.pack('<f', web['alpha']):
         return None
     _, ink = native['glyph_source']
     source = ink['atlas_source']
-    palette, native_codes = control
+    em = source['font']['logical_pixel_size'] * source['display_scale']
     phase = source['phase'], source['phase_y']
-    entry = palette.get(phase)
-    if entry is None or source['glyph_id'] != entry[0] or source.get('svg_layout_snap') is not False:
+    entry = controls.get((source['glyph_id'], em, phase, alpha_key))
+    if entry is None or source.get('svg_layout_snap') is not False:
         return None
     mask, left, top = shape
     dx, dy = x-left, y-top
-    shift_x, shift_y = (axis == 2 for axis in phase)
-    if ((mask.width,mask.height)!=(21+shift_x,21+shift_y) or
-            not 0<=dx<mask.width or not 0<=dy<mask.height):
+    shading, width, height, (shift_x, shift_y) = entry
+    if (not 0 <= dx < mask.width or not 0 <= dy < mask.height or
+            dx + shift_x >= width or dy + shift_y >= height):
         return None
-    stride = 21 + 3*shift_x
-    web_value = entry[1][(dy+shift_y)*stride+dx+shift_x]
-    native_value = native_codes[mask.at(dx,dy)]
+    web_value = shading[(dy + shift_y) * width + dx + shift_x]
+    native_value = read_palette(native['alpha'])[mask.at(dx,dy)]
     return (web_value,)*3,(native_value,)*3
 
 
@@ -3728,7 +3740,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     opacity_palettes={}
     chip_palette=None
     flat_black_rgb8=getattr(shape_witnesses,'flat_black_rgb8',False)
-    inline_search = (glyph_priors or {}).get('inline_search_control') if flat_black_rgb8 and dpr==1.5 else None
+    inline_svg = (glyph_priors or {}).get('inline_svg_controls') if flat_black_rgb8 and dpr==1.5 else None
     software_vulkan_rgb8=(getattr(shape_witnesses,'paired_shadow_rgb8',False) and
                           native.get('provenance',{}).get('shape_rasterizer')=='skia-rounded-coverage')
     tinted_text_rasterizer=('directwrite-3x1' if flat_black_rgb8 else
@@ -4069,7 +4081,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             verified_shadow_encoding_pixels+=1
         elif blend_pixels:
             encoded=verified_blend(blend_pixels,x,y,dpr,sides,(a,b))
-        if encoded is None and inline_search is not None and a!=b and _inline_search_codes(sides,inline_search,x,y)==(a,b):
+        if encoded is None and inline_svg and a!=b and _inline_svg_codes(sides,inline_svg,svg_palette,x,y)==(a,b):
             encoded=a
         if encoded is None and d3d12_opacity_ink:
             encoded=_encoded_d3d12_opacity_ink(sides,(a,b),x,y,shape_witnesses.d3d12_opacity_palette,dpr=dpr)
@@ -4635,14 +4647,13 @@ def compare(case, native, web, directories, profile, image_module, *, profile_pr
                      else None)
     if (glyph_priors is not None and shape_witnesses and shape_witnesses.flat_black_rgb8 and
             fixture['viewport']['dpr']==1.5 and
-            (controls := web['records'][-1]['resources'].get('inline_search_controls', []))):
-        if not isinstance(controls, list) or len(controls)>2:
+            (controls := web['records'][-1]['resources'].get('inline_svg_controls', []))):
+        if not isinstance(controls, list) or len(controls)>32:
             raise ProtocolError('invalid independent inline SVG control set')
-        web_ink = dict(_read_inline_search_control(control, image_module) for control in controls)
-        if len(web_ink) != len(controls):
-            raise ProtocolError('duplicate independent inline SVG control phase')
-        palette = shape_witnesses.d3d12_svg_palette(.88)
-        glyph_priors['inline_search_control'] = (web_ink, palette)
+        web_ink = [entry for row in controls if (entry := _read_inline_svg_control(row, image_module)) is not None]
+        glyph_priors['inline_svg_controls'] = dict(web_ink)
+        if len(glyph_priors['inline_svg_controls']) != len(web_ink):
+            raise ProtocolError('duplicate independent inline SVG paint source')
     failures, measurements = [], {}
     for checkpoint_index, declaration in enumerate(case['checkpoints']):
         step = declaration['step']

@@ -192,7 +192,7 @@ def capture_opacity_palette(manifest, root, binary, activation, *, transparent_i
     return opacity_codes(request,record,raw,transparent_ink=transparent_ink)
 
 
-def capture_svg_alpha_codes(manifest, root, binary, *, backdrop=255, opacity=.88):
+def capture_svg_alpha_codes(manifest, root, binary, *, opacity, backdrop=255):
     from .calibration import KIND, request_bytes, verify_native_control_geometry
 
     def f32(value):

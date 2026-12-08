@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 
 const MAX_CONTROLS=16;
+const MAX_INLINE_SVG_CONTROLS=32;
 
 async function readCompositedBounds(cdp,layers,selector) {
   const {root}=await cdp.send('DOM.getDocument');
@@ -13,50 +14,84 @@ async function readCompositedBounds(cdp,layers,selector) {
   return {x:layer.transform[12],y:layer.transform[13],width:layer.width,height:layer.height};
 }
 
-export function collectInlineSearchSources(layers, sources) {
+export function collectInlineSvgSources(layers, sources) {
   const nodes=new Map(layers.map(row=>[row.backend_node_id,row]));
+  const pathCount=new Map();
   for (const row of layers) {
-    if (row.node_name.toLowerCase()!=='path' || row.style.color!=='rgba(0, 0, 0, 0.88)') continue;
+    if (row.node_name.toLowerCase()==='path') pathCount.set(row.ancestry[1],(pathCount.get(row.ancestry[1])??0)+1);
+  }
+  for (const row of layers) {
+    if (sources.size>=MAX_INLINE_SVG_CONTROLS) break;
+    const fill=row.style.fill?.match(/^rgba\(0, 0, 0, (\d*\.?\d+)\)$/);
+    if (row.node_name.toLowerCase()!=='path' || !fill || row.style.stroke!=='none' ||
+        row.style.opacity!=='1' || row.style['fill-opacity']!=='1') continue;
     const svg=nodes.get(row.ancestry[1]);
     const icon=nodes.get(row.ancestry[2]);
     const bounds=svg?.actual?.bounds,path=row.actual?.attributes?.d;
-    if (svg?.node_name.toLowerCase()==='svg' && svg.actual.attributes?.viewBox==='64 64 896 896' &&
-        icon?.actual?.attributes?.role==='img' && icon.actual.attributes['aria-label']==='search' &&
-        bounds?.width===14 && bounds.height===14 && typeof path==='string' && path.length>0 && path.length<=4096) {
-      const phase=[bounds.x,bounds.y].map(value=>Math.abs(value*1.5%1)*4);
-      if ((phase[0]===0 && phase[1]===2) || (phase[0]===2 && phase[1]===0)) {
-        const key=phase.join(',');
-        if (!sources.has(key)) sources.set(key,{phase,path});
-      }
-    }
+    const view_box=svg?.actual.attributes?.viewBox;
+    const label=icon?.actual?.attributes?.['aria-label'];
+    const fill_rule=row.style['fill-rule'];
+    const opacity=Number(fill[1]);
+    if (svg?.node_name.toLowerCase()!=='svg' || pathCount.get(svg.backend_node_id)!==1 ||
+        icon?.actual?.attributes?.role!=='img' || !/^[a-z0-9-]{1,64}$/.test(label) ||
+        !bounds || bounds.width!==bounds.height || !Number.isInteger(bounds.width) ||
+        bounds.width<=0 || bounds.width*1.5>128 || ![bounds.x,bounds.y].every(value=>Number.isInteger(value*6)) ||
+        typeof path!=='string' || path.length===0 || path.length>4096 || typeof view_box!=='string' || view_box.length>64 ||
+        !['nonzero','evenodd'].includes(fill_rule) || !(0<opacity && opacity<1)) continue;
+    const transformed=[row,svg,icon].some(node=>node.actual.attributes?.transform ||
+      node.style.transform!=='none' || node.style['clip-path']!=='none' || node.style.filter!=='none' ||
+      node.composition_group_path.some(group=>group.opacity!=='1'));
+    if (transformed) continue;
+    // Two CSS pixels are exactly three device pixels at this capture scale.
+    const offset=[bounds.x,bounds.y].map(value=>value-2*Math.floor(value/2));
+    const source={label,path,view_box,fill_rule,opacity,size:bounds.width,offset};
+    const key=JSON.stringify({...source,offset:offset.map(value=>Math.round(value*6)%4)});
+    if (!sources.has(key)) sources.set(key,source);
   }
 }
 
-export async function renderInlineSearchControls(browser, viewport, sources) {
+export async function renderInlineSvgControls(browser, viewport, sources) {
   if (sources.size===0 || viewport.dpr!==1.5) return [];
-  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},deviceScaleFactor:1.5,
+  const {dpr}=viewport;
+  const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},deviceScaleFactor:dpr,
     serviceWorkers:'block',acceptDownloads:false,colorScheme:'light'});
   try {
     await context.route('**/*',route=>route.abort());
     const page=await context.newPage();
     const controls=[];
-    for (const {phase,path} of sources.values()) {
-      const left=92+phase[0]/2,top=50+phase[1]/2;
-      const width=14+phase[0],height=14+phase[1];
-      await page.setContent(`<style>html,body{margin:0;background:white}svg{position:absolute;left:${left}px;top:${top}px;color:rgba(0,0,0,.88)}</style>`+
-        '<svg width="14" height="14" viewBox="64 64 896 896"><path fill="currentColor"/></svg>');
-      await page.locator('path').evaluate((node,d)=>node.setAttribute('d',d),path);
+    for (const source of sources.values()) {
+      const {path,view_box,fill_rule,opacity,size,offset}=source;
+      const anchor={x:92,y:50};
+      const left=anchor.x+offset[0],top=anchor.y+offset[1];
+      const [width,height]=offset.map(value=>2*Math.ceil((size+value)/2));
+      await page.setContent('<style>html,body{margin:0;background:white}svg{position:absolute}</style><svg><path/></svg>');
+      await page.locator('svg').evaluate((svg,values)=>{
+        svg.style.left=`${values.left}px`;
+        svg.style.top=`${values.top}px`;
+        svg.setAttribute('width',values.size);
+        svg.setAttribute('height',values.size);
+        svg.setAttribute('viewBox',values.view_box);
+        const shape=svg.firstElementChild;
+        shape.setAttribute('fill',`rgba(0,0,0,${values.opacity})`);
+        shape.setAttribute('fill-rule',values.fill_rule);
+        shape.setAttribute('d',values.path);
+      },{left,top,size,view_box,fill_rule,opacity,path});
       const bounds=await page.locator('svg').boundingBox();
-      if (bounds?.x!==left || bounds.y!==top || bounds.width!==14 || bounds.height!==14) {
-        throw new Error('independent inline SVG has different geometry');
+      const [fill,rule]=await page.locator('path').evaluate(node=>{
+        const style=getComputedStyle(node);
+        return [style.fill,style.fillRule];
+      });
+      if (bounds?.x!==left || bounds.y!==top || bounds.width!==size || bounds.height!==size ||
+          fill!==`rgba(0, 0, 0, ${opacity})` || rule!==fill_rule) {
+        throw new Error('independent inline SVG has different geometry or paint');
       }
-      const png=await page.screenshot({clip:{x:92,y:50,width,height},scale:'device',
+      const png=await page.screenshot({clip:{...anchor,width,height},scale:'device',
         animations:'disabled',caret:'hide',timeout:5000});
-      if (png[24]!==8 || png[25]!==2 || png.readUInt32BE(16)!==width*1.5 ||
-          png.readUInt32BE(20)!==height*1.5 || png.length>8192) {
+      if (png[24]!==8 || png[25]!==2 || png.readUInt32BE(16)!==width*dpr ||
+          png.readUInt32BE(20)!==height*dpr || png.length>32768) {
         throw new Error('independent inline SVG aperture differs');
       }
-      controls.push({source:'independent Chromium inline SVG',path,phase,png:png.toString('base64'),
+      controls.push({...source,source:'independent Chromium inline SVG',png:png.toString('base64'),
         sha256:crypto.createHash('sha256').update(png).digest('hex')});
     }
     return controls;

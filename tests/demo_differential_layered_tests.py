@@ -1308,27 +1308,33 @@ class LayeredTests(unittest.TestCase):
         native['native_glyph_mask'] = GlyphWitness(0, 0, 2, 1, bytes((251, 0))), 12, 7
         self.assertIsNone(_white_backing_svg_codes(sides, 12, 7))
 
-    def test_inline_search_codes_require_the_formal_viewport_and_white_backing(self):
-        from demo_differential.comparison import _inline_search_codes
+    def test_inline_svg_codes_require_the_formal_viewport_and_white_backing(self):
+        from demo_differential.comparison import _inline_svg_codes
 
-        placement = GlyphWitness(0,0,21,22,bytes((100,))*21*22),12,7
+        placement = GlyphWitness(0, 0, 19, 18, bytes((100,))*19*18), 12, 7
         white = dict(kind='fill',color=(1,)*3,alpha=1,opacity=1,groups=[])
-        material = dict(kind='glyph',color=(0,)*3,alpha=.88,opacity=1,groups=[])
-        source = dict(glyph_id=3,phase=0,phase_y=2,svg_layout_snap=False)
+        material = dict(kind='glyph',color=(0,)*3,alpha=.32,opacity=1,groups=[])
+        source = dict(glyph_id=3, phase=2, phase_y=0, svg_layout_snap=False,
+                      font={'logical_pixel_size': 12}, display_scale=1.5)
         web = dict(material,formal_svg=True,web_svg_support=placement)
         native = dict(material,native_glyph_mask=placement,glyph_source=({},dict(atlas_source=source)))
         sides = [dict(active=[white,row],variable=[1],coverages=[1,.4]) for row in (web,native)]
-        shades = bytearray([255]*21*24)
-        shades[21] = 211
-        colors = bytes(255-round(.88*value) for value in range(256))
-        control = ({(0,2):(3,bytes(shades))},colors)
-        self.assertEqual(_inline_search_codes(sides,control,12,7),((211,)*3,(167,)*3))
-        self.assertIsNone(_inline_search_codes(sides,control,33,7))
+        shades = bytearray([255]*21*18)
+        shades[1] = 211
+        def palette(alpha):
+            self.assertEqual(alpha, .32)
+            return {100: 223}
+        control = {(3, 18, (2, 0), struct.pack('<f', .32)): (bytes(shades), 21, 18, (1, 0))}
+        self.assertEqual(_inline_svg_codes(sides, control, palette, 12, 7), ((211,)*3, (223,)*3))
+        self.assertIsNone(_inline_svg_codes(sides, control, palette, 33, 7))
         sides[0]['coverages'][0] = .5
-        self.assertIsNone(_inline_search_codes(sides,control,12,7))
+        self.assertIsNone(_inline_svg_codes(sides, control, palette, 12, 7))
         sides[0]['coverages'][0] = 1
         source['phase_y'] = 1
-        self.assertIsNone(_inline_search_codes(sides,control,12,7))
+        self.assertIsNone(_inline_svg_codes(sides, control, palette, 12, 7))
+        source['phase_y'] = 0
+        native['alpha'] = .3
+        self.assertIsNone(_inline_svg_codes(sides, control, palette, 12, 7))
 
     def test_chip_backing_svg_requires_same_placed_mask_and_full_tint(self):
         from demo_differential.comparison import _chip_backing_svg_codes
@@ -1510,21 +1516,22 @@ class LayeredTests(unittest.TestCase):
         glyph = dict(kind='glyph',color=(0,)*3,alpha=.88,opacity=1,groups=[],clips=[])
         web = dict(glyph,formal_svg=True,web_svg_support=support,web_svg_outline=support)
         native = dict(glyph,identity='verified-ink',native_glyph_mask=support,
-                      glyph_source=({},dict(atlas_source=dict(phase=0,phase_y=0,glyph_id=5,svg_layout_snap=False))))
-        priors = dict(inline_search_control=({(0,0):(5,bytes([95])*441)},{34:38}))
+                      glyph_source=({}, dict(atlas_source=dict(phase=0, phase_y=0, glyph_id=5, svg_layout_snap=False,
+                                                              font={'logical_pixel_size': 14}, display_scale=1.5))))
+        control = (bytes((95,))*441, 21, 21, (0, 0))
+        priors = dict(inline_svg_controls={(5, 21, (0, 0), struct.pack('<f', .88)): control})
         sides = [dict(active=[fill,ink,shadow,shadow,shadow],variable=[1,2,3,4],coverages=[1,1,.5,.5,.5])
                  for ink in (web,native)]
         observed = (92,)*3,(37,)*3
-        witness = _witnessed_d3d12_ordered_shadows
-        self.assertEqual(witness(sides,observed,0,0,1.5,priors),(observed[0],'verified-ink'))
-        self.assertEqual(witness(sides, observed, 0, 0, 1.5, priors, svg_palette=lambda opacity: {34: 38}),
-                         (observed[0], 'verified-ink'))
+        def witness(sides, observed, x, y, dpr, priors):
+            return _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors, svg_palette=lambda opacity: {34: 38})
+        self.assertEqual(witness(sides, observed, 0, 0, 1.5, priors), (observed[0], 'verified-ink'))
         self.assertIsNone(witness(sides,((91,)*3,observed[1]),0,0,1.5,priors))
         self.assertIsNone(witness(sides,(observed[0],(38,)*3),0,0,1.5,priors))
         self.assertIsNone(witness(sides,observed,0,0,1.5,None))
         native['clips'] = [box(.25,0,2,2)]
         self.assertIsNone(witness(sides,observed,0,0,1.5,priors))
-        del native['clips']
+        native['clips'] = []
         shadow['d3d12_shadow_prefix_clips'] = ((-20,-1,-.5,5),)
         self.assertIsNone(witness(sides,observed,0,0,1.5,priors))
         del shadow['d3d12_shadow_prefix_clips']
