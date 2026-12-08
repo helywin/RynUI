@@ -1571,26 +1571,34 @@ def _d3d12_shadow_suffix(active, variable, x, y, *, key='d3d12_shadow_backdrop')
     return first,group
 
 
-def _white_backdrop_rows(rows):
-    return all(row['kind']=='fill' and row['color']==(1,)*3 and row['alpha']==1 and row['opacity']==1 and
-               all(opacity==1 for _,opacity in row['groups']) for row in rows)
+def _white_backdrop_prefix(active, coverages, variable, end, x, y, dpr=1.5):
+    for index in range(end-1,-1,-1):
+        row = active[index]
+        if (index in variable or row['kind']!='fill' or row['color']!=(1,)*3 or row['alpha']!=1 or
+                row['opacity']!=1 or any(opacity!=1 for _,opacity in row['groups'])):
+            return False
+        # An opaque fill covering the full pixel makes earlier paint irrelevant
+        # to this backing. Partial fills still need the layers underneath.
+        if index and opaque_pixel_fill(row,coverages[index],x,y,dpr,rounded_core=True):
+            return True
+    return True
 
 
-def _d3d12_white_shadow_group(active, variable, x, y):
+def _d3d12_white_shadow_group(active, coverages, variable, x, y):
     suffix = _d3d12_shadow_suffix(active,variable,x,y)
     if suffix is None:
         return None
     first,group = suffix
-    return group if variable[0]>=first and _white_backdrop_rows(active[:first]) else None
+    return group if _white_backdrop_prefix(active,coverages,variable,first,x,y) else None
 
 
-def _d3d12_halo_shadow(active, variable, x, y, *, web):
+def _d3d12_halo_shadow(active, coverages, variable, x, y, *, web):
     suffix = _d3d12_shadow_suffix(active,variable,x,y)
     if suffix is None:
         return None
     first,group = suffix
-    if (first==0 or variable[0]<first-1 or not _white_backdrop_rows(active[:first-1]) or
-            (proof:=active[first-1].get('d3d12_focus_halos',{}).get(id(group))) is None or proof[0] is not group):
+    if (first==0 or (proof:=active[first-1].get('d3d12_focus_halos',{}).get(id(group))) is None or
+            proof[0] is not group or not _white_backdrop_prefix(active,coverages,variable,first-1,x,y)):
         return None
     _,(rgb,width,_,(left,top)),read_halo = proof
     # Only the exterior physical rows above the focus box are admitted. The
@@ -1608,15 +1616,15 @@ def _d3d12_halo_shadow(active, variable, x, y, *, web):
     return (proof,pixel) if pixel is not None else None
 
 
-def _native_d3d12_white_shadow_matches(active, variable, observed, x, y):
-    group = _d3d12_white_shadow_group(active,variable,x,y)
+def _native_d3d12_white_shadow_matches(active, coverages, variable, observed, x, y):
+    group = _d3d12_white_shadow_group(active,coverages,variable,x,y)
     return group is not None and _opaque_shadow_pixel(group[2]((255,)*3),x,y)==observed
 
 
 def _encoded_d3d12_white_shadow(sides, observed, x, y):
     if observed[0]==observed[1]:
         return None
-    web,native = (_d3d12_white_shadow_group(side['active'],side['variable'],x,y) for side in sides)
+    web,native = (_d3d12_white_shadow_group(side['active'],side['coverages'],side['variable'],x,y) for side in sides)
     if web is None or web is not native:
         return None
     _,web_mask,read_native = web
@@ -1665,7 +1673,7 @@ def _encoded_d3d12_popup_corner(sides, observed, x, y):
     dy = min(y-top,top+height-y-1)
     if not (0<=dx<radius and 0<=dy<radius and y+2<=clear_bottom):
         return None
-    if any(side['variable'][0]<first or not _white_backdrop_rows(side['active'][:first])
+    if any(not _white_backdrop_prefix(side['active'],side['coverages'],side['variable'],first,x,y)
            for side,(first,_) in zip(sides,suffixes,strict=True)):
         return None
     alpha = _shadow_alpha_at(read_web(),x,y)
@@ -1692,7 +1700,8 @@ def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors):
     clear_prefix = _d3d12_shadow_prefix_is_clear(sides[0]['active'][-1],x,y)
     web_matte = native_matte = 255
     owner = None
-    if not all(not prefix['variable'] and _white_backdrop_rows(prefix['active']) for prefix in prefixes):
+    if not all(_white_backdrop_prefix(prefix['active'],prefix['coverages'],prefix['variable'],
+                                     len(prefix['active']),x,y,dpr) for prefix in prefixes):
         paint = _paired_black_glyph_alpha(prefixes,priors,((x+.5)/dpr,(y+.5)/dpr),dpr,
                                          white_backing=True,rasterizer='directwrite-3x1')
         if paint is not None:
@@ -1743,10 +1752,10 @@ def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors):
 def _encoded_d3d12_halo_shadow(sides, observed, x, y):
     if observed[0]==observed[1]:
         return None
-    web = _d3d12_halo_shadow(sides[0]['active'],sides[0]['variable'],x,y,web=True)
+    web = _d3d12_halo_shadow(sides[0]['active'],sides[0]['coverages'],sides[0]['variable'],x,y,web=True)
     if web is None or web[1]!=observed[0]:
         return None
-    native = _d3d12_halo_shadow(sides[1]['active'],sides[1]['variable'],x,y,web=False)
+    native = _d3d12_halo_shadow(sides[1]['active'],sides[1]['coverages'],sides[1]['variable'],x,y,web=False)
     return observed[0] if native is not None and native[0] is web[0] and native[1]==observed[1] else None
 
 
@@ -3741,7 +3750,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 # Gaussian source geometry is independently fixed, and can
                 # expose a missing same-color shadow even when its alpha cannot
                 # be individually unmixed from the final RGB.
-                native_halo = (_d3d12_halo_shadow(active,variable,x,y,web=False)
+                native_halo = (_d3d12_halo_shadow(active,coverages,variable,x,y,web=False)
                                if side==1 and flat_black_rgb8 and dpr==1.5 else None)
                 if native_halo is not None:
                     if native_halo[1]!=observed:
@@ -3757,8 +3766,9 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 elif (not _matches_soft_shadow_rgb(active,coverages,variable,observed) and
                         not _matches_isolated_shadow_rgb(active,coverages,variable,observed,x,y) and
                         not (side==1 and flat_black_rgb8 and dpr==1.5 and
-                             _native_d3d12_white_shadow_matches(active,variable,observed,x,y))):
-                    halo = _d3d12_halo_shadow(active,variable,x,y,web=True) if side==0 and flat_black_rgb8 and dpr==1.5 else None
+                             _native_d3d12_white_shadow_matches(active,coverages,variable,observed,x,y))):
+                    halo = (_d3d12_halo_shadow(active,coverages,variable,x,y,web=True)
+                            if side==0 and flat_black_rgb8 and dpr==1.5 else None)
                     if halo is None or halo[1]!=observed:
                         soft_shadow_failures.append(side)
             if len(variable)==1:
