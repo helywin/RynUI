@@ -2522,7 +2522,10 @@ def _glyph_priors_for_run(native,manifest,*,independent_masks=False,web=None):
         result['layout_icon_masks']=layout_icon_masks(manifest,ROOT,texts,reference_keys=sorted(web_svg_keys))
         result['svg_tinted_framebuffer']=manifest['environment'].get('native',{}).get('backend') in ('direct3d12','d3d12')
         if web_rows:
-            result['web_shaped_clusters'] = browser_shaped_clusters(manifest, ROOT, web_rows, result)
+            origin_intervals = {}
+            result['web_shaped_clusters'] = browser_shaped_clusters(manifest, ROOT, web_rows, result,
+                                                                   origin_intervals=origin_intervals)
+            result['web_glyph_origin_intervals'] = origin_intervals
             shaped_rows = _web_shaped_layers(web_rows, result['web_shaped_clusters'])
             result['web_masks']=browser_scenario_masks(manifest,ROOT,(_web_glyph_source(row,result) for row in shaped_rows))
     if icons:result.update(font_priors_from_bytes(official_font_bytes(),[ord(c) for c in sorted(icons)],library))
@@ -3912,7 +3915,11 @@ def _web_glyph_source(row,priors):
             break
     if prior is None:
         raise RunError(3,'calibration','actual Chromium glyph has no fixed-font SFNT prior')
-    return dict(actual_font_sha256=sha,content=text,glyph_id=prior['glyph_id']),_css_number(group['font_size']),baseline,prior
+    source = dict(actual_font_sha256=sha,content=text,glyph_id=prior['glyph_id'])
+    intervals = priors.get('web_glyph_origin_intervals',{}).get(id(row['source']),{})
+    if intervals and len(group.get('boxes',()))==1 and (interval:=intervals.get(group['byte_begin'])) is not None:
+        source['origin_interval'] = interval
+    return source,_css_number(group['font_size']),baseline,prior
 
 
 def _web_glyph_support(row,priors,dpr,coverage,uncertainty,size,origin):

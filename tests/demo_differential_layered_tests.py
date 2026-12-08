@@ -679,6 +679,24 @@ class LayeredTests(unittest.TestCase):
         self.assertEqual(_layer_coverage(glyph,(1.5,.5),1),(1,True))
         self.assertEqual(_layer_coverage(glyph,(2.5,.5),1),(0,False))
 
+    def test_shaped_run_bounds_resolve_a_phase_without_using_pixel_colors(self):
+        from demo_differential.glyph_witness import _nominal_horizontal_intervals
+
+        text = 'Home/End/'
+        lefts = [229.5,239.859375,248.34375,261.421875,269.328125,274.53125,282.3125,290.96875,299.578125]
+        advances = [741,605,935,564,372,556,618,615,372]
+        groups = {i:dict(byte_end=i+1,font_size='14px',boxes=[dict(x=left,y=1691)]) for i,left in enumerate(lefts)}
+        glyphs = [(i,ord(char),advance,0,0) for i,(char,advance) in enumerate(zip(text,advances,strict=True))]
+        priors = {f'face:{char}':dict(glyph_id=ord(char)) for char in text}
+        origin = lefts[-1]-80,1690
+
+        self.assertEqual(list(browser_placements('directwrite-3x1',origin,1.5)),[(329,2535,1),(329,2535,2)])
+        intervals = _nominal_horizontal_intervals(text.encode(),groups,glyphs,'face',1000,priors)
+        self.assertEqual(list(browser_placements('directwrite-3x1',origin,1.5,origin_interval=intervals[8])),
+                         [(329,2535,2)])
+        groups[1]['boxes'][0]['x'] -= 1/32
+        self.assertEqual(_nominal_horizontal_intervals(text.encode(),groups,glyphs,'face',1000,priors),{})
+
     def test_opaque_glyph_interior_checks_both_rgb8_writes_exactly(self):
         white=dict(kind='fill',color=(1,1,1),alpha=1,opacity=1,groups=[])
         tint=dict(white,color=(0,0,0),alpha=.06)

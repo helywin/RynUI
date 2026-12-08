@@ -6,6 +6,7 @@ import unicodedata
 import uuid
 from bisect import bisect_right
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import lru_cache
 
 from .adapters import process
@@ -153,7 +154,39 @@ def scenario_masks(manifest, root, texts):
     return rasterizer, read_masks(manifest, root, rasterizer, specs, policy=policy, fonts=fonts)
 
 
-def browser_shaped_clusters(manifest, root, rows, priors):
+def _nominal_horizontal_intervals(content, groups, glyphs, sha, units, priors):
+    if len(glyphs)<2:
+        return {}
+    positions = {}
+    pen = 0
+    for byte,glyph,advance,x,y in glyphs:
+        group = groups.get(byte)
+        if group is None or x or y or advance<=0 or len(group['boxes'])!=1:
+            return {}
+        char = content[byte:group['byte_end']].decode()
+        size = group.get('font_size')
+        box = group['boxes'][0]
+        if (len(char)!=1 or priors.get(sha+':'+char,{}).get('glyph_id')!=glyph or
+                not isinstance(size,str) or not size.endswith('px') or
+                positions and (byte!=previous_end or size!=previous_size or box['y']!=previous_y)):
+            return {}
+        measured_left = Fraction(box['x'])
+        if (measured_left*64).denominator!=1:
+            return {}
+        advance_to_glyph = Fraction(pen,units)*Fraction(size[:-2])
+        positions[byte] = measured_left-advance_to_glyph
+        previous_end,previous_size,previous_y = group['byte_end'],size,box['y']
+        pen += advance
+    # Each observed LayoutUnit left edge bounds the origin of the entire
+    # shaped run. Intersect those bounds before choosing any device phase.
+    lower = max(positions.values())
+    upper = min(positions.values())+Fraction(1,64)
+    if lower>=upper:
+        return {}
+    return {byte:(lower-anchor,upper-anchor) for byte,anchor in positions.items()}
+
+
+def browser_shaped_clusters(manifest, root, rows, priors, *, origin_intervals=None):
     """Identify non-nominal glyphs using actual UTF-16 layout fragments and locked faces."""
     fonts = [{**font, 'path': str(root / relative_path(font['path']))} for font in manifest['fonts']]
     indices = {font['sha256']: index for index, font in enumerate(fonts)}
@@ -218,10 +251,14 @@ def browser_shaped_clusters(manifest, root, rows, priors):
     for node_id, (content, groups, runs) in node_runs.items():
         starts = {group['byte_begin'] for group in groups}
         ends = {group['byte_end'] for group in groups}
+        group_starts = {group['byte_begin']:group for group in groups}
         for run in runs:
-            face, _, start, limit, _ = run
+            face, _, start, limit, rtl = run
             sha = fonts[face]['sha256']
             units, glyphs = shaped[run]
+            if origin_intervals is not None and not rtl and (intervals := _nominal_horizontal_intervals(
+                    content,group_starts,glyphs,sha,units,priors)):
+                origin_intervals.setdefault(node_id,{}).update(intervals)
             boundaries = sorted(({glyph[0] for glyph in glyphs} & starts & ends) | {start, limit})
             spans = {}
             for glyph in glyphs:
@@ -258,7 +295,7 @@ def browser_scenario_masks(manifest, root, glyphs):
         sha=source['actual_font_sha256'];scalar=source['content']
         if sha not in indices:
             raise ProtocolError('browser glyph has no independent locked face or cmap')
-        for _,_,phase in browser_placements(rasterizer,origin,dpr):
+        for _,_,phase in browser_placements(rasterizer,origin,dpr,origin_interval=source.get('origin_interval')):
             specs[sha,scalar,prior['glyph_id'],size,phase]=dict(font=indices[sha],glyph_id=prior['glyph_id'],phase=phase,
                                                physical_em=size*dpr)
     return rasterizer,read_masks(manifest,root,rasterizer,specs,policy=policy,fonts=fonts) if specs else {}
@@ -525,13 +562,19 @@ def placement(identity, origin, dpr):
     return x,y,phase
 
 
-def browser_placements(rasterizer, origin, dpr):
+def browser_placements(rasterizer, origin, dpr, *, origin_interval=None):
     # Chromium's horizontal DOM Range left edge floors the shaped float to a
     # LayoutUnit. Enumerate only the raster phases in that half-open CSS cell.
     phases=4 if rasterizer=='directwrite-3x1' else 1
     left,baseline=origin
-    first=math.floor(left*dpr*phases+.5)
-    stop=math.ceil((left+1/64)*dpr*phases+.5)
+    if origin_interval is None:
+        first=math.floor(left*dpr*phases+.5)
+        stop=math.ceil((left+1/64)*dpr*phases+.5)
+    else:
+        lower,upper = origin_interval
+        scale = Fraction(dpr)*phases
+        first = math.floor((Fraction(left)+lower)*scale+Fraction(1,2))
+        stop = math.ceil((Fraction(left)+upper)*scale+Fraction(1,2))
     y=math.floor(baseline*dpr+.5)
     for ordinal in range(first,max(first+1,stop)):
         x,phase=divmod(ordinal,phases)
@@ -543,7 +586,7 @@ def place_browser(witnesses, source, size, origin, dpr):
     face=source['actual_font_sha256'];scalar=source['content'];glyph=source['glyph_id']
     try:
         return tuple((masks[face,scalar,glyph,size,phase],x,y)
-                     for x,y,phase in browser_placements(rasterizer,origin,dpr))
+                     for x,y,phase in browser_placements(rasterizer,origin,dpr,origin_interval=source.get('origin_interval')))
     except KeyError as error:
         raise ProtocolError('browser source has no independent layout-cell glyph witness') from error
 
