@@ -1,4 +1,5 @@
 #include "theme/statistic_theme.hpp"
+#include "theme/theme_algorithms.hpp"
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -16,7 +17,7 @@ StatisticThemeToken derive_statistic(const AntDesignDefaultSeed& seed, const The
     // Statistic inherits resetComponent's global lineHeight for both sizes.
     m.title_line_height = m.title_font_size * map.line_height;
     m.content_line_height = m.content_font_size * map.line_height;
-    m.title_gap = seed.size_unit * (seed.size_step - 3);
+    m.title_gap = size_xxs(seed);
     m.affix_gap = m.title_gap;
     m.loading_padding = map.size;
     m.font_family = seed.font_family;

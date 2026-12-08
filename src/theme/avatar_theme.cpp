@@ -1,4 +1,5 @@
 #include "theme/avatar_theme.hpp"
+#include "theme/theme_algorithms.hpp"
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -25,7 +26,7 @@ AvatarThemeToken derive_avatar(const AntDesignDefaultSeed& seed, const ThemeMapT
     m.border_radius_large = map.border_radius_large;
     m.border_radius_small = map.border_radius_small;
     m.border_width = seed.line_width;
-    m.group_space = map.size_small == map.size ? map.size_xs : seed.size_unit * (seed.size_step - 3);
+    m.group_space = size_xxs(seed);
     m.group_overlapping = -map.size_xs;
     m.font_family = seed.font_family;
     return t;

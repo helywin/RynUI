@@ -82,12 +82,6 @@ struct SelectScrollbar final {
     bool hovered{};
 };
 
-float select_multiple_item_clearance(const ThemeSnapshot& theme) {
-    // Ant Design's paddingXXS has the same seed formula in Default and Compact.
-    const auto& seed = theme.seed();
-    return std::max(0.0F, seed.size_unit * (seed.size_step - 3.0F));
-}
-
 struct SelectState final {
     explicit SelectState(SelectModel value) : model(std::move(value)) {}
 
@@ -96,7 +90,7 @@ struct SelectState final {
             return std::nullopt;
         }
         const auto& input = derive_input_tokens(theme);
-        const float clearance = select_multiple_item_clearance(theme);
+        const float clearance = std::max(0.0F, size_xxs(theme.seed()));
         const float chip_inset = std::max(0.0F, clearance - input.border_width);
         const float item_margin = std::floor(clearance * .5F);
         // The retained row includes the vertical item margin in its padding.
@@ -1033,8 +1027,7 @@ void SelectComponentHost::update_theme(runtime::ComponentId id, bool geometry) {
     const auto& density = input.size(size);
     const auto& map = theme.map();
     const auto& alias = theme.alias();
-    const float height =
-        density.control_height - 2 * std::max(select_multiple_item_clearance(theme), input.border_width);
+    const float height = density.control_height - 2 * std::max(size_xxs(theme.seed()), input.border_width);
     const bool dark = uses_dark_palette(theme.algorithms());
     const auto fills = neutral_fills(map.color_text_base, dark);
     const auto radius = size == ControlSize::Small   ? map.border_radius_small * .5F

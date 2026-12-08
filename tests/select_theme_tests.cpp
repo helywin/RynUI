@@ -77,7 +77,21 @@ void tokens_and_inheritance() {
     check(resolve_theme(dark).select().colors.popup_background != token.colors.popup_background, "dark Select absent");
     ThemeConfig compact;
     compact.algorithms = {ThemeAlgorithm::Compact};
-    check(resolve_theme(compact).select().metrics.option_height < 32, "compact Select absent");
+    const auto compact_theme = resolve_theme(compact);
+    check(compact_theme.select().metrics.option_height < 32, "compact Select absent");
+    check(compact_theme.select().metrics.popup_padding == 4 &&
+              compact_theme.auto_complete().metrics.popup_padding == 4 &&
+              compact_theme.tree_select().selector.popup_padding == 4 &&
+              compact_theme.mentions().metrics.popup_padding == 4 && compact_theme.dropdown().metrics.padding == 4,
+          "compact popup padding must follow sizeXXS");
+    compact.seed.size_unit = dp(5);
+    compact.seed.size_step = dp(5);
+    compact.select.tokens.popup_padding = dp(9);
+    const auto scaled = resolve_theme(compact);
+    check(scaled.select().metrics.popup_padding == 9 && scaled.auto_complete().metrics.popup_padding == 10 &&
+              scaled.tree_select().selector.popup_padding == 10 && scaled.mentions().metrics.popup_padding == 10 &&
+              scaled.dropdown().metrics.padding == 10,
+          "shared popup padding must depend on the seed and preserve component overrides");
     check(parent.identity() != base.identity() && parent.diagnostic_json().find("\"select\":") != std::string::npos,
           "Select hash or serialization omitted");
 }

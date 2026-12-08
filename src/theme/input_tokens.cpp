@@ -1,4 +1,5 @@
 #include "theme/input_tokens.hpp"
+#include "theme/theme_algorithms.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -32,8 +33,7 @@ InputTokenSet derive_input_tokens(const AntDesignDefaultSeed& seed, const ThemeM
     // LG uses lineHeightLG; horizontal control padding is 8 / 12, not sizeXS.
     InputTokenSet result;
     result.border_width = seed.line_width;
-    result.affix_padding = std::max(0.0F, seed.size_unit * (seed.size_step - 3.0F));
-    // Compact sizeXXS and default sizeXXS share this formula, unlike sizeXS.
+    result.affix_padding = std::max(0.0F, size_xxs(seed));
     const auto metrics = [&](float height, float font, float ratio, float padding, float radius, bool large) {
         const float line = font * ratio;
         const float half = (height - line) * 5.0F;

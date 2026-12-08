@@ -5,6 +5,12 @@
 #include <span>
 
 namespace ryn::detail {
+[[nodiscard]] constexpr float size_xxs(const AntDesignDefaultSeed& seed) {
+    // Locked Ant Design 6.6.5 derives paddingXXS and marginXXS from sizeXXS.
+    // Compact reduces sizeStep by two and computes sizeXXS one step below it.
+    return seed.size_unit * (seed.size_step - 3.0F);
+}
+
 [[nodiscard]] constexpr bool uses_dark_palette(std::span<const ThemeAlgorithm> algorithms) {
     // Default starts a new palette. Compact changes metrics without selecting colors.
     for (auto algorithm = algorithms.rbegin(); algorithm != algorithms.rend(); ++algorithm) {

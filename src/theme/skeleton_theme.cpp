@@ -14,8 +14,7 @@ SkeletonThemeToken derive_skeleton(const AntDesignDefaultSeed& seed, const Theme
     auto& m = t.metrics;
     m.title_height = map.control_height / 2;
     m.block_radius = map.border_radius_small;
-    const auto xxs = map.size_small == map.size ? map.size_xs : seed.size_unit * (seed.size_step - 3);
-    m.paragraph_margin_top = map.size_large + xxs;
+    m.paragraph_margin_top = map.size_large + size_xxs(seed);
     m.paragraph_line_height = map.control_height / 2;
     m.title_paragraph_gap = map.control_height_small;
     m.row_gap = map.control_height / 2;

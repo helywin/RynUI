@@ -2246,7 +2246,7 @@ SelectThemeToken derive_select(const AntDesignDefaultSeed& seed, const ThemeMapT
     token.metrics = {map.control_height,
                      map.size_small,
                      std::max(0.0F, (map.control_height - token.typography.line_height) / 2),
-                     map.size_xs / 2,
+                     std::max(0.0F, detail::size_xxs(seed)),
                      map.border_radius_large,
                      seed.size_unit,
                      map.border_radius_small};
@@ -5939,7 +5939,12 @@ ThemeSnapshot resolve_theme(const ThemeConfig& config, const ThemeSnapshot* pare
             throw std::invalid_argument("Dropdown z-index exceeds supported range");
         }
         dropdown.background = alias.color_background_elevated;
-        dropdown.metrics = {map.size_xs / 2, map.control_height, 160, 320, seed.size_unit, map.border_radius_large};
+        dropdown.metrics = {std::max(0.0F, detail::size_xxs(seed)),
+                            map.control_height,
+                            160,
+                            320,
+                            seed.size_unit,
+                            map.border_radius_large};
         dropdown.shadow = alias.box_shadow_secondary;
         dropdown.z_index_popup = seed.z_index_popup_base + 50;
     }
