@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from functools import lru_cache
 from pathlib import Path
 
 from .adapters import RunError
@@ -1142,6 +1143,11 @@ def _measure_control_pixels(cell,actual,crops,box,dpr,locked_software_box,
             raise ProtocolError('source-over controls require visible alpha')
         foreground=[(second*b+(1-second)*alpha*a)/combined for a,b in zip(foreground,cell['second_rgb'])]
         alpha=combined
+
+        @lru_cache(maxsize=1024)
+        def overlap_sample(rgb):
+            return solve_visible_contributions([v/255 for v in rgb],overlap_basis,alphas=overlap_alphas)
+
     if cell['kind']=='shadow':
         foreground=cell['shadow']['rgb']
         alpha=cell['shadow']['alpha']
@@ -1150,27 +1156,35 @@ def _measure_control_pixels(cell,actual,crops,box,dpr,locked_software_box,
             if any(list(data[p:p+3])!=background for data in crops for p in range(0,len(data),4)):
                 fail('shadow.unidentifiable-flat-output')
             return values,failures
-        basis=visible_basis([v/255 for v in background],[[v/255 for v in foreground]])
+        shadow_color=tuple(v/255 for v in foreground)
+        backing_color=tuple(v/255 for v in background)
+        basis=visible_basis(backing_color,[shadow_color])
+
+        @lru_cache(maxsize=1024)
+        def shadow_sample(rgb8):
+            rgb=tuple(v/255 for v in rgb8)
+            result=solve_visible_contributions(rgb,basis,alphas=[alpha])
+            return rgb,result['valid'],min(1,max(0,result['contributions'][0]))
+
         planes=[[],[]]
         for pixel in range(width*height):
-            lx=(box[0]+pixel%width+.5)/dpr;ly=(box[1]+pixel//width+.5)/dpr
+            x,y=box[0]+pixel%width,box[1]+pixel//width
+            lx,ly=(x+.5)/dpr,(y+.5)/dpr
             distance=rounded_distance(lx,ly,r,cell['radius'])*dpr
-            gaussian=gaussian_rounded_shadow(lx,ly,r,cell['shadow'],cell['radius'])
+            # The border box clips the shadow before the fill composites.
+            predicted=None
+            if distance < -1:
+                predicted=backing_color
+            elif distance > 1:
+                gaussian=gaussian_rounded_shadow(lx,ly,r,cell['shadow'],cell['radius'])
+                predicted=source_over(shadow_color,backing_color,alpha*gaussian)
             for side,data in enumerate(crops):
-                rgb=[v/255 for v in data[pixel*4:pixel*4+3]]
-                result=solve_visible_contributions(rgb,basis,alphas=[alpha])
-                if not result['valid']:
-                    fail('shadow.output-material',side=('native','web')[side],
-                         physical_pixel=[box[0]+pixel%width,box[1]+pixel//width])
-                contribution=result['contributions'][0]
-                planes[side].append(min(1,max(0,contribution)))
-                # The border box clips the shadow before the fill composites.
-                if abs(distance)>1:
-                    shadow_alpha=0 if distance<0 else alpha*gaussian
-                    predicted=source_over([v/255 for v in foreground],[v/255 for v in background],shadow_alpha)
-                    if max(abs(a-b) for a,b in zip(rgb,predicted))>2/255:
-                        fail('shadow.independent-gaussian-profile',side=('native','web')[side],
-                             physical_pixel=[box[0]+pixel%width,box[1]+pixel//width])
+                rgb,valid,contribution=shadow_sample(data[pixel*4:pixel*4+3])
+                if not valid:
+                    fail('shadow.output-material',side=('native','web')[side],physical_pixel=[x,y])
+                planes[side].append(contribution)
+                if predicted is not None and max(abs(a-b) for a,b in zip(rgb,predicted))>2/255:
+                    fail('shadow.independent-gaussian-profile',side=('native','web')[side],physical_pixel=[x,y])
         shifted={**r,'x':r['x']+cell['shadow']['offset'][0],'y':r['y']+cell['shadow']['offset'][1]}
         tails=tuple(i for i in range(width*height) if rounded_distance(
             (box[0]+i%width+.5)/dpr,(box[1]+i//width+.5)/dpr,shifted,cell['radius'])>cell['shadow']['blur'])
@@ -1194,12 +1208,28 @@ def _measure_control_pixels(cell,actual,crops,box,dpr,locked_software_box,
     contrast=max(abs(f-b) for f,b in zip(foreground,background,strict=True))
     weak_fill=(locked_software_box and cell['kind']=='fill' and alpha==1 and
                0<4*contrast*CAPS['pixels.coverage_local_relative_error']<1)
-    flat_rgb=[round(v*255) for v in source_over([v/255 for v in foreground],[v/255 for v in background],alpha)]
+    front_color=tuple(v/255 for v in foreground)
+    backing_color=tuple(v/255 for v in background)
+    backing_rgb=bytes(background)
+    flat_rgb=bytes(round(v*255) for v in source_over(front_color,backing_color,alpha))
+    color_difference=lru_cache(maxsize=1024)(rgb8_delta_e00)
+
+    # The material is fixed for this control. Position, side and masks are
+    # still checked per pixel, including on a repeated invalid RGB sample.
+    @lru_cache(maxsize=1024)
+    def measured_coverage(rgb):
+        try:
+            k=unmix_coverage([v/255 for v in rgb],front_color,backing_color,alpha,byte_error=1/255)['coverage']
+        except ProtocolError:
+            return None
+        # Bound the mathematical integration value only after validation.
+        return min(1,max(0,k))
+
     planes=[[],[]]
     for pixel in range(width*height):
         x,y=box[0]+pixel%width+.5,box[1]+pixel//width+.5
         lx,ly=x/dpr,y/dpr
-        observed=[list(data[pixel*4:pixel*4+3]) for data in crops]
+        observed=[data[pixel*4:pixel*4+3] for data in crops]
         if weak_fill:
             area=physical_box_coverage(r,x,y,dpr)
             for side,rgb in enumerate(observed):
@@ -1213,24 +1243,24 @@ def _measure_control_pixels(cell,actual,crops,box,dpr,locked_software_box,
             border=cell.get('border',0)*dpr
             distance=max(distance,-distance-border) if border else distance
             if abs(distance)>1:
-                expected_rgb=background if distance>1 else flat_rgb
+                expected_rgb=backing_rgb if distance>1 else flat_rgb
                 for side,rgb in enumerate(observed):
-                    if rgb8_delta_e00(rgb,expected_rgb)>1:
+                    if color_difference(rgb,expected_rgb)>1:
                         fail('geometry.independent-shape-or-guard',side=('native','web')[side],
                              physical_pixel=[int(x),int(y)])
         if cell['kind'] in ('fill','alpha','sourceover') and distance<=-1:
             # Keep transport zero only on integer-phase opaque flat sentinels.
             # Per-side correctness is independent of paired agreement.
-            collect('color.flat_delta_e00',rgb8_delta_e00(*observed))
+            collect('color.flat_delta_e00',color_difference(*observed))
             if alpha==1 and cell['kind']=='fill' and cell['identity'].split('.')[1].startswith('rgb'):
                 collect('transport.max_channel_residual',max(abs(a-b) for a,b in zip(*observed)))
             for rgb in observed:
-                if rgb8_delta_e00(rgb,flat_rgb)>1:
+                if color_difference(rgb,flat_rgb)>1:
                     fail('color.independent-source-over')
         if overlap_basis is not None:
             vectors=[]
             for side,rgb in enumerate(observed):
-                solved=solve_visible_contributions([v/255 for v in rgb],overlap_basis,alphas=overlap_alphas)
+                solved=overlap_sample(rgb)
                 if not solved['valid']:
                     matches=False
                     if side==1 and locked_software_box:
@@ -1246,19 +1276,14 @@ def _measure_control_pixels(cell,actual,crops,box,dpr,locked_software_box,
             collect('overlap.contribution_max_error',max(abs(a-b) for a,b in zip(*vectors)))
             continue
         if foreground==background or alpha==0:
-            if any(rgb!=background for rgb in observed):fail('guard.unidentifiable-flat-output')
+            if any(rgb!=backing_rgb for rgb in observed):fail('guard.unidentifiable-flat-output')
             continue
         for side,rgb in enumerate(observed):
-            try:
-                unmixed=unmix_coverage([v/255 for v in rgb],[v/255 for v in foreground],
-                                      [v/255 for v in background],alpha,byte_error=1/255)
-                k=unmixed['coverage']
-                # Only accept the proven quantization interval, then bound
-                # the mathematical integration value. It is never a color repair.
-                planes[side].append(min(1,max(0,k)))
-            except ProtocolError:
+            k=measured_coverage(rgb)
+            if k is None:
                 fail('material.unmix')
-                planes[side].append(0)
+                k=0
+            planes[side].append(k)
         ink_core=0
         if cell['kind']=='text':
             for side,outline in enumerate(text_outlines):
@@ -1276,7 +1301,7 @@ def _measure_control_pixels(cell,actual,crops,box,dpr,locked_software_box,
                 k=planes[side][-1]
                 if ink is True and k<.98 or ink is False and k>1/255:
                     fail('font.independent-outline',side=('native','web')[side],physical_pixel=[int(x),int(y)],
-                         expected='ink' if ink else 'clear',observed_rgb=observed[side])
+                         expected='ink' if ink else 'clear',observed_rgb=list(observed[side]))
         if placed_icons is not None:
             from .glyph_witness import icon_ink_at
             ink=icon_ink_at(placed_icons,int(x),int(y))
@@ -1284,7 +1309,7 @@ def _measure_control_pixels(cell,actual,crops,box,dpr,locked_software_box,
             for side,k in enumerate((planes[0][-1],planes[1][-1])):
                 if ink is True and k<.98 or ink is False and k>1/255:
                     fail('icon.independent-outline',side=('native','web')[side],physical_pixel=[int(x),int(y)],
-                         expected='ink' if ink else 'clear',observed_rgb=observed[side])
+                         expected='ink' if ink else 'clear',observed_rgb=list(observed[side]))
         elif icon_outlines is not None:
             for side,outlines in enumerate(icon_outlines):
                 icon_witnesses=[outline_witness(prior,(lx-origin[0])/scale,(origin[1]-ly)/scale,1/(scale*dpr))
@@ -1294,11 +1319,11 @@ def _measure_control_pixels(cell,actual,crops,box,dpr,locked_software_box,
                     k=planes[side][-1]
                     if any(icon_witnesses) and k<.98 or not any(icon_witnesses) and k>1/255:
                         fail('icon.independent-outline',side=('native','web')[side],physical_pixel=[int(x),int(y)],
-                             expected='ink' if any(icon_witnesses) else 'clear',observed_rgb=observed[side])
+                             expected='ink' if any(icon_witnesses) else 'clear',observed_rgb=list(observed[side]))
         # Both outlines must prove solid ink before a pixel enters the
         # interior color gate. Edge pixels still participate in coverage.
         if ink_core==2:
-            collect('color.text_interior_delta_e00',rgb8_delta_e00(*observed),pixel=[int(x),int(y)])
+            collect('color.text_interior_delta_e00',color_difference(*observed),pixel=[int(x),int(y)])
     if planes[0]:
         # Support was checked against the independent geometry above.
         # A square corner may legitimately touch four partially covered pixels.
@@ -1497,9 +1522,6 @@ def gaussian_rounded_shadow(x,y,rect,shadow,radius):
         raise ProtocolError('shadow model is outside finite pilot scope')
     left,top=rect['x']+shadow['offset'][0],rect['y']+shadow['offset'][1]
     return _gaussian_integral(x-left,y-top,rect['width'],rect['height'],shadow['blur'],radius)
-
-
-from functools import lru_cache
 
 
 @lru_cache(maxsize=100000)

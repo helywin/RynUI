@@ -1,5 +1,6 @@
 """Finite calibration math/schema/evidence mechanisms, explicitly simulated inputs."""
 from copy import deepcopy
+import json
 from pathlib import Path
 import struct
 import sys
@@ -14,7 +15,8 @@ sys.path.insert(0,str(ROOT/'tools'))
 from demo_differential.calibration import (POLICY,CAPS,candidate_rows,control_cells,mutated_cells,
     png_metadata,verify_profile_evidence,evidence_manifest,outline_point,outline_witness,measure_controls,
     weak_fill_pixel_matches,control_icon_outlines,control_text_origin,software_box_source_over,
-    hard_clip_matches_device_grid,physical_box_coverage,_ProfileProof,canvas_guard,sha,verify_transparent_probe)
+    hard_clip_matches_device_grid,physical_box_coverage,_ProfileProof,_measure_control_pixels,canvas_guard,sha,
+    verify_transparent_probe)
 from demo_differential.protocol import ProtocolError,FIXTURES,read,validate
 from demo_differential.adapters import RunError
 from demo_differential.glyph_witness import GlyphWitness, place
@@ -409,6 +411,23 @@ class CalibrationTests(unittest.TestCase):
             name='geometry.independent-shape-or-guard'
             self.assertIn(name,failures)
             self.assertEqual(details['first_hard_failures'][name]['physical_pixel'],[8,10])
+
+    def test_icon_failure_keeps_json_rgb8_and_first_coordinate(self):
+        rect=dict(x=2,y=3,width=2,height=2)
+        cell=dict(kind='icon',rect=rect,foreground=[255]*3,background=[0]*3)
+        actual=[{'source':{'ink_boxes':[rect]}}]*2
+        crops=[bytes((128,128,128,255))*4,bytes((255,255,255,255))*4]
+        outlines=[[(None,(2,3),1)]]*2
+        with patch('demo_differential.glyph_witness.icon_ink_at',return_value=True), \
+                patch('demo_differential.calibration.outline_witness',return_value=True):
+            for raster,contours in (((),None),(None,outlines)):
+                with self.subTest(raster=raster):
+                    _,failures=_measure_control_pixels(cell,actual,crops,(2,3,4,5),1,False,
+                                                       None,None,contours,raster)
+                    witness=failures['icon.independent-outline']
+                    self.assertEqual(witness,dict(side='native',physical_pixel=[2,3],
+                                                  expected='ink',observed_rgb=[128]*3))
+                    self.assertEqual(json.loads(json.dumps(witness)),witness)
 
     def test_independent_overlap_allows_the_exact_software_edge_byte_encoding(self):
         background=[0,0,0]
