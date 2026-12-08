@@ -55,7 +55,7 @@
   - 已实测的宽阴影共享路径见 [实际视口与硬裁剪](evidence/294-visible-rounded-shadow-aperture.md)。
   - 渐变测试作用域的双背景、硬停点与重复 alpha 对照见 [实际能力边界](evidence/296-gradient-control-capability-boundary.md)。
 - [ ] 6.4 实现 pinned-font 与 system-font profile、font hash/face/fallback 检查；测试缺字/意外 fallback/系统字体错配失败，保留旧 page acceptance 的 system_fonts 合同与普通 Gallery 默认字体行为。
-- [ ] 6.5 实现重复正控制、留出 corpus、最小负控制与 hard cap 的自动校准；通过 1/1.25/1.5/2 的数学输入、噪声过大不可分离、阈值自动放宽和过量 mask 负例，校准失败不能出 pass。
+- [x] 6.5 实现重复正控制、留出 corpus、最小负控制与 hard cap 的自动校准；通过 1/1.25/1.5/2 的数学输入、噪声过大不可分离、阈值自动放宽和过量 mask 负例，校准失败不能出 pass。见 [发布时逐试验重算](evidence/298-calibration-single-publication-pass.md)。
 - [ ] 6.6 补齐真实 fault corpus：颜色、圆角、裁切、正式图标缺失、错字体/字号、clip/alpha，连同第 4 阶段故障明确所需检出层；通过单元/meta 协议测试，实际 GPU 红绿留在对应平台项验收。
 - [ ] 6.7 记录比较算法、度量单位、阈值来源及硬上限、字体与色域边界。运行该阶段 PYTEST 和 CORE 定向测试，回归本变更已落地修复涉及的普通入口及独立对照，验证共享路径的代表性正负例和实际受影响的组件，记录未校准环境和平台 GPU 证据范围。
 
@@ -88,7 +88,7 @@
 - [ ] 9.3 实现独立 reference migration/lock 与 profile/meta 检查，拒绝用 native 输出更新 baseline；通过更换 Web source/fixture/expected 的漂移负例及同参考重跑测试。
 - [ ] 9.4 接入仓库 CI 的 targeted、pilot/meta 和显式 full shards、资源/超时预算与取消报告。发布命令、冷/热分阶段统计和实测瓶颈。用 CI 配置/选择器测试验证影响集合及未执行结果，验证任何对照或比较复用均保持判定输入、覆盖和负例检出。
 
-实采复用基准见 [校准控制块](evidence/291-calibration-rgb8-reuse.md) 和 [比较区笔画与色差](evidence/295-comparison-invariant-values.md)。
+实采复用基准见 [校准控制块](evidence/291-calibration-rgb8-reuse.md)、[比较区笔画与色差](evidence/295-comparison-invariant-values.md) 和 [校准发布阶段](evidence/298-calibration-single-publication-pass.md)。
 
 ## 10. Linux：扩展后实际 GPU 自动验收
 

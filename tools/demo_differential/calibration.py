@@ -305,7 +305,7 @@ def verify_profile_evidence(profile, *, image_module=None,native_binary_sha256=N
     return _verified_thresholds(profile, evidence_manifest(profile), image_module, native_binary_sha256)
 
 
-def _verified_thresholds(profile, evidence, image_module, binary_sha256):
+def _reconstruct_metrics(evidence, image_module, binary_sha256=None, *, measurements=None):
     manifest,paths,root=evidence
     if image_module is not None:
         site=Path(image_module.__file__).resolve().parent.parent
@@ -317,9 +317,12 @@ def _verified_thresholds(profile, evidence, image_module, binary_sha256):
         files={f['path']:f for f in manifest['tools']['files']}
         if files.get(manifest['tools']['native_binary'],{}).get('sha256')!=binary_sha256:
             raise RunError(3,'calibration','profile was calibrated against another native binary/configuration')
-    # Trial re-evaluation is mandatory. A summary, signature-shaped marker or
-    # arbitrary positive_max is never sufficient to produce a threshold.
-    recomputed=evaluate_trials(manifest,paths,root,image_module=image_module)
+    return evaluate_trials(manifest,paths,root,image_module=image_module,measurements=measurements)
+
+
+def _verified_thresholds(profile, evidence, image_module, binary_sha256):
+    # A supplied profile must reconstruct from actual trials in this invocation.
+    recomputed=_reconstruct_metrics(evidence,image_module,binary_sha256)
     if recomputed != profile['metrics']:
         raise RunError(3,'calibration','profile metrics do not reconstruct from actual controls')
     return {row['identity']:row['threshold'] for row in recomputed}
@@ -1748,17 +1751,18 @@ def calibrate(options):
         evidence_path.write_bytes(encoded)
         report['evidence_manifest']=evidence_path.name
         report['measurements']=[]
-        rows=evaluate_trials(manifest,{a['path']:directory/a['path'] for a in manifest['artifacts']},directory,
-                             image_module=library,measurements=report['measurements'])
         profile=dict(schema_version=1,identity='pilot-pinned-font',**bound,corpus_hash=digest(corpus),repetitions=repetitions,
-            calibration_kind=KIND,scope=scope,calibrated=True,metrics=rows,masks=[],color=color,
+            calibration_kind=KIND,scope=scope,calibrated=True,masks=[],color=color,
             evidence=dict(path=evidence_path.relative_to(ROOT).as_posix(),sha256=evidence_sha,
                 train_ids=[t['identity'] for t in manifest['trials'] if t['partition']=='train'],
                 holdout_ids=[t['identity'] for t in manifest['trials'] if t['partition']=='holdout'],
                 negative_ids=[t['identity'] for t in manifest['trials'] if t['partition']=='negative'],
                 control_definition_sha256=sha(FIXTURES/'pilot-calibration.json'),policy_sha256=digest(policy),
                 observations_and_captures_manifest_sha256=digest(manifest['artifacts'])))
-        verify_profile_evidence(profile,image_module=library)
+        # Derive publication metrics directly from the same checked, on-disk
+        # manifest a later consumer opens. Retain the details from that pass.
+        profile['metrics']=_reconstruct_metrics(evidence_manifest(profile),library,measurements=report['measurements'])
+        validate('profile',profile)
         pending=directory/'.profile.pending';write_json(pending,profile)
         os.replace(pending,directory/'profile.json')
         report.update(status='pass',exit_code=0,published=True,profile='profile.json')

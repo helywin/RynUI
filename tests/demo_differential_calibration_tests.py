@@ -242,6 +242,19 @@ class CalibrationTests(unittest.TestCase):
         wrong['color']={'profile':'sRGB-SDR','alpha':'opaque','channel_order':'RGBA'}
         with self.assertRaises(ProtocolError):validate('profile',wrong)
 
+    def test_consuming_a_profile_compares_the_reconstructed_rows(self):
+        metrics = [{'identity': 'geometry.logical_px', 'threshold': .25}]
+        profile = {'calibrated': True, 'metrics': deepcopy(metrics)}
+        evidence = ({}, {}, ROOT)
+        with patch('demo_differential.calibration.validate'), \
+             patch('demo_differential.calibration.evidence_manifest', return_value=evidence), \
+             patch('demo_differential.calibration._reconstruct_metrics', return_value=metrics) as reconstruct:
+            self.assertEqual(verify_profile_evidence(profile), {'geometry.logical_px': .25})
+            reconstruct.assert_called_once_with(evidence, None, None)
+            profile['metrics'][0]['threshold'] = .26
+            with self.assertRaisesRegex(RunError, 'metrics do not reconstruct'):
+                verify_profile_evidence(profile)
+
     def test_train_holdout_content_and_fault_input_are_frozen(self):
         corpus=read(FIXTURES/'pilot-calibration.json')
         before=deepcopy(corpus)
