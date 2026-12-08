@@ -166,6 +166,14 @@ class ComparisonTests(unittest.TestCase):
         web['text'] = [{'content': 'X', **synthetic_glyph(), 'boxes': [area(20, 20, 3, 5)]}]
         web['tokens']['platform_fonts'] = [{'postScriptName': 'ControlFont', 'isCustomFont': True}]
         self.assertEqual(self.compare(values)[0], [])
+        web['text'][0]['semantic_groups'][0]['line'] = 1
+        self.assertTrue(any(f['category'] == 'typography' and f.get('span') == [0, 1]
+                            and f['expected'] == 1 and f['actual'] == 0 for f in self.compare(values)[0]))
+        web['text'][0]['semantic_groups'][0]['line'] = 0
+        native['text'][0]['ink_instances'][0]['line'] = 1
+        with self.assertRaisesRegex(ProtocolError, 'different line'):
+            self.compare(values)
+        native['text'][0]['ink_instances'][0]['line'] = 0
         self.assertTrue(any(f['category'] == 'typography' for f in self.compare(values, set())[0]))
         native['text'][0]['font_runs'][0]['font']['sha256'] = 'b' * 64
         with self.assertRaises(RunError) as error:

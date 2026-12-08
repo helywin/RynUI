@@ -4138,6 +4138,9 @@ def compare_checkpoint(case, declaration, native, web, images, thresholds, color
                            weights.get((run['font']['sha256'],run['font']['face_index']))!=web_weight for run in bn['font_runs']):
                         fail('typography',target,'actual font face weight/size differs between paired semantic runs')
                 for ga,gb in paired_text_groups(aw,bn,allow_native_cull=layered):
+                    if not ga['content'].isspace() and ga['line'] != gb['line']:
+                        fail('typography', target, 'observed text wraps at different UTF-8 ranges',
+                             span=[ga['byte_begin'], ga['byte_end']], expected=ga['line'], actual=gb['line'])
                     advance_cap=thresholds.get('text.geometry_logical_px',.5)
                     error=_text_advance_error(ga,gb,layered=layered)
                     if error>advance_cap:

@@ -412,6 +412,9 @@ def text_groups(text, side, *, allow_native_cull=False):
         seen.add((begin,end))
         string = encoded[begin:end].decode('utf-8')
         boxes = group.get('boxes')
+        line = group.get('line')
+        if type(line) is not int or line < 0:
+            raise ProtocolError('semantic group lacks an actual line index')
         if (not isinstance(boxes,list) or not boxes and not (culled or string.isspace()) or
                 type(group.get('advance')) not in (int,float) or not math.isfinite(group['advance']) or group['advance'] < 0):
             raise ProtocolError('semantic group has no actual layout boxes')
@@ -422,9 +425,11 @@ def text_groups(text, side, *, allow_native_cull=False):
             if not (culled or string.isspace()) and not instances:
                 raise ProtocolError('printable semantic group has no actual glyph primitive')
             for instance in instances:
-                if (instance.get('rotation_degrees') != 0 or not isinstance(instance.get('line'),int)
+                if (instance.get('rotation_degrees') != 0 or type(instance.get('line')) is not int
                         or 'color' not in instance or 'clip' not in instance or 'translation' not in instance):
                     raise ProtocolError('glyph material/clip/ownership unavailable or unsupported')
+                if instance['line'] != line:
+                    raise ProtocolError('actual glyph primitive belongs to a different line')
         result.append({**group, 'content': string})
     intervals = sorted(seen)
     if intervals[0][0] != 0 or intervals[-1][1] != len(encoded) or any(a[1] != b[0] for a,b in zip(intervals,intervals[1:])):
