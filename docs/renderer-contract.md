@@ -48,6 +48,8 @@ Kind 7 表达方角边框的底边。`shape_rect` 保存完整外框，`effect_p
 
 固定差分环境可启用 SDL 的 Skia 圆角覆盖。后端对合格的圆角 Quad、实色圆角 Effect、圆角描边及离散外阴影生成物理像素 R8 覆盖，沿用同一有序命令、材质和资源上传事务。存储范围是完整形状绘制范围与实际物理视口、半开硬裁剪的交集，计算阴影时保留完整投影几何。纹理受实际设备限额约束，paint 及其他不适用的几何继续走相应 shader。原生捕获记录启用的光栅方式和已提交的覆盖绘制次数。
 
+顶层场景的一条完整外阴影绘制命令可以共用一个 R8 掩码。组内使用相同的主体、镂空、颜色和硬裁剪，按有序命令在透明表面合成后一次写入实际目标。派生掩码归属当前 Effect GPU buffer，按实际提交的源字节和设备尺寸重用，跟随资源退役。
+
 Kind 6 使用投影形状上的二维 Gaussian 积分，σ 为模糊半径的一半。矩形和圆角之间的中央条带使用可分离积分，左右圆角条带使用有界的八点数值积分。主体镂空覆盖为零时省去模糊采样。
 
 新 path 的 CPU geometry 为 typed variant，验证类型、有限数值、角度范围、描边及箭头 base 必须落在直边内；CPU 类型无 packed layout 承诺。packed `shadow_params.yzw` 在 kind 3 为不随 DPI 缩放的 start/sweep radians（末项为零），kind 4 为物理 fitted dash/gap/phase，kind 5 为沿边 center/half-width/length；`material_params.z` 为 kind 4 的四角 bitmask 或 kind 5 的方向。draw bounds 包含整个 path 和 AA guard，ancestor/viewport clip 仍为硬边界。新 path 使用共同资源上传、reference 和 HLSL，不增加组件私有上传或 backend 分支。

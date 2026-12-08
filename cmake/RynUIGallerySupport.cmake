@@ -28,6 +28,8 @@ add_custom_command(OUTPUT "${rynui_gallery_demo_build}"
         "${PROJECT_SOURCE_DIR}/tests/CMakeLists.txt"
         "${PROJECT_SOURCE_DIR}/tests/demo_differential_calibration_main.cpp"
         "${PROJECT_SOURCE_DIR}/tests/demo_differential_control_geometry.hpp"
+        "${PROJECT_SOURCE_DIR}/tests/demo_differential_shape_blend.cpp"
+        "${PROJECT_SOURCE_DIR}/tests/demo_differential_shape_blend.hpp"
         "${PROJECT_SOURCE_DIR}/docs/renderer-contract.md"
         "${PROJECT_SOURCE_DIR}/tests/fixtures/demo-differential/pilot-calibration.json"
     VERBATIM)

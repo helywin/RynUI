@@ -58,16 +58,15 @@ def read_shadow_plane(output, process_dir, request, request_path, manifest, bina
     commands = record['submitted_commands']
     cells = request['cells']
     controls = record['controls']
-    if include_caster:
-        expected = [('quad',1),('rounded_effect',len(cells)),('quad',1)]
-        if [row['source'].get('packed_index') for row in controls]!=list(range(len(cells))):
-            raise ProtocolError('hidden native popup shadows did not retain their paint order')
-    else:
-        expected = [('quad',1)] + [('rounded_effect',1),('quad',1)]*len(cells)
+    first_grouped = next((i for i,cell in enumerate(cells) if cell.get('omit_caster_fill')),len(cells)-1)
+    expected = [('quad',1)] + [('rounded_effect',1),('quad',1)]*first_grouped + [
+        ('rounded_effect',len(cells)-first_grouped),('quad',1)]
+    if [row['source'].get('packed_index') for row in controls]!=list(range(len(cells))):
+        raise ProtocolError('hidden native shadows did not retain their paint order')
     if [(row['kind'],row['instance_count']) for row in commands] != expected:
         raise ProtocolError('hidden native shadow command sequence changed')
     for index,(cell,row) in enumerate(zip(cells,controls,strict=True)):
-        _verify_shadow_control(cell,row,commands,1 if include_caster else 2*index+1)
+        _verify_shadow_control(cell,row,commands,2*min(index,first_grouped)+1)
     if include_caster and (controls[-1]['source']['occluding_fill'].get('actual_shape') != caster or
                           controls[-1]['source']['occluding_fill'].get('radius') != cells[-1]['radius']):
         raise ProtocolError('hidden native popup fill geometry differs')
@@ -119,7 +118,7 @@ def _shadow_cells(layers, backdrop):
 
 
 def capture_shadow_plane(manifest, root, binary, caster, radius, shadows, aperture, backdrop, *, halo=None,
-                         include_caster=False):
+                         include_caster=False, grouped=False):
     from .calibration import KIND, request_bytes
 
     launch_id = uuid.uuid4().hex
@@ -135,6 +134,9 @@ def capture_shadow_plane(manifest, root, binary, caster, radius, shadows, apertu
     cells = _shadow_cells(layers,backdrop)
     if include_caster:
         for cell in cells[:-1]:
+            cell['omit_caster_fill'] = True
+    elif grouped:
+        for cell in cells[len(cells)-len(shadows):-1]:
             cell['omit_caster_fill'] = True
     request = dict(schema_version=1,calibration_kind=KIND,nonce=uuid.uuid4().hex,process_launch_id=launch_id,
                    side='native',partition='train',board='train',fault='none',restart=False,repetitions=1,

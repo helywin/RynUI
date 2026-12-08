@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace ryn::detail {
@@ -47,5 +48,10 @@ rasterize_locked_shape(const LockedShapeGeometry& shape, std::uint32_t viewport_
                                                                         std::uint32_t viewport_width,
                                                                         std::uint32_t viewport_height,
                                                                         const std::array<float, 4>& clip);
+
+// All members are exterior shadows of the same caster, clipped to the same aperture.
+[[nodiscard]] std::optional<LockedShapeCoverage>
+rasterize_locked_shadow_group(std::span<const LockedShapeGeometry> shadows, std::uint32_t viewport_width,
+                              std::uint32_t viewport_height, const std::array<float, 4>& clip);
 
 } // namespace ryn::detail

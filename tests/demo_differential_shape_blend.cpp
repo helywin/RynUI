@@ -321,6 +321,9 @@ std::vector<std::uint8_t> shadow_group_alpha(const ShadowGroupSource& source) {
 NativeShadowCoverage shadow_group_native_alpha(const ShadowGroupSource& source) {
     NativeShadowCoverage coverage;
     coverage.opaque_alpha.resize(static_cast<std::size_t>(source.width) * source.height);
+    auto shadow_only = source;
+    shadow_only.include_white_fill = false;
+    coverage.grouped_alpha = shadow_group_alpha(shadow_only);
     coverage.layers.reserve(source.shadows.size());
     for (const auto& shadow : source.shadows) {
         LockedShapeGeometry layer{source.caster, source.radius};
@@ -359,6 +362,8 @@ NativeShadowCoverage shadow_group_native_alpha(const ShadowGroupSource& source) 
                 const auto at = static_cast<std::size_t>(y + fill->top) * source.width + x + fill->left;
                 coverage.opaque_alpha[at] = static_cast<std::uint8_t>(
                     (coverage.opaque_alpha[at] * (255 - fill->pixels[raster_index]) + 127) / 255);
+                coverage.grouped_alpha[at] = static_cast<std::uint8_t>(
+                    (coverage.grouped_alpha[at] * (255 - fill->pixels[raster_index]) + 127) / 255);
             }
         }
     }

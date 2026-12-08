@@ -5,10 +5,35 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstring>
 #include <memory>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace ryn::detail {
+namespace {
+
+bool is_locked_exterior_shadow(const RoundedEffectGpuInstance& effect) {
+    return effect.effect_params[3] == static_cast<float>(graphics::RoundedEffectKind::exterior_shadow) &&
+           effect.material_params[2] == static_cast<float>(graphics::RoundedShadowFilter::device_box);
+}
+
+LockedShapeGeometry exterior_shadow(const RoundedEffectGpuInstance& effect) {
+    const auto& shape = effect.shape_rect;
+    const auto& shadow = effect.shadow_params;
+    return {{shape[0], shape[1], shape[2], shape[3]},
+            shadow[0],
+            LockedShapeKind::exterior_shadow,
+            0,
+            0,
+            {shadow[1], shadow[2]},
+            shadow[3],
+            effect.effect_params[0],
+            effect.effect_params[2],
+            effect.color[3] * effect.material_params[0]};
+}
+
+} // namespace
 
 bool SdlSceneRenderer::upload_quad_coverage(QuadGpuBufferHandle handle, std::uint32_t first,
                                             std::span<const graphics::QuadInstance> quads, SceneDeviceMetrics metrics) {
@@ -74,14 +99,8 @@ bool SdlSceneRenderer::upload_effect_coverage(RoundedEffectGpuBufferHandle handl
                 geometry->kind = LockedShapeKind::outline;
                 geometry->outline_width = properties[1];
                 geometry->outline_offset = properties[2];
-            } else if (kind == 6 && effect.material_params[2] == 1) {
-                geometry = base;
-                geometry->kind = LockedShapeKind::exterior_shadow;
-                geometry->shadow_offset = {shadow[1], shadow[2]};
-                geometry->shadow_blur = shadow[3];
-                geometry->shadow_spread = properties[0];
-                geometry->shadow_caster_inset = properties[2];
-                geometry->shadow_alpha = effect.color[3] * opacity;
+            } else if (is_locked_exterior_shadow(effect)) {
+                geometry = exterior_shadow(effect);
             }
         }
         if (!update_coverage(*owner, first + i, geometry, metrics, effect.color, opacity, effect.clip_bounds)) {
@@ -113,48 +132,20 @@ bool SdlSceneRenderer::update_coverage(Resource& owner, std::uint32_t index,
         }
         return true;
     }
-    if (mask->width > capabilities_.maximum_texture_width || mask->height > capabilities_.maximum_texture_height) {
-        last_error_ = "Visible rounded coverage exceeds device texture extent";
-        return false;
-    }
     if (!owner.coverage) {
         owner.coverage = std::make_unique<std::unordered_map<std::uint32_t, CoverageDraw>>();
     }
     auto& draw = (*owner.coverage)[index];
-    if (draw.width < mask->width || draw.height < mask->height) {
-        const auto width =
-            std::max(draw.width, std::min(std::bit_ceil(mask->width), capabilities_.maximum_texture_width));
-        const auto height =
-            std::max(draw.height, std::min(std::bit_ceil(mask->height), capabilities_.maximum_texture_height));
-        release_glyph_texture(draw.texture);
-        draw.texture = create_glyph_texture(width, height);
-        draw.width = width;
-        draw.height = height;
-    }
-    if (!draw.vertices) {
-        draw.vertices = create_glyph_buffer(sizeof(GlyphGpuInstance));
-    }
-    if (!draw.texture || !draw.vertices) {
-        release_coverage(draw);
-        owner.coverage->erase(index);
-        return false;
-    }
     if (geometry->kind == LockedShapeKind::exterior_shadow || geometry->kind == LockedShapeKind::hard_shadow) {
         color[3] = 1;
         opacity = 1;
     }
-    const auto sx = 2.0F / float(metrics.pixel_width);
-    const auto sy = 2.0F / float(metrics.pixel_height);
-    const GlyphGpuInstance packed{
-        {float(mask->left) * sx - 1, 1 - float(mask->top) * sy, float(mask->width) * sx, -float(mask->height) * sy},
-        {0, 0, float(mask->width) / float(draw.width), float(mask->height) / float(draw.height)},
-        {-1, 1, 1, -1},
-        color,
-        {0, 0, opacity, 0}};
-    return upload_glyph_texture(
-               draw.texture,
-               {0, {0, 0, mask->width, mask->height}, 0, mask->width, std::as_bytes(std::span{mask->pixels})}) &&
-           upload_glyph_buffer(draw.vertices, 0, std::as_bytes(std::span{&packed, 1}));
+    if (!upload_coverage_draw(draw, *mask, metrics, color, opacity)) {
+        release_coverage(draw);
+        owner.coverage->erase(index);
+        return false;
+    }
+    return true;
 #else
     (void)owner;
     (void)index;
@@ -166,6 +157,119 @@ bool SdlSceneRenderer::update_coverage(Resource& owner, std::uint32_t index,
     last_error_ = "Pinned rounded coverage was not built";
     return false;
 #endif
+}
+
+bool SdlSceneRenderer::upload_coverage_draw(CoverageDraw& draw, const LockedShapeCoverage& mask,
+                                            SceneDeviceMetrics metrics, std::array<float, 4> color, float opacity) {
+    if (mask.width > capabilities_.maximum_texture_width || mask.height > capabilities_.maximum_texture_height) {
+        last_error_ = "Visible rounded coverage exceeds device texture extent";
+        return false;
+    }
+    if (draw.width < mask.width || draw.height < mask.height) {
+        const auto width =
+            std::max(draw.width, std::min(std::bit_ceil(mask.width), capabilities_.maximum_texture_width));
+        const auto height =
+            std::max(draw.height, std::min(std::bit_ceil(mask.height), capabilities_.maximum_texture_height));
+        release_glyph_texture(draw.texture);
+        draw.texture = create_glyph_texture(width, height);
+        draw.width = width;
+        draw.height = height;
+    }
+    if (!draw.vertices) {
+        draw.vertices = create_glyph_buffer(sizeof(GlyphGpuInstance));
+    }
+    if (!draw.texture || !draw.vertices) {
+        return false;
+    }
+    const auto sx = 2.0F / float(metrics.pixel_width);
+    const auto sy = 2.0F / float(metrics.pixel_height);
+    const GlyphGpuInstance packed{
+        {float(mask.left) * sx - 1, 1 - float(mask.top) * sy, float(mask.width) * sx, -float(mask.height) * sy},
+        {0, 0, float(mask.width) / float(draw.width), float(mask.height) / float(draw.height)},
+        {-1, 1, 1, -1},
+        color,
+        {0, 0, opacity, 0}};
+    return upload_glyph_texture(
+               draw.texture,
+               {0, {0, 0, mask.width, mask.height}, 0, mask.width, std::as_bytes(std::span{mask.pixels})}) &&
+           upload_glyph_buffer(draw.vertices, 0, std::as_bytes(std::span{&packed, 1}));
+}
+
+bool SdlSceneRenderer::prepare_shadow_group_coverage() {
+#if defined(RYNUI_HAS_PINNED_SHAPE_COVERAGE)
+    if (!locked_coverage_ || attachment().composition() || !effect_resources_) {
+        return true;
+    }
+    auto* owner = resource(effect_resources_->buffer(), ResourceKind::effect);
+    if (!owner) {
+        return true;
+    }
+    try {
+        const auto packed = effect_resources_->instances();
+        const auto metrics = attachment().metrics();
+        std::unordered_set<std::uint32_t> visible;
+        for (const auto& command : scene_->commands()) {
+            if (command.kind != graphics::SceneDrawKind::rounded_effect || command.instance_count < 2 ||
+                std::uint64_t(command.first_instance) + command.instance_count > packed.size() ||
+                effect_resources_->draw_binding(command.first_instance, command.instance_count).link) {
+                continue;
+            }
+            const auto effects = packed.subspan(command.first_instance, command.instance_count);
+            const auto& first = effects.front();
+            const auto compatible = [&](const RoundedEffectGpuInstance& effect) {
+                return is_locked_exterior_shadow(effect) && effect.material_params[0] > 0 && effect.color[3] > 0 &&
+                       effect.clip_rect[2] > 0 && effect.clip_rect[3] < 0 && effect.shape_rect == first.shape_rect &&
+                       effect.shadow_params[0] == first.shadow_params[0] &&
+                       effect.effect_params[2] == first.effect_params[2] && effect.clip_bounds == first.clip_bounds &&
+                       std::equal(effect.color.begin(), effect.color.begin() + 3, first.color.begin());
+            };
+            if (!std::ranges::all_of(effects, compatible)) {
+                continue;
+            }
+            const auto cached = owner->shadow_groups.find(command.first_instance);
+            if (cached != owner->shadow_groups.end() && cached->second.metrics == metrics &&
+                cached->second.sources.size() == effects.size() &&
+                std::memcmp(cached->second.sources.data(), effects.data(), effects.size_bytes()) == 0) {
+                visible.insert(command.first_instance);
+                continue;
+            }
+            std::vector<LockedShapeGeometry> shadows;
+            shadows.reserve(effects.size());
+            for (const auto& effect : effects) {
+                shadows.push_back(exterior_shadow(effect));
+            }
+            const auto mask =
+                rasterize_locked_shadow_group(shadows, metrics.pixel_width, metrics.pixel_height, first.clip_bounds);
+            if (!mask) {
+                continue;
+            }
+            auto color = first.color;
+            color[3] = 1;
+            std::vector<RoundedEffectGpuInstance> sources(effects.begin(), effects.end());
+            auto& group = owner->shadow_groups[command.first_instance];
+            if (!upload_coverage_draw(group.draw, *mask, metrics, color, 1)) {
+                release_coverage(group.draw);
+                owner->shadow_groups.erase(command.first_instance);
+                return false;
+            }
+            group.sources = std::move(sources);
+            group.metrics = metrics;
+            visible.insert(command.first_instance);
+        }
+        for (auto group = owner->shadow_groups.begin(); group != owner->shadow_groups.end();) {
+            if (visible.contains(group->first)) {
+                ++group;
+            } else {
+                release_coverage(group->second.draw);
+                group = owner->shadow_groups.erase(group);
+            }
+        }
+    } catch (const std::exception& error) {
+        last_error_ = error.what();
+        return false;
+    }
+#endif
+    return true;
 }
 
 void SdlSceneRenderer::release_coverage(CoverageDraw& draw) noexcept {

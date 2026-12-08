@@ -56,6 +56,7 @@ struct ShadowGroupSource {
 
 struct NativeShadowCoverage {
     std::vector<std::uint8_t> opaque_alpha;
+    std::vector<std::uint8_t> grouped_alpha;
     std::vector<std::vector<std::uint8_t>> layers;
 };
 
@@ -65,8 +66,8 @@ struct NativeShadowCoverage {
 // Replay a verified isolated Chromium layer's black shadows into transparent N32.
 [[nodiscard]] std::vector<std::uint8_t> shadow_group_alpha(const ShadowGroupSource& source);
 
-// Replay the same independently sourced geometry as individual locked R8
-// writes into an opaque UNORM8 target. Empty means no bounded raster.
+// Replay the independently sourced geometry in an opaque UNORM8 target
+// with either individual writes or a single isolated shadow mask.
 [[nodiscard]] NativeShadowCoverage shadow_group_native_alpha(const ShadowGroupSource& source);
 
 } // namespace rynui::example

@@ -151,6 +151,23 @@ def _native_shadow_group(web_rows, native_layers, web_sample_root, sample):
     return matches[0] if len(matches) == 1 else ()
 
 
+def _single_native_shadow_draw(rows, native_stack):
+    if native_stack.get('composition_requests') != []:
+        return False
+    members = [row['source'].get('submitted_membership', ()) for row in rows]
+    if any(len(items) != 1 for items in members):
+        return False
+    command = members[0][0]['command']
+    commands = native_stack['commands']
+    if not 0 <= command < len(commands):
+        return False
+    draw = commands[command]
+    return (draw['kind'] == 2 and draw['count'] == len(rows) and
+            all(items[0]['command'] == command and items[0]['instance'] == index and
+                row['source']['packed_index'] == draw['first'] + index
+                for index,(row,items) in enumerate(zip(rows,members,strict=True))))
+
+
 def _white_popup_fill(shadows, layers, *, web, sample=None):
     source = shadows[0]['source']
     owners = _common_paint_targets(shadows) - {sample}
@@ -195,6 +212,7 @@ class ShapeWitnesses:
         self.blend_samples = {}
         self.shadow_groups = {}
         self.shadow_opaque = {}
+        self.shadow_grouped = {}
         self.shadow_sources = {}
         self.native_shadow_apertures = {}
         self.native_shadow_layers = {}
@@ -325,7 +343,7 @@ class ShapeWitnesses:
         return self.d3d12_chip_codes
 
     def bind_shadow_groups(self, layers, dpr, *, native_layers=(), native_rasterizer=None, native_origin=None,
-                           native_overlap_limit=None, web_sample_root=None, sample=None):
+                           native_overlap_limit=None, web_sample_root=None, sample=None, native_stack=None):
         if dpr==1 and self.paired_shadow_rgb8 and native_rasterizer=='skia-rounded-coverage':
             bind_hard_shadow_backdrops(layers,native_layers,self.root,self.binary,self.blend_samples)
         owned = {}
@@ -345,10 +363,13 @@ class ShapeWitnesses:
             if not (native_rasterizer=='skia-rounded-coverage' and (self.flat_black_rgb8 or self.paired_shadow_rgb8) and
                     (native:=_native_shadow_group(rows,native_layers,web_sample_root,sample))):
                 continue
+            grouped = _single_native_shadow_draw(native, native_stack or {})
             if (self.flat_black_rgb8 and dpr == 1.5 and native_origin is not None and native_overlap_limit is not None):
                 self._bind_native_shadow_aperture(rows,native,spec,shift,witness,native_origin,layers,native_layers,
-                                                  native_overlap_limit,sample=sample)
+                                                  native_overlap_limit,sample=sample,grouped=grouped)
             if self.paired_shadow_rgb8 and (opaque := self.shadow_opaque.get(spec)) is not None:
+                if grouped:
+                    opaque = self.shadow_grouped[spec]
                 native_witness = opaque, spec[6], spec[7], shift
                 binding = (object(), len(rows), witness, native_witness)
                 for row in (*rows, *native):
@@ -357,17 +378,21 @@ class ShapeWitnesses:
                 for row in native:
                     row['native_shadow_witness'] = native_witness
                     row['native_shadow_clip_chain'] = clip_chain
-                    if spec in self.shadow_sources:
+                    if grouped:
+                        row['native_shadow_grouped'] = True
+                        row['native_shadow_sources'] = (opaque,), spec[6], spec[7], shift
+                    elif spec in self.shadow_sources:
                         row['native_shadow_sources'] = self.shadow_sources[spec], spec[6], spec[7], shift
                 if (dpr == 1 and all(value == int(value) for value in spec[:5]) and
                         (web_fill := _white_popup_fill(rows,layers,web=True,sample=sample)) is not None and (
                         native_fill := _white_popup_fill(native,native_layers,web=False,sample=sample)) is not None):
-                    white_groups.append(((*spec,True),shift,(*rows,web_fill),(*native,native_fill)))
-        needed = list(dict.fromkeys(spec for spec,_,_,_ in white_groups if spec not in self.shadow_groups))
+                    white_groups.append(((*spec,True),shift,(*rows,web_fill),(*native,native_fill),grouped))
+        needed = list(dict.fromkeys(spec for spec,_,_,_,_ in white_groups if spec not in self.shadow_groups))
         for start in range(0, len(needed), 8):
             self._shadow_batch(needed[start:start+8])
-        for spec,shift,web_rows,native_rows in white_groups:
-            if (opaque := self.shadow_opaque.get(spec)) is None:
+        for spec,shift,web_rows,native_rows,grouped in white_groups:
+            native_masks = self.shadow_grouped if grouped else self.shadow_opaque
+            if (opaque := native_masks.get(spec)) is None:
                 continue
             group = (len(web_rows), (self.shadow_groups[spec],spec[6],spec[7],shift),
                      (opaque,spec[6],spec[7],shift))
@@ -375,7 +400,7 @@ class ShapeWitnesses:
                 row['white_popup_group'] = group
 
     def _bind_native_shadow_aperture(self, web, native, spec, shift, witness, origin, web_layers, native_layers,
-                                     overlap_limit, *, sample):
+                                     overlap_limit, *, sample, grouped):
         from .native_shadow_witness import capture_shadow_plane
 
         metrics = self.manifest['environment']['metrics']
@@ -397,13 +422,13 @@ class ShapeWitnesses:
 
         def readback(backdrop, *, include_caster=False):
             apertures = self.native_shadow_apertures.setdefault((backdrop,include_caster),{})
-            key = (spec,shift,px,py)
+            key = (spec,shift,px,py,grouped)
             if key not in apertures:
                 if len(apertures)>=24:
                     return None
                 apertures[key] = capture_shadow_plane(
                     self.manifest,self.root,self.binary,caster,radius,sources,aperture,backdrop,
-                    include_caster=include_caster)
+                    include_caster=include_caster,grouped=grouped)
             return apertures[key],width,height,shift
 
         opaque = readback((255,)*3)
@@ -462,6 +487,9 @@ class ShapeWitnesses:
             return web_planes
 
         def native_sources():
+            if grouped:
+                sample = readback((255,)*3)
+                return (sample[0],) if sample is not None else None
             key = spec,shift,px,py
             if key not in self.native_shadow_layers:
                 if len(self.native_shadow_layers)>=24:
@@ -504,12 +532,12 @@ class ShapeWitnesses:
             halo = (shape,lower_native['radii'],(0,0,0,2,lower_native['alpha']),(5,145,255))
 
             def read_halo(halo=halo):
-                key = spec,shift,px,py,tuple(halo[0].values()),halo[1:]
+                key = spec,shift,px,py,tuple(halo[0].values()),halo[1:],grouped
                 if key not in self.native_halo_apertures:
                     if len(self.native_halo_apertures)>=8:
                         return None
                     self.native_halo_apertures[key] = capture_shadow_plane(
-                        self.manifest,self.root,self.binary,caster,radius,sources,aperture,(255,)*3,halo=halo)
+                        self.manifest,self.root,self.binary,caster,radius,sources,aperture,(255,)*3,halo=halo,grouped=grouped)
                 return self.native_halo_apertures[key],width,height,shift
 
             proof = backdrop,rgb,read_halo
@@ -547,6 +575,8 @@ class ShapeWitnesses:
                     opaque = result['opaque']
                     self.shadow_opaque[spec] = _shadow_plane(
                         output, opaque, f'shadow-opaque-alpha-{index}.r8', width * height)
+                    self.shadow_grouped[spec] = _shadow_plane(
+                        output, opaque.get('grouped'), f'shadow-grouped-alpha-{index}.r8', width * height)
                     sources = opaque.get('layers')
                     if not isinstance(sources, list) or len(sources) != len(spec[8]):
                         raise ProtocolError('CPU shadow witness omitted an ordered source coverage plane')

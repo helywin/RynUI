@@ -145,6 +145,18 @@ class RoundedWitnessTests(unittest.TestCase):
         web, native = candidates()
         self.assertIsNone(sample(web, native+deepcopy(native)))
 
+    def test_grouped_shadow_requires_the_complete_observed_draw(self):
+        from demo_differential.shape_witness import _single_native_shadow_draw
+
+        rows = [dict(source=dict(packed_index=8+i,submitted_membership=[dict(command=0,instance=i)])) for i in range(3)]
+        stack = dict(composition_requests=[],commands=[dict(kind=2,first=8,count=3)])
+        self.assertTrue(_single_native_shadow_draw(rows,stack))
+        self.assertFalse(_single_native_shadow_draw(rows[:2],stack))
+        self.assertFalse(_single_native_shadow_draw(rows[::-1],stack))
+        self.assertFalse(_single_native_shadow_draw(rows,dict(stack,composition_requests=[{}])))
+        rows[1]['source']['packed_index'] = 12
+        self.assertFalse(_single_native_shadow_draw(rows,stack))
+
     def test_d3d12_zero_shadow_requires_both_readbacks_and_an_exact_device_aperture(self):
         bounds = dict(x=0, y=0, width=60, height=38)
         shadows = [dict(offset=[0, 9], spread=8), dict(offset=[0, 6], spread=0)]

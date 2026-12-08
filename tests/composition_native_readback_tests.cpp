@@ -358,6 +358,44 @@ void locked_shadow_uses_the_same_raster_at_visible_extents(const std::string& dr
         }
     }
     require(visible_shadow, "wide shadow control has no ink in the clipped aperture");
+
+    RawScene group(renderer, *platform.state, scale);
+    const LogicalRoundedRect caster{{132 / scale, 120 / scale, 340, 80}, 8};
+    const auto add = [&](const ShadowLayer& layer) {
+        return group.effects.add(
+            make_exterior_shadow_effect(caster, layer, {}, {}, true, RoundedShadowFilter::device_box));
+    };
+    (void)add({ShadowKind::outer, {0, 9}, 28, 8, Color{0, 0, 0, .05F}});
+    const auto middle = add({ShadowKind::outer, {0, 3}, 6, -4, Color{0, 0, 0, .12F}});
+    (void)add({ShadowKind::outer, {0, 6}, 16, 0, Color{0, 0, 0, .08F}});
+    group.order.append_command({SceneDrawKind::rounded_effect, 0, 3});
+    const auto group_read = [&](std::uint64_t expected_draws) {
+        const auto before = renderer.counters().locked_coverage_draws;
+        auto frame = group.read();
+        require(renderer.counters().locked_coverage_draws - before == expected_draws,
+                "ordered shadow group selected the wrong coverage span");
+        return frame;
+    };
+    const auto initial = group_read(1);
+    const auto original = group.effects.at(middle).material;
+    auto stronger = original;
+    stronger.opacity = .5F;
+    require(group.effects.update_material(middle, stronger), "shadow group partial upload");
+    require(group_read(1).pixels != initial.pixels, "shadow group ignored a changed source");
+    require(group.effects.update_material(middle, original), "shadow group material restore");
+    require(group_read(1).pixels == initial.pixels, "shadow group did not restore its original readback");
+
+    auto colored = original;
+    colored.color = Color{1, 0, 0, .12F};
+    require(group.effects.update_material(middle, colored), "different shadow color");
+    require(group_read(3).pixels != initial.pixels, "different colors used a single shadow mask");
+    require(group.effects.update_material(middle, original), "restore compatible shadow color");
+    group.order.clear();
+    for (std::uint32_t index = 0; index < 3; ++index) {
+        group.order.append_command({SceneDrawKind::rounded_effect, index, 1});
+        group.order.barrier();
+    }
+    require(group_read(3).pixels != initial.pixels, "draw barriers did not preserve separate shadow rounding");
 }
 #endif
 

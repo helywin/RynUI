@@ -1391,7 +1391,8 @@ def _encoded_popup_edge(sides, group, x, y, backdrops):
     shadow = native[-2]
     sources = shadow.get('native_shadow_sources')
     clips = shadow.get('native_shadow_clip_chain')
-    if (coverage is None or not sources or len(sources[0]) != group[0]-1 or shadow['white_popup_group'] is not group or
+    expected_planes = 1 if shadow.get('native_shadow_grouped') else group[0]-1
+    if (coverage is None or not sources or len(sources[0]) != expected_planes or shadow['white_popup_group'] is not group or
             clips is None or any(not _covers_pixel(clip, x, y) for clip in clips)):
         return None
     contrast = _shadow_alpha_at(group[1], x, y)
@@ -1435,7 +1436,7 @@ def _shadow_backdrop_sources(sides, x, y):
     sources = native.get('native_shadow_sources')
     web_alpha = _shadow_alpha_at(groups[0][2],x,y)
     if (clip_chain is None or any(not _covers_pixel(clip,x,y) for clip in clip_chain)
-            or web_alpha is None or not sources or len(sources[0])!=groups[0][1]):
+            or web_alpha is None or not sources or len(sources[0])!=(1 if native.get('native_shadow_grouped') else groups[0][1])):
         return None
 
     def encode(expected):
@@ -1800,8 +1801,10 @@ def _encoded_shadow_over_straight_border(sides, observed, x, y, *, dpr=1):
             return None
         return observed[0] if _opaque_shadow_pixel(read_native(backdrop),x,y)==observed[1] else None
     web_alpha = _shadow_alpha_at(groups[0][2],x,y)
-    native = sides[1]['active'][-1].get('native_shadow_sources')
-    if backdrop is None or web_alpha is None or not native or len(native[0])!=groups[0][1]:
+    native_source = sides[1]['active'][-1]
+    native = native_source.get('native_shadow_sources')
+    expected_planes = 1 if native_source.get('native_shadow_grouped') else groups[0][1]
+    if backdrop is None or web_alpha is None or not native or len(native[0])!=expected_planes:
         return None
     # A source can be outside the analytic support list at this pixel. The
     # registered group still has the complete compositor and native masks.
@@ -3559,7 +3562,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         shape_witnesses.bind_shadow_groups(web_layers,dpr,native_layers=native_layers,
                                           native_rasterizer=native.get('provenance',{}).get('shape_rasterizer'),
                                           native_origin=origins[1],web_sample_root=web_sample_paint_root(web_stack,sample),
-                                          sample=sample,
+                                          sample=sample,native_stack=native_stack,
                                           native_overlap_limit=thresholds['overlap.contribution_max_error'])
         if getattr(shape_witnesses,'opacity_surface_rgb8',False):
             nodes={node['backend_node_id']:node for node in web_stack['layers']}

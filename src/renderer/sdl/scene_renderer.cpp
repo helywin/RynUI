@@ -798,6 +798,11 @@ void SdlSceneRenderer::release_resource(void* handle, ResourceKind kind) noexcep
             }
             owned->coverage.reset();
         }
+        for (auto& [first, group] : owned->shadow_groups) {
+            (void)first;
+            release_coverage(group.draw);
+        }
+        owned->shadow_groups.clear();
         owned->release();
     }
 }
@@ -864,6 +869,13 @@ void SdlSceneRenderer::draw_rounded_effect(std::uint32_t first, std::uint32_t co
         throw std::logic_error("Rounded effect draw resources are not attached");
     }
     const auto* owned = resource(effect_resources_->buffer(), ResourceKind::effect);
+    if (owned && !attachment().composition()) {
+        const auto group = owned->shadow_groups.find(first);
+        if (group != owned->shadow_groups.end() && group->second.sources.size() == count) {
+            draw_coverage(group->second.draw);
+            return;
+        }
+    }
     if (owned && owned->coverage && !(composition_active_ && composition_owns_outer_coverage_) &&
         !effect_resources_->draw_binding(first, count).link) {
         draw_coverage_ranges(*owned, first, count, &SdlSceneRenderer::draw_effect_range);
@@ -934,6 +946,9 @@ runtime::FrameSubmissionResult SdlSceneRenderer::submit_frame(animation::Animati
     }
     if (attachment().composition()) {
         return submit_composition();
+    }
+    if (!prepare_shadow_group_coverage()) {
+        return runtime::FrameSubmissionResult::failed;
     }
     auto* device = static_cast<SDL_GPUDevice*>(binding_.device());
     auto* command = SDL_AcquireGPUCommandBuffer(device);
@@ -1014,6 +1029,9 @@ bool SdlSceneRenderer::read_frame_rgba(SceneRgbaReadback& output) {
     if (width == 0 || height == 0 || width > 16384 || height > 16384 ||
         (format != SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM && format != SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM)) {
         last_error_ = "Frame export requires an SDR RGBA8 or BGRA8 target of valid size";
+        return false;
+    }
+    if (!prepare_shadow_group_coverage()) {
         return false;
     }
 

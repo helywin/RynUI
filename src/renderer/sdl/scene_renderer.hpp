@@ -239,6 +239,12 @@ private:
         std::uint32_t height{};
     };
 
+    struct ShadowGroupCoverage final {
+        std::vector<RoundedEffectGpuInstance> sources;
+        SceneDeviceMetrics metrics;
+        CoverageDraw draw;
+    };
+
     struct Resource final {
         void* native{};
         GpuDeviceHandle device{};
@@ -247,6 +253,7 @@ private:
         std::uint32_t width{};
         std::uint32_t height{};
         std::unique_ptr<std::unordered_map<std::uint32_t, CoverageDraw>> coverage;
+        std::unordered_map<std::uint32_t, ShadowGroupCoverage> shadow_groups;
         void release() noexcept;
         ~Resource();
     };
@@ -258,6 +265,9 @@ private:
     [[nodiscard]] void* native_resource(void* handle, ResourceKind kind) const;
     bool update_coverage(Resource&, std::uint32_t, std::optional<LockedShapeGeometry>, SceneDeviceMetrics,
                          std::array<float, 4> color, float opacity, const std::array<float, 4>& clip);
+    bool upload_coverage_draw(CoverageDraw&, const LockedShapeCoverage&, SceneDeviceMetrics, std::array<float, 4> color,
+                              float opacity);
+    bool prepare_shadow_group_coverage();
     void release_coverage(CoverageDraw&) noexcept;
     void draw_coverage(const CoverageDraw&);
     void draw_coverage_ranges(const Resource&, std::uint32_t first, std::uint32_t count,

@@ -55,6 +55,7 @@
   - 已实测的宽阴影共享路径见 [实际视口与硬裁剪](evidence/294-visible-rounded-shadow-aperture.md)。
   - 渐变测试作用域的双背景、硬停点与重复 alpha 对照见 [实际能力边界](evidence/296-gradient-control-capability-boundary.md)。
   - D3D12 的透明组独立校验见 [实际透明度与 RGB8](evidence/300-observed-opacity-group-palette.md)。
+  - 多层外阴影的共同舍入修复与普通入口回归见 [有序阴影合成](evidence/301-ordered-shadow-compositing.md)。
 - [ ] 6.4 实现 pinned-font 与 system-font profile、font hash/face/fallback 检查；测试缺字/意外 fallback/系统字体错配失败，保留旧 page acceptance 的 system_fonts 合同与普通 Gallery 默认字体行为。
 - [x] 6.5 实现重复正控制、留出 corpus、最小负控制与 hard cap 的自动校准；通过 1/1.25/1.5/2 的数学输入、噪声过大不可分离、阈值自动放宽和过量 mask 负例，校准失败不能出 pass。见 [发布时逐试验重算](evidence/298-calibration-single-publication-pass.md)。
 - [ ] 6.6 补齐真实 fault corpus：颜色、圆角、裁切、正式图标缺失、错字体/字号、clip/alpha，连同第 4 阶段故障明确所需检出层；通过单元/meta 协议测试，实际 GPU 红绿留在对应平台项验收。
@@ -63,6 +64,7 @@
 ## 7. 平台通用：完整行为、时钟和生命周期
 
 - [ ] 7.1 扩展受控 accept/reject、focus/Tab/Shift+Tab/Escape、popup/childModal、wheel 消费与边界 oracle；用错误受控值、callback 次序、背景穿透、错 focus/disabled 负例验证实际 dispatch 回执与最终状态。
+  - 已回归的 Web 键盘和只读光标合同见 [编辑器光标](evidence/302-editor-caret-paintability.md)。
 - [ ] 7.2 实现编辑/选区单位映射、composition 合成 seam、旧 session/迟到 commit、隐藏恢复和敏感草稿清理；通过 CORE 与 Web adapter 单独合同，明确 DOM、Core、SDL 及未测 OS IME/AT 证据层。
 - [ ] 7.3 实现可控异步完成/取消、动态 key/拓扑/草稿及 owner-local 退役/idle oracle；通过乱序完成、删 key 迟到回调、shell Drawer 保留、共享字体缓存与额外 deadline 负例。
 - [ ] 7.4 完成 JS clock 与 CSS animation timeline 控制/paint 观测、native existing clock 的统一 step 时间；用 t0/中间/终点/反向、timer/transitionend/隐藏取消自动 canary 验证，无法控制采样时非零且不使用 wall sleep 伪证。
