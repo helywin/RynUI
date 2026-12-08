@@ -38,6 +38,10 @@ FAULTS = (
     Fault('button-padding-plus-one', BUTTON, ('layout', 'token', 'visual')),
     Fault('input-reject-commit', INPUT, ('state', 'logic')),
     Fault('duplicate-callback', INPUT, ('logic',)),
+    Fault('button-color-shift', BUTTON, ('token', 'visual')),
+    Fault('button-radius-plus-two', BUTTON, ('token', 'visual')),
+    Fault('button-alpha-reduced', BUTTON, ('token', 'visual')),
+    Fault('input-font-size-plus-one', INPUT, ('typography', 'token', 'layout', 'visual')),
 )
 DIFFERENCE_CATEGORIES = frozenset(('visual', 'layout', 'typography', 'token', 'state', 'input', 'logic', 'lifecycle'))
 

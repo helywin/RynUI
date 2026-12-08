@@ -166,11 +166,13 @@ class MetaTests(unittest.TestCase):
         result = self.run_meta()
         self.assertEqual(result.exit_code, 0)
         report = read(result.report_path)
+        faults = ['button-padding-plus-one', 'input-reject-commit', 'duplicate-callback', 'button-color-shift',
+                  'button-radius-plus-two', 'button-alpha-reduced', 'input-font-size-plus-one']
         self.assertEqual([fault for fault, _ in self.runner.calls],
-                         ['none', 'button-padding-plus-one', 'none', 'input-reject-commit', 'none', 'duplicate-callback', 'none'])
-        self.assertEqual(len({path for _, path in self.runner.calls}), 7)
+                         ['none', *(item for identity in faults for item in (identity, 'none'))])
+        self.assertEqual(len({path for _, path in self.runner.calls}), 1 + 2 * len(faults))
         self.assertTrue(all(row['verified'] and row['artifacts'] for row in report['runs']))
-        self.assertEqual([row['exit_code'] for row in report['runs']], [0, 1, 0, 1, 0, 1, 0])
+        self.assertEqual([row['exit_code'] for row in report['runs']], [0, *([1, 0] * len(faults))])
         self.assertEqual(report['platform_acceptance'], 'not-inferred')
         self.assertEqual(FAULTS[2].case, INPUT)
         self.assertEqual(FAULTS[2].first_categories, ('logic',))
@@ -509,7 +511,7 @@ class MetaTests(unittest.TestCase):
         with patch.object(adapters, 'process'), self.assertRaisesRegex(ProtocolError, 'publication violates'):
             adapter.web(self.cases[1], 'unit', destination, prepared, options)
 
-    def test_production_meta_wrapper_prepares_once_and_calls_ordinary_runner_seven_times(self):
+    def test_production_meta_wrapper_prepares_once_and_runs_every_fault_and_recovery(self):
         from demo_differential import calibration, meta_test, runner, source_closure
         from demo_differential.adapters import RealAdapters
         from demo_reference_web import bootstrap
@@ -541,7 +543,7 @@ class MetaTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 0, read(result.report_path))
         self.assertEqual(preflight.call_count, 1)
         self.assertEqual(prepare.call_count, 1)
-        self.assertEqual(len(calls), 7)
+        self.assertEqual(len(calls), 1 + 2 * len(FAULTS))
 
 
 class OrdinaryFaultPlumbingTests(unittest.TestCase):
@@ -563,8 +565,15 @@ class OrdinaryFaultPlumbingTests(unittest.TestCase):
         from demo_differential import runner, pilots
         from demo_differential.inventory import obligations
         case = controls.control_case()
-        fault_case = next(f.case for f in FAULTS if f.identity == fault_id)
-        if fault_case == INPUT:
+        fault = next(f for f in FAULTS if f.identity == fault_id)
+        token_control = {
+            'button-padding-plus-one': ('padding_inline', 1),
+            'button-color-shift': ('background', '#dddddd'),
+            'button-radius-plus-two': ('radius', 8),
+            'button-alpha-reduced': ('opacity', .5),
+            'input-font-size-plus-one': ('font_size', 15),
+        }.get(fault_id)
+        if fault.case == INPUT:
             original = pilots.input_case()
             case.update(identity=INPUT, native=original['native'])
             case['fixture']['props'] = deepcopy(original['fixture']['props'])
@@ -600,9 +609,10 @@ class OrdinaryFaultPlumbingTests(unittest.TestCase):
                     row['resources']['actual_inputs']['slots'] = deepcopy(applied['slots'])
                     row['resources']['actual_initial_inputs']['composition'] = deepcopy(applied['composition'])
                     row['resources']['actual_inputs']['composition'] = deepcopy(applied['composition'])
-                    if detect and active == 'button-padding-plus-one':
+                    if detect and active == fault_id and token_control:
+                        name, value = token_control
                         for target in row['targets']:
-                            target['tokens']['padding_inline'] = 1
+                            target['tokens'][name] = value
                     if detect and active in ('duplicate-callback', 'input-reject-commit') and 'send' in row['completed_steps']:
                         row['callbacks'] = [{'seq': i, 'step': 'send', 'time_us': 0,
                             'target': definition['native']['targets'][0], 'key': '', 'event': 'change',
@@ -613,9 +623,13 @@ class OrdinaryFaultPlumbingTests(unittest.TestCase):
         compared = []
         def compare(definition, native, web, *args):
             compared.append(True)
-            wrong = any(target['tokens'].get('padding_inline', 0) != 0
+            if token_control is None:
+                return [], {}
+            name, value = token_control
+            wrong = any(target['tokens'].get(name) == value
                         for row in native['checkpoints'].values() for target in row['targets'])
-            return ([{'category': 'token', 'step': 'capture', 'message': 'unit observed padding differs'}] if wrong else [], {})
+            return ([{'category': fault.first_categories[0], 'step': 'capture',
+                      'message': 'unit observed visual or geometry field differs'}] if wrong else [], {})
         options = dict(self.fixture.options, fault=fault_id)
         ledger = {'schema_version': 1, 'baseline_commit': '94ad9bf0cd0a383265d37e253d83625ea611e692',
             'rows': [{**row, 'mapping': 'paired', 'implementation': 'ready', 'official_demo_ids': [],

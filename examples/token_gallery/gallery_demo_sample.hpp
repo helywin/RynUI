@@ -2,6 +2,8 @@
 
 #include "gallery_demo_protocol.hpp"
 
+#include <ryn/theme.hpp>
+
 #include <functional>
 #include <memory>
 #include <string>
@@ -50,5 +52,9 @@ private:
 };
 
 [[nodiscard]] std::shared_ptr<GalleryDemoSampleContext> gallery_demo_sample_context();
+[[nodiscard]] bool gallery_demo_fault_allowed(std::string_view fault, std::string_view scenario);
+[[nodiscard]] std::unique_ptr<ryn::ThemeProps> gallery_demo_theme_props(const GalleryDemoSampleContext* context,
+                                                                        std::string_view target,
+                                                                        const ryn::ThemeConfig& config);
 
 } // namespace rynui::example

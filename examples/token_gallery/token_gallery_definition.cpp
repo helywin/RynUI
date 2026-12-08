@@ -1665,16 +1665,7 @@ void themed_button(const std::shared_ptr<GalleryState>& state, std::string_view 
         }
         return label;
     });
-    // Keep the large ThemeConfig-bearing props off the native thread's stack.
-    auto theme_props = std::make_unique<ryn::ThemeProps>();
-    if (state->demo && state->demo->fault == "button-padding-plus-one" && test_id == "gallery.state.default") {
-        auto effective_config = config;
-        effective_config.button.tokens.padding_inline_small =
-            ryn::dp(ryn::resolve_theme(config).button().padding_inline_small + 1);
-        theme_props->config(effective_config);
-    } else {
-        theme_props->config(config);
-    }
+    auto theme_props = gallery_demo_theme_props(state->demo.get(), test_id, config);
     ryn::Theme(
         std::move(*theme_props),
         ryn::ThemeContent{[state, text, type, size, disabled = std::move(disabled), loading = std::move(loading),
@@ -1973,7 +1964,9 @@ void add_input_base_samples(const std::shared_ptr<GalleryState>& state) {
                    .size(ryn::dp(8.0F))
                    .layout(ryn::LayoutStyle{}.width(state->document_width)),
                [state] {
-                   ryn::Theme(ryn::ThemeProps{}, ryn::ThemeContent{[state] {
+                   auto controlled_theme = gallery_demo_theme_props(state->demo.get(), "gallery.input.controlled",
+                                                                    ryn::detail::default_theme_config());
+                   ryn::Theme(std::move(*controlled_theme), ryn::ThemeContent{[state] {
                                   ++state->telemetry.theme_content_runs;
                                   ryn::Flex(ryn::FlexProps{}.vertical(true).gap(ryn::dp(8)), [state] {
                                       gallery_label("gallery.copy.sample.026");

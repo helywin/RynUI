@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'tools'))
 from demo_differential.source_closure import source_manifest
 from demo_differential.inventory import source_inventory
+from demo_differential.meta_test import BUTTON, FAULTS
+from demo_differential.pilots import button, input_case
 from demo_differential_protocol_tests import valid_case
 
 
@@ -42,6 +44,18 @@ class NativeProtocolTests(unittest.TestCase):
         result=self.execute()
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn('protocol-control.v1 1 1',result.stdout)
+
+    def test_fault_ids_agree_with_runner_and_cannot_cross_cases(self):
+        cases = [button(), input_case()]
+        for fault in FAULTS:
+            intended = 0 if fault.case == BUTTON else 1
+            request = dict(self.request, fault=fault.identity)
+            with self.subTest(fault=fault.identity):
+                result = self.execute(dict(request, definition=cases[intended]))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                result = self.execute(dict(request, definition=cases[1-intended]))
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('out-of-scope acceptance-only Gallery fault', result.stderr)
 
     def test_font_resource_bound_is_independent_of_json_envelope(self):
         font=Path(self.request['font_files'][0]['path'])

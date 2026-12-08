@@ -7,7 +7,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from demo_differential.comparison import (
-    LEGACY_DIAGNOSTIC_CAPS as CAPS, compare_checkpoint, digest, environment_description, profile_thresholds,
+    LEGACY_DIAGNOSTIC_CAPS as CAPS, _font_differences_outside_profile, compare_checkpoint, digest,
+    environment_description, profile_thresholds,
 )
 from demo_differential.adapters import RunError
 from demo_differential.protocol import ProtocolError
@@ -51,6 +52,30 @@ def controls():
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_actual_font_size_difference_can_fail_without_calibrating_wrong_size(self):
+        case, declaration, native, web, _ = controls()
+        case['checkpoints'] = [declaration]
+        face = dict(sha256='a' * 64, face_index=0, source='pinned-file', logical_pixel_size=14, bold=False, italic=False)
+        font = dict(content='seed', font_coverage_available=True, missing_font_scalars=[], replacement_count=0,
+                    font_runs=[{'font': face}])
+        native['targets'][0]['text'] = [font]
+        observed = dict(content='seed', font_size='14px', font_weight='400')
+        web['targets'][0]['text'] = [observed]
+        web['targets'][0]['tokens']['platform_fonts'] = [{'postScriptName': 'ControlFont', 'isCustomFont': True}]
+        streams = [{'checkpoints': {'initial': row}} for row in (native, web)]
+        allowed = {(14, 400)}
+        self.assertEqual(_font_differences_outside_profile(case, *streams, allowed), [])
+        face['logical_pixel_size'] = 15
+        failure, = _font_differences_outside_profile(case, *streams, allowed)
+        self.assertEqual(failure['category'], 'typography')
+        self.assertEqual((failure['expected']['size'], failure['actual']['size']), (14, 15))
+        observed['font_size'] = '15px'
+        with self.assertRaisesRegex(RunError, 'paired font size/weight'):
+            _font_differences_outside_profile(case, *streams, allowed)
+        observed.update(font_size='14px', content='other')
+        with self.assertRaisesRegex(RunError, 'observed font size/weight'):
+            _font_differences_outside_profile(case, *streams, allowed)
+
     def test_d3d12_binding_preserves_reported_version_and_optional_driver_strings(self):
         case = controls()[0]
         native = dict(preset='windows-msvc', configuration='Release', toolchain='MSVC', platform='Windows',

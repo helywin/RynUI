@@ -4371,19 +4371,69 @@ def _context_tile_pairs(native,web,sides,context,directories,image_module,color,
     return [(*frames[index],region) for index,region in slices]
 
 
+def _font_differences_outside_profile(case, native, web, allowed):
+    fonts = case['fixture']['fonts']
+    weights = {(f['sha256'], f['face_index']): f['weight'] for f in fonts}
+    failures = []
+    for declaration in case['checkpoints']:
+        step = declaration['step']
+        n, w = native['checkpoints'][step], web['checkpoints'][step]
+        web_targets = {target['identity']: target for target in w['targets']}
+        for target in n['targets']:
+            texts = _text_rows(target, 'native')
+            unsupported = []
+            for index, text in enumerate(texts):
+                for run in text['font_runs']:
+                    font = run['font']
+                    style = font['logical_pixel_size'], weights.get((font['sha256'], font['face_index']))
+                    if style not in allowed:
+                        unsupported.append((index, style))
+            if not unsupported:
+                continue
+            identity = target['identity']
+            reference = web_targets.get(identity)
+            if identity not in declaration['targets'] or reference is None:
+                raise RunError(3, 'calibration', 'observed font size/weight has no independent pilot control')
+            expected = _text_rows(reference, 'web')
+            _font_evidence(target, 'native', fonts, n['provenance'])
+            _font_evidence(reference, 'web', fonts, w['provenance'])
+            if [t['content'] for t in texts] != [t['content'] for t in expected]:
+                raise RunError(3, 'calibration', 'observed font size/weight has no independent pilot control')
+            styles = set()
+            for index, style in unsupported:
+                wanted = _css_number(expected[index]['font_size']), int(expected[index]['font_weight'])
+                if wanted not in allowed:
+                    raise RunError(3, 'calibration', 'paired font size/weight has no independent pilot control')
+                styles.add((wanted, style))
+            for wanted, style in sorted(styles):
+                failures.append({'category': 'typography', 'step': step, 'target': identity,
+                                 'message': 'actual font size/weight differs from the calibrated reference',
+                                 'expected': {'size': wanted[0], 'weight': wanted[1]},
+                                 'actual': {'size': style[0], 'weight': style[1]}})
+    return failures
+
+
 def compare(case, native, web, directories, profile, image_module, *, profile_proof=None):
     expected = binding(case, native, web)
     thresholds = profile_thresholds(profile, expected, case['profile'],image_module=image_module,proof=profile_proof,
                                     native_binary_sha256=native['hello']['provenance']['binary_sha256'])
     from .calibration import evidence_manifest
     manifest=profile_proof.manifest() if profile_proof is not None else evidence_manifest(profile)[0]
-    glyph_priors=_glyph_priors_for_run(native,manifest,independent_masks=True,web=web)
     scope=profile['scope']
     fixture=case['fixture']
     if (case['identity'] not in scope['cases'] or fixture['locale']!=scope['locale'] or fixture['direction']!=scope['direction'] or
             fixture['motion']!=scope['motion'] or fixture['font_policy']!=scope['font_policy'] or
             fixture['theme'].get('algorithm')!=scope['theme'] or fixture['viewport']['dpr']!=scope['actual_dpr']):
         raise RunError(3,'calibration','selected case is outside the finite independent pilot scope')
+    color=profile['color']
+    if digest(web['hello']['provenance']['browser']['launch_args'])!=color['web']['launch_args_hash']:
+        raise RunError(3,'calibration','Web actual sRGB launch parameters differ')
+    allowed={(f['size'],f['weight']) for f in scope['font_sizes_weights']}
+    # A proven mismatch in actual semantic runs can fail before raster
+    # comparison. Unsupported font styles still have no pixel verdict.
+    if failures := _font_differences_outside_profile(case, native, web, allowed):
+        return failures, {}
+    glyph_priors=_glyph_priors_for_run(native,manifest,independent_masks=True,web=web)
     outline_controls=opaque_outline_controls(web['records'][-1]['resources'].get('opaque_outline_controls', []),
                                             fixture['viewport']['dpr'],image_module)
     shape_witnesses=(ShapeWitnesses(manifest,ROOT,outline_controls=outline_controls)
@@ -4401,18 +4451,6 @@ def compare(case, native, web, directories, profile, image_module, *, profile_pr
             raise ProtocolError('duplicate independent inline SVG control phase')
         palette = capture_svg_alpha_codes(manifest, ROOT, shape_witnesses.binary)
         glyph_priors['inline_search_control'] = (web_ink, palette)
-    allowed={(f['size'],f['weight']) for f in scope['font_sizes_weights']}
-    weights={(f['sha256'],f['face_index']):f['weight'] for f in fixture['fonts']}
-    for checkpoint in native['checkpoints'].values():
-        for target in checkpoint['targets']:
-            for text in _text_rows(target,'native'):
-                for run in text['font_runs']:
-                    font=run['font']
-                    if (font['logical_pixel_size'],weights.get((font['sha256'],font['face_index']))) not in allowed:
-                        raise RunError(3,'calibration','observed font size/weight has no independent pilot control')
-    color=profile['color']
-    if digest(web['hello']['provenance']['browser']['launch_args'])!=color['web']['launch_args_hash']:
-        raise RunError(3,'calibration','Web actual sRGB launch parameters differ')
     failures, measurements = [], {}
     for checkpoint_index, declaration in enumerate(case['checkpoints']):
         step = declaration['step']

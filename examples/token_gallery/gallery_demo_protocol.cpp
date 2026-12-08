@@ -1,4 +1,5 @@
 #include "gallery_demo_protocol.hpp"
+#include "gallery_demo_sample.hpp"
 #include "gallery_sample_registry.hpp"
 #include "gallery_demo_hash.hpp"
 #include "ant_design_reference_catalog.hpp"
@@ -113,10 +114,6 @@ GalleryDemoScenario read_gallery_demo_scenario(const std::filesystem::path& path
     result.nonce = request.at("nonce").string();
     identifier(result.nonce);
     result.fault = request.at("fault").string();
-    if (result.fault != "none" && result.fault != "button-padding-plus-one" && result.fault != "input-reject-commit" &&
-        result.fault != "duplicate-callback") {
-        throw std::invalid_argument("unknown acceptance-only Gallery fault");
-    }
     result.definition = request.at("definition");
     const auto& definition = result.definition;
     gallery_demo_fields(definition,
@@ -136,6 +133,9 @@ GalleryDemoScenario read_gallery_demo_scenario(const std::filesystem::path& path
     }
     result.identity = definition.at("identity").string();
     identifier(result.identity);
+    if (!gallery_demo_fault_allowed(result.fault, result.identity)) {
+        throw std::invalid_argument("unknown or out-of-scope acceptance-only Gallery fault");
+    }
     const auto& native = definition.at("native");
     gallery_demo_fields(native, {"route", "family", "sample_id", "targets", "source_function", "public_header"});
     if (definition.at("official").at("commit").string() != ant_design_reference_commit() ||
