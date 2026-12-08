@@ -665,9 +665,12 @@ try {
         expect(paintStack.snapshot_digest === (await observePaint()).snapshot_digest,
           'actual DOM paint stack changed across screenshot');
         for (const layer of paintStack.layers) {
-          const geometry=layer.opaque_outline_surface?.geometry;
-          if (geometry && [...outlineSources.values()].filter(value=>value.shadow===geometry.shadow).length<16)
-            outlineSources.set(JSON.stringify(geometry),geometry);
+          const outline=layer.opaque_outline_surface;
+          if (!outline || [...outlineSources.values()].filter(value=>value.shadow===outline.geometry.shadow).length>=16)
+            continue;
+          const input=outline.composited_placement?{...outline.geometry,composited_placement:outline.composited_placement}:
+            outline.geometry;
+          outlineSources.set(JSON.stringify(input),input);
         }
         expect(screenshot.readUInt32BE(16) === Math.round(fixture.viewport.width * fixture.viewport.dpr), 'capture width/DPR mismatch');
         expect(screenshot[24] === 8 && [2, 6].includes(screenshot[25]), 'unsupported PNG channel encoding');

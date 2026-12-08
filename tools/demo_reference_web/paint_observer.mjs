@@ -526,7 +526,27 @@ function outlineDrawMatcher(geometry) {
   };
 }
 
-async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometry) {
+function outlineCompositorPlacement(log,layer,command,bounds,geometry,dpr) {
+  const space=paintSpace(log,layer);
+  if (layer.rootSurface || !space || space.start+1>=command-8 ||
+      layer.width>768 || layer.height>2048) return null;
+  const x=bounds.x-layer.transform[12],y=bounds.y-layer.transform[13];
+  if (![x,y].every(Number.isInteger) || x<0 || x+bounds.width>layer.width ||
+      y+bounds.height+2!==layer.height ||
+      ![x,y,layer.width,layer.height].every(value=>Number.isInteger(value*dpr))) return null;
+  const box=log[space.start]?.params?.rrect;
+  if (!box || box.left+space.dx!==.5 || box.top+space.dy!==.5) return null;
+  const width=box.right-box.left+1,height=box.bottom-box.top+1;
+  const radius=box.upperLeftRadius?.xRadius+.5;
+  if (![width,height,radius].every(Number.isInteger) || radius<=1 || radius>16 ||
+      radius*2>Math.min(width,height) || width>layer.width || height+2>y) return null;
+  const leading=outlineDrawMatcher({radius,color:geometry.color});
+  if (leading(log,space.start,{left:-space.dx,top:-space.dy,right:width-space.dx,bottom:height-space.dy})===null)
+    return null;
+  return {x,y,width:layer.width,height:layer.height,leading:[width,height,radius]};
+}
+
+async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometry,dpr) {
   const bounds=node.actual.bounds;
   const paintBounds={...bounds,width:geometry.width};
   const blue=geometry.color[0]===64;
@@ -543,6 +563,10 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
   if (matches.length!==1) return null;
   const {layer,log,command}=matches[0];
   const result={source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,command,bounds,geometry};
+  if (dpr===1.5 && geometry.shadow && !blue) {
+    const placement=outlineCompositorPlacement(log,layer,command,paintBounds,geometry,dpr);
+    if (placement) result.composited_placement=placement;
+  }
   if (geometry.shadow && !blue && layer.backendNodeId && layer.backendNodeId!==node.backend_node_id &&
       node.ancestry.includes(layer.backendNodeId)) {
     const backdrop=await replayOutlineOnWhite(cdp,layer,log,command,aperture);
@@ -1353,7 +1377,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
     if (bounds && bounds.y<liveViewport.height && bounds.y+bounds.height>0) {
       const outline=opaqueOutlineGeometry(layer,liveViewport.dpr);
       if (outline) {
-        const witness=await observeOpaqueOutline(cdp,layer,compositorLayers,layerLogs,outline);
+        const witness=await observeOpaqueOutline(cdp,layer,compositorLayers,layerLogs,outline,liveViewport.dpr);
         if (witness) layer.opaque_outline_surface=witness;
       }
       if (layer.node_type===1 && layer.style['box-shadow']==='rgba(5, 145, 255, 0.1) 0px 0px 0px 2px' &&

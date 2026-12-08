@@ -907,6 +907,10 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
                 self.assertEqual(proof['bounds'],owner['actual']['bounds'])
                 geometry = dict(width=width,height=32,radius=6,stroke=1,color=[217]*3,shadow=True)
                 self.assertEqual(proof['geometry'],geometry)
+                if control_id=='dynamic-options':
+                    placement=dict(x=0,y=990,width=260,height=1024,leading=[260,32,6])
+                    self.assertEqual(proof['composited_placement'],placement)
+                    geometry=dict(geometry,composited_placement=placement)
                 control, = (row for row in rows[-1]['resources']['opaque_outline_controls']
                             if row['geometry']==geometry)
                 png = base64.b64decode(control['png'],validate=True)

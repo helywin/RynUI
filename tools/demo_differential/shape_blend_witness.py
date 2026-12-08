@@ -36,10 +36,25 @@ _GRAY_OUTLINE = (217,)*3
 _BLUE_OUTLINE = (64,150,255)
 
 
-def _outline_control_key(geometry, color, dpr):
+def _outline_control_key(geometry, color, dpr, placement=None):
     # A gray and blue button can share the same dimensions.
     distinct_color = _BLUE_OUTLINE if dpr==1 else _GRAY_OUTLINE
-    return (*geometry,color) if len(geometry)==4 and color==distinct_color else geometry
+    key = (*geometry,color) if len(geometry)==4 and color==distinct_color else geometry
+    if placement is None:
+        return key
+    coords = ('x','y','width','height')
+    if (dpr!=1.5 or len(geometry)!=4 or color!=_GRAY_OUTLINE or not isinstance(placement,dict) or
+            set(placement)!={*coords,'leading'} or any(type(placement[k]) is not int or placement[k]%2 for k in coords)):
+        raise ProtocolError('invalid independent Chromium outline placement')
+    x,y,width,height = (placement[k] for k in coords)
+    leading = placement['leading']
+    if (not isinstance(leading,list) or len(leading)!=3 or any(type(v) is not int for v in leading)):
+        raise ProtocolError('invalid independent Chromium leading outline')
+    lead_w,lead_h,radius = leading
+    if (x<0 or x+geometry[0]>width or width>768 or y+geometry[1]+2!=height or height>2048 or
+            not 1<radius<=16 or 2*radius>min(lead_w,lead_h) or lead_w>width or lead_h+2>y):
+        raise ProtocolError('invalid independent Chromium outline layer bounds')
+    return (*key,(x,y,width,height,*leading))
 
 
 def opaque_outline_controls(rows, dpr, image_module):
@@ -55,7 +70,9 @@ def opaque_outline_controls(rows, dpr, image_module):
         if not isinstance(g, dict):
             raise ProtocolError('invalid independent Chromium outline geometry')
         shadow = g.get('shadow') is True
-        fields = {'width','height','radius','stroke','color'} | ({'shadow'} if shadow else set())
+        placement = g.get('composited_placement')
+        fields = ({'width','height','radius','stroke','color'} | ({'shadow'} if shadow else set()) |
+                  ({'composited_placement'} if placement is not None else set()))
         colors = (_GRAY_OUTLINE,_BLUE_OUTLINE) if shadow else (_GRAY_OUTLINE,)
         if (set(g) != fields or (shadow and dpr not in (1,1.5)) or
                 any(type(g[k]) is not int for k in ('width','height','radius','stroke')) or
@@ -64,7 +81,7 @@ def opaque_outline_controls(rows, dpr, image_module):
                 not isinstance(g['color'],list) or tuple(g['color']) not in colors):
             raise ProtocolError('invalid independent Chromium outline geometry')
         geometry = (g['width'],g['height'],g['radius']) + ((True,) if shadow else ())
-        key = _outline_control_key(geometry,tuple(g['color']),dpr)
+        key = _outline_control_key(geometry,tuple(g['color']),dpr,placement)
         encoded = row.get('png')
         counts[shadow] += 1
         if not isinstance(encoded, str) or len(encoded) > 87384 or key in controls or counts[shadow] > 16:
@@ -149,7 +166,7 @@ def _flat_black_stack(side):
     return shape, tuple(stack)
 
 
-def _button_outline_stacks(rows, side, controls):
+def _button_outline_stacks(rows, side):
     for shadow,fill,border in zip(rows,rows[1:],rows[2:]):
         stack = shadow,fill,border
         web = side=='web'
@@ -170,9 +187,6 @@ def _button_outline_stacks(rows, side, controls):
                 any(value*1.5!=round(value*1.5) for value in (x,y,radius))):
             continue
         geometry = int(w),int(h),int(radius),True
-        key = _outline_control_key(geometry,color,1.5)
-        if key not in controls:
-            continue
         if web:
             if (not all(row['source'] is fill['source'] and not row['clips'] for row in stack) or
                     shadow['caster_inset']!=1 or border['bounds']!=bounds or _radius(border)!=radius or
@@ -187,7 +201,7 @@ def _button_outline_stacks(rows, side, controls):
                     any(clip['x']>x or clip['x']+clip['width']<x+w or clip['y']>y or clip['y']+clip['height']<y+h+2
                         for row in stack for clip in row['clips'])):
                 continue
-        yield (key,color,round(x*1.5),round(y*1.5)),stack
+        yield (geometry,color,round(x*1.5),round(y*1.5)),stack
 
 
 def _focus_prefix_source(row):
@@ -202,17 +216,21 @@ def _focus_prefix_source(row):
 def bind_button_outlines(pixels, inventories, controls, read_native):
     possible = {}
     for side,rows in zip(('web','native'),inventories,strict=True):
-        for key,stack in _button_outline_stacks(rows,side,controls):
+        for key,stack in _button_outline_stacks(rows,side):
             possible.setdefault(key,{}).setdefault(side,[]).append(stack)
-    for (key,color,left,top),pair in possible.items():
+    for (geometry,color,left,top),pair in possible.items():
         if len(pair)!=2 or any(len(rows)!=1 for rows in pair.values()):
             continue
+        layers = pair['web'][0],pair['native'][0]
+        outline = layers[0][1]['source']['opaque_outline_surface']
+        key = _outline_control_key(geometry,color,1.5,outline.get('composited_placement'))
+        if key not in controls:
+            continue
         web,width,height = controls[key]
-        native,native_width,native_height = read_native(*key[:3],color)
+        native,native_width,native_height = read_native(*geometry[:3],color)
         if ((native_width,native_height)!=(width,height) or len(native)!=len(web) or len(web)!=3*width*height):
             raise ProtocolError('independent button outline apertures differ')
-        layers = pair['web'][0],pair['native'][0]
-        first_tail = width*math.ceil(1.5*key[1])
+        first_tail = width*math.ceil(1.5*geometry[1])
         shadow_floor = 255-math.ceil(layers[0][0]['alpha']*255)
         for i in range(width*height):
             left_code,right_code = web[3*i:3*i+3],native[3*i:3*i+3]

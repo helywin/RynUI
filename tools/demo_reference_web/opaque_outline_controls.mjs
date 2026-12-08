@@ -2,6 +2,17 @@ import crypto from 'node:crypto';
 
 const MAX_CONTROLS=16;
 
+async function readCompositedBounds(cdp,layers,selector) {
+  const {root}=await cdp.send('DOM.getDocument');
+  const {nodeId}=await cdp.send('DOM.querySelector',{nodeId:root.nodeId,selector});
+  const {node}=await cdp.send('DOM.describeNode',{nodeId});
+  const matches=layers.filter(layer=>layer.backendNodeId===node.backendNodeId && layer.drawsContent &&
+    layer.transform?.length===16 && layer.transform.every((value,index)=>index===12 || index===13 || value===(index%5===0?1:0)));
+  if (matches.length!==1) return null;
+  const layer=matches[0];
+  return {x:layer.transform[12],y:layer.transform[13],width:layer.width,height:layer.height};
+}
+
 export function collectInlineSearchSources(layers, sources) {
   const nodes=new Map(layers.map(row=>[row.backend_node_id,row]));
   for (const row of layers) {
@@ -100,14 +111,7 @@ export async function renderFocusControl(browser,viewport,{bounds,paint,popup,co
       throw new Error('independent focus RGB8 capture differs');
     }
     if (cdp) {
-      const {root}=await cdp.send('DOM.getDocument');
-      const {nodeId}=await cdp.send('DOM.querySelector',{nodeId:root.nodeId,selector:'#surface'});
-      const {node}=await cdp.send('DOM.describeNode',{nodeId});
-      const matches=layers.filter(layer=>layer.backendNodeId===node.backendNodeId && layer.drawsContent &&
-        layer.transform?.length===16 && layer.transform.every((value,index)=>index===12 || index===13 || value===(index%5===0?1:0)));
-      if (matches.length!==1) return null;
-      const layer=matches[0];
-      const measured={x:layer.transform[12],y:layer.transform[13],width:layer.width,height:layer.height};
+      const measured=await readCompositedBounds(cdp,layers,'#surface');
       if (!same(measured,compositorBounds)) return null;
       return {png:png.toString('base64'),compositorBounds:measured,width:capture.width*dpr,height:capture.height*dpr};
     }
@@ -122,25 +126,38 @@ export async function renderFocusControl(browser,viewport,{bounds,paint,popup,co
 export async function renderOpaqueOutlineControls(browser,viewport,sources) {
   if (sources.size===0 || sources.size>2*MAX_CONTROLS || ![1,1.5].includes(viewport.dpr)) return [];
   const {dpr,width,height}=viewport;
-  const left=80;
-  const top=40;
+  const anchorX=80,anchorY=40;
   const context=await browser.newContext({viewport:{width,height},deviceScaleFactor:dpr,
     serviceWorkers:'block',acceptDownloads:false,colorScheme:'light'});
   try {
     await context.route('**/*',route=>route.abort());
     const page=await context.newPage();
+    let layers=[];
+    const cdp=[...sources.values()].some(source=>source.composited_placement)?await context.newCDPSession(page):null;
+    if (cdp) {
+      cdp.on('LayerTree.layerTreeDidChange',event=>{if (event.layers) layers=event.layers;});
+      await cdp.send('LayerTree.enable');
+    }
     const controls=[];
     for (const geometry of sources.values()) {
-      const {width:w,height:h,radius,stroke,color,shadow}=geometry;
-      const isolated=color[0]!==64;
+      const {width:w,height:h,radius,stroke,color,shadow,composited_placement:placement}=geometry;
+      const isolated=color[0]!==64 && !placement;
       const boxShadow=shadow?'rgba(0, 0, 0, 0.02) 0px 2px 0px 0px':'none';
       const apertureHeight=h+(shadow?2:0);
+      const scroll=placement?Math.max(0,placement.y-anchorY):0;
+      const left=placement?anchorX+placement.x:anchorX;
+      const top=placement?placement.y-scroll:anchorY;
       if (left+w>=width || top+apertureHeight>=height) continue;
-      await page.setContent(`<style>html,body{margin:0;background:white} div{box-sizing:border-box;position:absolute;
-        left:${left}px;top:${top}px;width:${w}px;height:${h}px;border:${stroke}px solid rgb(${color.join(',')});
-        border-radius:${radius}px;background:white;${isolated?'transform:translateZ(0);':''}
-        box-shadow:${boxShadow};}</style><div></div>`);
-      const shape=page.locator('div');
+      const edge=`border:${stroke}px solid rgb(${color.join(',')});background:white;`;
+      const layer=placement? `<div id="outline-layer" style="left:${anchorX}px;top:0;width:${placement.width}px;
+        height:${placement.height}px;transform:translateZ(0)"><div style="left:0;top:0;width:${placement.leading[0]}px;
+        height:${placement.leading[1]}px;border-radius:${placement.leading[2]}px;${edge}"></div>`:'';
+      await page.setContent(`<style>html,body{margin:0;background:white}body{height:${height+scroll}px}
+        div{box-sizing:border-box;position:absolute}#outline{left:${placement?.x??left}px;top:${placement?.y??top}px;
+        width:${w}px;height:${h}px;${edge}border-radius:${radius}px;
+        ${isolated?'transform:translateZ(0);':''}box-shadow:${boxShadow};}</style>${layer}<div id="outline"></div>${layer?'</div>':''}`);
+      await page.evaluate(y=>scrollTo(0,y),scroll);
+      const shape=page.locator('#outline');
       const rendered=await shape.boundingBox();
       if (rendered?.x!==left || rendered.y!==top || rendered.width!==w || rendered.height!==h) {
         throw new Error('independent opaque outline source has different geometry');
@@ -152,8 +169,15 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
       if (actual.boxShadow!==boxShadow || actual.hasTransform!==isolated) {
         throw new Error('independent opaque outline lost its shadow or compositor transform');
       }
-      const png=await page.screenshot({clip:{x:left,y:top,width:w,height:apertureHeight},scale:'device',
-        animations:'disabled',caret:'hide',timeout:5000});
+      const capture={scale:'device',animations:'disabled',caret:'hide',timeout:5000};
+      if (placement) {
+        // Observe the full viewport layer before screenshot clipping changes its transform.
+        await page.screenshot(capture);
+        const measured=await readCompositedBounds(cdp,layers,'#outline-layer');
+        if (measured?.x!==anchorX || measured.y!==-scroll ||
+            measured.width!==placement.width || measured.height!==placement.height) continue;
+      }
+      const png=await page.screenshot({...capture,clip:{x:left,y:top,width:w,height:apertureHeight}});
       if (png[24]!==8 || png[25]!==2 || png.readUInt32BE(16)!==Math.ceil(w*dpr) ||
           png.readUInt32BE(20)!==Math.ceil(apertureHeight*dpr) || png.length>65536) {
         throw new Error('independent opaque outline RGB8 aperture differs');
