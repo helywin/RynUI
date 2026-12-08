@@ -896,6 +896,23 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
             self.assertNotEqual(outline['bounds']['width'],geometry['width'])
             self.assertEqual(sum(control['geometry']==geometry
                                  for control in rows[-1]['resources']['opaque_outline_controls']),1)
+            mounted = next(row for row in rows if row['type']=='checkpoint' and row['step']=='async-mounted')
+            ref = mounted['resources']['context_tiles'][2]
+            outline_rows = json.loads((output/ref['path']).read_bytes())['paint_stack']['layers']
+            for control_id,width,pixel_width in (('dynamic-options',133,200),('toggle-open',165,248),
+                                                 ('authority',149,224)):
+                owner, = (row for row in outline_rows if row['node_name']=='BUTTON' and
+                           f'gallery.select.{control_id}' in row['owner_targets'])
+                proof = owner['opaque_outline_surface']
+                self.assertEqual(proof['bounds'],owner['actual']['bounds'])
+                geometry = dict(width=width,height=32,radius=6,stroke=1,color=[217]*3,shadow=True)
+                self.assertEqual(proof['geometry'],geometry)
+                control, = (row for row in rows[-1]['resources']['opaque_outline_controls']
+                            if row['geometry']==geometry)
+                png = base64.b64decode(control['png'],validate=True)
+                self.assertEqual(hashlib.sha256(png).hexdigest(),control['sha256'])
+                self.assertEqual((int.from_bytes(png[16:20],'big'),int.from_bytes(png[20:24],'big')),
+                                 (pixel_width,51))
             for step, identity in (('virtual-mounted', 'virtual'), ('virtual-drafted', 'virtual'), ('async-mounted', 'async'),
                                    ('async-delivered', 'async')):
                 checkpoint = next(row for row in rows if row['type']=='checkpoint' and row['step']==step)

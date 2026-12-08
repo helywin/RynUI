@@ -279,7 +279,7 @@ def capture_button_outline(manifest, root, binary, width, height, radius, color=
                 (index==1 and source.get('clip_kind')!='viewport')):
             raise ProtocolError('native button outline differs from its independent source')
     pixel_width = record['capture']['width']
-    span,lines = int(width*1.5),int((height+2)*1.5)
+    span,lines = math.ceil(width*1.5),math.ceil((height+2)*1.5)
     left,top = 120,60
     result = bytearray()
     for y in range(top,top+lines):

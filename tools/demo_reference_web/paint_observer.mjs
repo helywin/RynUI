@@ -428,8 +428,8 @@ function opaqueOutlineGeometry(node, dpr, enclosed=false) {
   const borderColor=style['border-left-color'];
   const blue=(dpr===1.5 || dpr===1 && enclosed) && borderColor==='rgb(64, 150, 255)';
   const hardShadow=style['box-shadow']==='rgba(0, 0, 0, 0.02) 0px 2px 0px 0px';
-  const grayShadow=dpr===1.5 && node.node_name==='BUTTON' && borderColor==='rgb(217, 217, 217)' && hardShadow;
-  // A Blink button can have fractional layout width and an integral paint box.
+  const grayShadow=dpr===1.5 && borderColor==='rgb(217, 217, 217)' && hardShadow;
+  // Blink can give a fractional layout width an integral paint box.
   // The width candidate must match the actual shadow, fill and stroke commands.
   const width=grayShadow?Math.round(bounds.width):bounds.width;
   const shadow=hardShadow && (dpr===1 || blue || grayShadow);
@@ -438,7 +438,7 @@ function opaqueOutlineGeometry(node, dpr, enclosed=false) {
       style['mix-blend-mode']!=='normal' || style.filter!=='none' || (!enclosed && node.actual.clips.length) ||
       node.composition_group_path.some(group=>group.opacity!=='1')) return null;
   if ((blue && !shadow) || ((blue || grayShadow) &&
-      ![bounds.x,bounds.y,width,bounds.height].every(v=>Number.isInteger(v*dpr))) ||
+      ![bounds.x,bounds.y].every(v=>Number.isInteger(v*dpr))) ||
       (!blue && borderColor!=='rgb(217, 217, 217)')) return null;
   if (!sides.every(side=>style['border-'+side+'-width']==='1px' && style['border-'+side+'-style']==='solid' &&
     style['border-'+side+'-color']===borderColor)) return null;

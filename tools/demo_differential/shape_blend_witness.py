@@ -69,9 +69,9 @@ def opaque_outline_controls(rows, dpr, image_module):
         counts[shadow] += 1
         if not isinstance(encoded, str) or len(encoded) > 87384 or key in controls or counts[shadow] > 16:
             raise ProtocolError('duplicate or unbounded Chromium outline PNG')
-        size = (g['width']*dpr,(g['height']+2*shadow)*dpr)
-        if dpr not in (1,1.5) or any(value != round(value) for value in size):
+        if dpr not in (1,1.5):
             raise ProtocolError('unexpected Chromium outline physical aperture')
+        size = math.ceil(g['width']*dpr),math.ceil((g['height']+2*shadow)*dpr)
         try:
             png = base64.b64decode(encoded,validate=True)
             if len(png) > 65536 or hashlib.sha256(png).hexdigest() != row.get('sha256'):
@@ -166,7 +166,8 @@ def _button_outline_stacks(rows, side, controls):
         if fill['bounds']!=bounds or _radius(fill)!=radius:
             continue
         x,y,w,h = (bounds[key] for key in ('x','y','width','height'))
-        if any(value*1.5!=round(value*1.5) or value!=round(value) for value in (x,y,w,h,radius)):
+        if (any(value!=round(value) for value in (x,y,w,h,radius)) or
+                any(value*1.5!=round(value*1.5) for value in (x,y,radius))):
             continue
         geometry = int(w),int(h),int(radius),True
         key = _outline_control_key(geometry,color,1.5)
@@ -211,12 +212,18 @@ def bind_button_outlines(pixels, inventories, controls, read_native):
         if ((native_width,native_height)!=(width,height) or len(native)!=len(web) or len(web)!=3*width*height):
             raise ProtocolError('independent button outline apertures differ')
         layers = pair['web'][0],pair['native'][0]
-        # The gray readback describes only pixels wholly below the caster.
-        first = width*int(1.5*key[1]) if color==_GRAY_OUTLINE else 0
-        for i in range(first,width*height):
+        first_tail = width*math.ceil(1.5*key[1])
+        shadow_floor = 255-math.ceil(layers[0][0]['alpha']*255)
+        for i in range(width*height):
             left_code,right_code = web[3*i:3*i+3],native[3*i:3*i+3]
-            blue_ink = left_code[0]<left_code[2] and right_code[0]<right_code[2]
-            if left_code!=right_code and (color==_GRAY_OUTLINE or blue_ink):
+            if left_code==right_code:
+                continue
+            if color==_GRAY_OUTLINE:
+                # Inside the caster both controls must contain visible stroke ink.
+                visible = i>=first_tail or max(left_code+right_code)<shadow_floor
+            else:
+                visible = left_code[0]<left_code[2] and right_code[0]<right_code[2]
+            if visible:
                 pixels.setdefault((left+i%width,top+i//width),[]).append((layers,(tuple(left_code),tuple(right_code))))
 
 
@@ -1005,7 +1012,7 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
     if not entries:
         return None
     px, py = (x + .5) / dpr, (y + .5) / dpr
-    def admissible(allowed, side, rounded_core, popup, button_tail):
+    def admissible(allowed, side, rounded_core, popup, button_outline):
         active = side['active']
         group_key = 'bound_shadow_pair' if dpr==1 else 'd3d12_shadow_backdrop'
         group = allowed[-1].get(group_key)
@@ -1013,7 +1020,7 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
                 all(row.get(group_key) is group for row in active) or
                 dpr != 1 and not d3d12_shadow_domain_contains(allowed[-1], x, y)):
             return False
-        if ((dpr == 1 or popup is not None or button_tail) and len(active) > 1 and
+        if ((dpr == 1 or popup is not None or button_outline) and len(active) > 1 and
                 not any(active[0] is row for row in allowed) and
                 (coverage := side.get('coverages')) is not None and
                 opaque_pixel_fill(active[0],coverage[0],x,y,dpr,rounded_core=rounded_core) and
@@ -1034,8 +1041,7 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
         source = web_fill.get('source',{})
         outline = source.get('opaque_outline_surface') or {}
         geometry = outline.get('geometry',{})
-        button_tail = (dpr==1.5 and geometry.get('shadow') is True and geometry.get('color')==list(_GRAY_OUTLINE) and
-                       y>=round((web_fill['bounds']['y']+web_fill['bounds']['height'])*dpr))
+        button_outline = dpr==1.5 and geometry.get('shadow') is True and geometry.get('color')==list(_GRAY_OUTLINE)
         shared = outline.get('shared_backdrop')
         if (shared is not None and (not sides[0]['active'] or
                 sides[0]['active'][0]['source'].get('backend_node_id')!=shared.get('node'))):
@@ -1053,7 +1059,7 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
                     base['source'].get('actual',{}).get('bounds')!=clip['bounds'] or _radius(base)!=clip['radius']):
                 continue
             popup = base['bounds'],clip['radius']
-        if (all(admissible(rows,side,enclosed,popup,button_tail) for rows,side in zip(layers,sides,strict=True)) and
+        if (all(admissible(rows,side,enclosed,popup,button_outline) for rows,side in zip(layers,sides,strict=True)) and
                 (expected if encode is None else encode(expected))==observed):
             matches += 1
     return observed[0] if matches == 1 else None

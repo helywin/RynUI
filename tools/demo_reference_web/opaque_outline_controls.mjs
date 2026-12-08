@@ -135,7 +135,7 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
       const isolated=color[0]!==64;
       const boxShadow=shadow?'rgba(0, 0, 0, 0.02) 0px 2px 0px 0px':'none';
       const apertureHeight=h+(shadow?2:0);
-      if (left+w>=width || top+apertureHeight>=height || ![w*dpr,apertureHeight*dpr].every(Number.isInteger)) continue;
+      if (left+w>=width || top+apertureHeight>=height) continue;
       await page.setContent(`<style>html,body{margin:0;background:white} div{box-sizing:border-box;position:absolute;
         left:${left}px;top:${top}px;width:${w}px;height:${h}px;border:${stroke}px solid rgb(${color.join(',')});
         border-radius:${radius}px;background:white;${isolated?'transform:translateZ(0);':''}
@@ -154,8 +154,8 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
       }
       const png=await page.screenshot({clip:{x:left,y:top,width:w,height:apertureHeight},scale:'device',
         animations:'disabled',caret:'hide',timeout:5000});
-      if (png[24]!==8 || png[25]!==2 || png.readUInt32BE(16)!==w*dpr ||
-          png.readUInt32BE(20)!==apertureHeight*dpr || png.length>65536) {
+      if (png[24]!==8 || png[25]!==2 || png.readUInt32BE(16)!==Math.ceil(w*dpr) ||
+          png.readUInt32BE(20)!==Math.ceil(apertureHeight*dpr) || png.length>65536) {
         throw new Error('independent opaque outline RGB8 aperture differs');
       }
       controls.push({geometry,dpr,source:'independent Chromium composited outline',png:png.toString('base64'),

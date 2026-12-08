@@ -1313,11 +1313,11 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         bind_button_outlines(pixels,(web,native),controls,capture)
         self.assertFalse(pixels)
 
-    def test_gray_button_hard_shadow_checks_the_tail_on_opaque_white(self):
+    def test_gray_button_keeps_fractional_edges_and_checks_stroke_and_opaque_white(self):
         from demo_differential.shape_blend_witness import bind_button_outlines
 
         web,native = (hard_shadow_stack(side) for side in ('web','native'))
-        box = dict(x=0,y=132,width=112,height=32)
+        box = dict(x=0,y=132,width=113,height=33)
         color = (217,)*3
         for rows in (web,native):
             shadow,fill,border = rows
@@ -1327,27 +1327,32 @@ class RoundedBlendWitnessTests(unittest.TestCase):
             for row in rows:
                 row['clips'] = []
         web[-1]['bounds'] = box
-        dom_box = dict(box,width=112.328125)
+        dom_box = dict(box,width=113.328125)
         web[0]['source'].update(actual={'bounds':dom_box},opaque_outline_surface={
             'source':'Chromium LayerTree.snapshotCommandLog','layer_id':'12','command':179,'bounds':dom_box,
-            'geometry':dict(width=112,height=32,radius=6,stroke=1,color=list(color),shadow=True)})
-        native[-1]['bounds'] = dict(x=1,y=133,width=110,height=30)
+            'geometry':dict(width=113,height=33,radius=6,stroke=1,color=list(color),shadow=True)})
+        native[-1]['bounds'] = dict(x=1,y=133,width=111,height=31)
         native[0]['source'].update(owner={'index':1},actual={'effect_kind':0},kind=0)
-        point = (3,246)
+        point = (169,248)
         expected = (250,)*3,(251,)*3
-        planes = [bytearray(b'\xff'*(168*51*3)) for _ in range(2)]
+        stroke = (218,)*3,(224,)*3
+        planes = [bytearray(b'\xff'*(170*53*3)) for _ in range(2)]
         for plane,rgb in zip(planes,expected,strict=True):
-            for at in (9,3*(48*168+3)):
+            for at in (3*(49*170+169),3*(50*170+169)):
                 plane[at:at+3] = bytes(rgb)
+        for plane,rgb in zip(planes,stroke,strict=True):
+            at = 3*(45*170+3)
+            plane[at:at+3] = bytes(rgb)
         pixels = {}
 
         def capture(*args):
-            self.assertEqual(args,(112,32,6,color))
-            return planes[1],168,51
+            self.assertEqual(args,(113,33,6,color))
+            return planes[1],170,53
 
-        controls = {(112,32,6,True,color):(planes[0],168,51)}
+        controls = {(113,33,6,True,color):(planes[0],170,53)}
         bind_button_outlines(pixels,(web,native),controls,capture)
-        self.assertEqual(set(pixels),{point})
+        body = (3,243)
+        self.assertEqual(set(pixels),{point,body})
         matte = [dict(rows[1],bounds=dict(x=0,y=0,width=1280,height=900),radii=0)
                  for rows in (web,native)]
         sides = [dict(active=[back,rows[0]],coverages=[1,.75])
@@ -1357,6 +1362,10 @@ class RoundedBlendWitnessTests(unittest.TestCase):
             self.assertIsNone(verified_blend(pixels,*point,1.5,sides,altered))
         matte[0]['color'] = (.9,)*3
         self.assertIsNone(verified_blend(pixels,*point,1.5,sides,expected))
+        sides = [dict(active=rows,coverages=[.2,.8,.95]) for rows in (web,native)]
+        self.assertEqual(verified_blend(pixels,*body,1.5,sides,stroke),stroke[0])
+        for erased in (((255,)*3,stroke[1]),(stroke[0],(255,)*3)):
+            self.assertIsNone(verified_blend(pixels,*body,1.5,sides,erased))
 
     def test_isolated_shadow_requires_actual_zero_origin_layer_extent(self):
         web,native=[hard_shadow_stack(side)[:2] for side in ('web','native')]
