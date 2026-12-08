@@ -1014,6 +1014,18 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
             control, = (record for record in rows[-1]['resources']['opaque_outline_controls']
                         if record.get('clear_placement')==placement and record['geometry']==placed['geometry'])
             self.assertEqual((control['aperture']['width'],control['aperture']['height']),(510,51))
+            mounted = next(row for row in rows if row['type']=='checkpoint' and row['step']=='virtual-mounted')
+            mounted_tile = mounted['resources']['context_tiles'][2]
+            mounted_layers = json.loads((output/mounted_tile['path']).read_bytes())['paint_stack']['layers']
+            clear_outlines = [receipt for node in mounted_layers if (receipt:=node.get('opaque_outline_surface'))
+                              and receipt.get('clear_backdrop',{}).get('placement',{}).get('y',0)>0]
+            self.assertTrue(clear_outlines)
+            for receipt in clear_outlines:
+                proof = receipt['clear_backdrop']
+                self.assertEqual(proof['last_command'],receipt['command']-2)
+                self.assertTrue(any(control.get('clear_placement')==proof['placement']
+                                    and control['geometry']==receipt['geometry']
+                                    for control in rows[-1]['resources']['opaque_outline_controls']))
             for step, identity in (('virtual-mounted', 'virtual'), ('virtual-drafted', 'virtual'), ('async-mounted', 'async'),
                                    ('async-delivered', 'async')):
                 checkpoint = next(row for row in rows if row['type']=='checkpoint' and row['step']==step)

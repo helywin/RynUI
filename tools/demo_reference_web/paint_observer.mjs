@@ -696,11 +696,11 @@ function outlineCompositorPlacement(log,layer,command,bounds,geometry,dpr) {
     ...(leadingX || leadingY?{leading_offset:[leadingX,leadingY]}:{})};
 }
 
-async function observeClearOutline(cdp,layer,log,command,bounds,geometry) {
+async function observeClearOutline(cdp,layer,log,command,bounds,geometry,retainPlacement=false) {
   const clear=await replayOutlineBackdrop(cdp,layer,log,command,bounds,command-2,0);
   if (!clear) return null;
   const space=paintSpace(log,layer);
-  if (space && command===space.start+1) {
+  if (retainPlacement || space && command===space.start+1) {
     const x=bounds.x-layer.transform[12], y=bounds.y-layer.transform[13];
     clear.placement={x,y,width:layer.width,height:layer.height};
   }
@@ -708,7 +708,7 @@ async function observeClearOutline(cdp,layer,log,command,bounds,geometry) {
     command,bounds,geometry,clear_backdrop:clear};
 }
 
-async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometry,viewport) {
+async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometry,viewport,laterClear=false) {
   const bounds=node.actual.bounds;
   const {dpr}=viewport;
   const paintBounds={...bounds,width:geometry.width};
@@ -717,17 +717,19 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
   const matches=[];
   const aperture={...paintBounds,height:bounds.height+(geometry.shadow?2:0)};
   const layers=geometry.shadow && dpr===1.5 ? rootCompositorSurfaces(compositorLayers,viewport.width) : compositorLayers;
+  const needsClearReplay=dpr===1.5 && !geometry.shadow && Math.max(geometry.width,geometry.height)>332;
+  if (laterClear && !needsClearReplay) return null;
   for (const layer of compositingLayersForBounds(layers,aperture)) {
     const log=await compositorCommands(cdp,layer,logByLayer);
-    const command=geometry.shadow?outlineCommandInPaintSpace(log,layer,paintBounds,geometry,matchShape):
+    const command=geometry.shadow || laterClear?outlineCommandInPaintSpace(log,layer,paintBounds,geometry,matchShape):
       firstPaintOnClearSurface(log,bounds,layer,matchShape);
     if (command) matches.push({layer,log,command});
   }
   if (matches.length!==1) return null;
   const {layer,log,command}=matches[0];
-  if (dpr===1.5 && !geometry.shadow && Math.max(geometry.width,geometry.height)>332) {
+  if (needsClearReplay) {
     return Object.values(bounds).every(value=>Number.isInteger(value*dpr)) ?
-      observeClearOutline(cdp,layer,log,command,bounds,geometry):null;
+      observeClearOutline(cdp,layer,log,command,bounds,geometry,laterClear):null;
   }
   const result={source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,command,bounds,geometry};
   if (layer.rootSurface && !phased) result.root_surface=true;
@@ -1628,6 +1630,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
   const layerLogs=new Map();
   const svgLayers=new Map(layers.filter(node=>node.node_name.toLowerCase()==='svg')
     .map(node=>[node.backend_node_id,node]));
+  const unboundOutlines=[];
   for (const layer of layers) {
     const bounds=layer.actual.bounds;
     const opacity=Number(layer.style.opacity);
@@ -1640,6 +1643,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
       if (outline) {
         const witness=await observeOpaqueOutline(cdp,layer,compositorLayers,layerLogs,outline,liveViewport);
         if (witness) layer.opaque_outline_surface=witness;
+        else if (liveViewport.dpr===1.5 && !outline.shadow) unboundOutlines.push([layer,outline]);
       }
       if (layer.node_type===1 && layer.style['box-shadow']==='rgba(5, 145, 255, 0.1) 0px 0px 0px 2px' &&
           layer.style.opacity==='1' && layer.style.transform==='none' && layer.style['mix-blend-mode']==='normal' &&
@@ -1679,6 +1683,13 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
         layer.style.transform!=='none' || layer.composition_group_path.some(group=>group.opacity!=='1')) continue;
     const witness=await observeIsolatedShadowGroup(cdp,layer,compositorLayers,layerLogs,layers,liveViewport.dpr);
     if (witness) layer.isolated_shadow_group=witness;
+  }
+  // The same-layer shadow lookup can bind an outline during the first pass.
+  // Replay the viewport before each remaining candidate's own draw command.
+  for (const [node,geometry] of unboundOutlines) {
+    if (node.opaque_outline_surface) continue;
+    const witness=await observeOpaqueOutline(cdp,node,compositorLayers,layerLogs,geometry,liveViewport,true);
+    if (witness) node.opaque_outline_surface=witness;
   }
   if (liveViewport.dpr===1 || (liveViewport.dpr===1.5 && focusControl)) {
     const popups=layers.filter(layer=>layer.isolated_shadow_group);
