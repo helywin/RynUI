@@ -919,6 +919,11 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
             ordered = {member['node']: member['command'] for member in witness['outline_prefix_members']}
             viewport = definition['fixture']['viewport']
             frame_size = tuple(round(viewport[axis]*viewport['dpr']) for axis in ('width','height'))
+            raster = witness['raster_placement']
+            self.assertEqual(raster['bounds'],witness['compositor_bounds'])
+            self.assertEqual(raster['scale'],[viewport['dpr']]*2)
+            self.assertEqual(raster['translation'],[raster['bounds'][axis]*viewport['dpr']%1 for axis in ('x','y')])
+            self.assertTrue(any(raster['translation']))
             for identity, backdrop in (('gallery.select.prefix', 'shared_backdrop'),
                                        ('gallery.select.deliver', 'popup_backdrop')):
                 button, = (row for row in stack['layers'] if row['node_name']=='BUTTON' and identity in row['owner_targets'])
@@ -931,6 +936,13 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
                     self.assertEqual(ordered[button['backend_node_id']],outline['command'])
                 else:
                     self.assertEqual(outline[backdrop]['node'],popup_id)
+                    for placed in (witness['placed_shadow_control'],outline['placed_shadow_control']):
+                        self.assertEqual(placed['placement'],raster)
+                        self.assertEqual(placed['caster'],witness['bounds'])
+                        placed_png = base64.b64decode(placed['png'],validate=True)
+                        self.assertEqual(hashlib.sha256(placed_png).hexdigest(),placed['sha256'])
+                        self.assertEqual(tuple(int.from_bytes(placed_png[at:at+4],'big') for at in (16,20)),frame_size)
+                    self.assertEqual(outline['placed_shadow_control']['outline']['bounds'],outline['bounds'])
                 control, = (row for row in rows[-1]['resources']['opaque_outline_controls'] if row['geometry']==geometry)
                 png = base64.b64decode(control['png'], validate=True)
                 self.assertEqual(hashlib.sha256(png).hexdigest(),control['sha256'])

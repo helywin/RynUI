@@ -13,6 +13,8 @@ const { fontStyle, platformFontRuns } = await import(config.font_worker);
 const { observePaintStack } = await import(new URL('paint_observer.mjs',config.font_worker));
 const { renderOpaqueOutlineControls, collectInlineSvgSources, renderInlineSvgControls, renderFocusControl } =
   await import(new URL('opaque_outline_controls.mjs',config.font_worker));
+const { captureRasterPlacements, renderCompositedShadowControl } =
+  await import(new URL('raster_controls.mjs',config.font_worker));
 const { prepared, request, output, build, provenance } = config;
 const { definition, nonce, font_files: fonts } = request;
 const fixture = definition.fixture;
@@ -20,6 +22,7 @@ const outlineSources = new Map();
 const inlineSvgSources=new Map();
 const clippedFocusControls=new Map();
 const compositedFocusControls=new Map();
+const compositedShadowControls=new Map();
 const require = createRequire(path.join(prepared.install, 'package.json'));
 const { chromium } = require('playwright');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -660,10 +663,46 @@ try {
           revision,viewport:realRAF,compositorLayers,focusControl});
         const paintStack=await observePaint();
         if (fixture.viewport.dpr===1.5) collectInlineSvgSources(paintStack.layers,inlineSvgSources);
-        const screenshot = await page.screenshot({ path: path.join(output, pngPath), animations: 'allow', caret: 'initial',
-          scale: 'device', timeout: 5000 });
+        const {width,height,dpr}=fixture.viewport;
+        const shadowSurfaces=paintStack.layers.filter(layer=>{
+          const group=layer.isolated_shadow_group;
+          if (dpr!==1.5 || !group?.white_fill_command) return false;
+          const {x,y,width:w,height:h}=group.bounds;
+          const surface=group.compositor_bounds;
+          return Object.values(group.bounds).every(v=>Number.isInteger(v*dpr)) && group.radius>0 &&
+            2*group.radius<Math.min(w,h) && x>=0 && y>=0 && x+w<=width && y+h<=height &&
+            [surface.x,surface.y].some(v=>!Number.isInteger(v*dpr));
+        });
+        const sources=new Map(shadowSurfaces.map(layer=>[layer.isolated_shadow_group.layer_id,
+          layer.isolated_shadow_group.compositor_bounds]));
+        const {png:screenshot,placements}=await captureRasterPlacements(cdp,fixture.viewport,sources,
+          ()=>page.screenshot({path:path.join(output,pngPath),animations:'allow',caret:'initial',scale:'device',timeout:5000}));
         expect(paintStack.snapshot_digest === (await observePaint()).snapshot_digest,
           'actual DOM paint stack changed across screenshot');
+        for (const layer of shadowSurfaces) {
+          const group=layer.isolated_shadow_group;
+          const placement=placements.get(group.layer_id);
+          if (!placement || !placement.translation.some(v=>v!==0)) continue;
+          const geometry={caster:group.bounds,radius:group.radius,shadow:layer.style['box-shadow'],placement};
+          const bindControl=async (target,input)=>{
+            const key=JSON.stringify(input);
+            if (!compositedShadowControls.has(key) && compositedShadowControls.size<16) {
+              compositedShadowControls.set(key,await renderCompositedShadowControl(browser,fixture.viewport,input));
+            }
+            if (compositedShadowControls.get(key)) {
+              group.raster_placement=placement;
+              target.placed_shadow_control=compositedShadowControls.get(key);
+            }
+          };
+          await bindControl(group,geometry);
+          for (const child of paintStack.layers) {
+            const outline=child.opaque_outline_surface;
+            if (outline?.popup_backdrop?.node!==layer.backend_node_id || outline.layer_id!==group.layer_id) continue;
+            const {radius,stroke,color}=outline.geometry;
+            await bindControl(outline,{...geometry,outline:{bounds:outline.bounds,radius,stroke,color,
+              shadow:child.style['box-shadow']}});
+          }
+        }
         for (const layer of paintStack.layers) {
           const outline=layer.opaque_outline_surface;
           if (!outline || [...outlineSources.values()].filter(value=>value.shadow===outline.geometry.shadow).length>=16)

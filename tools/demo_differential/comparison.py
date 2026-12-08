@@ -5014,7 +5014,7 @@ def compare(case, native, web, directories, profile, image_module, *, profile_pr
     glyph_priors=_glyph_priors_for_run(native,manifest,independent_masks=True,web=web)
     outline_controls=opaque_outline_controls(web['records'][-1]['resources'].get('opaque_outline_controls', []),
                                             fixture['viewport']['dpr'],image_module)
-    shape_witnesses=(ShapeWitnesses(manifest,ROOT,outline_controls=outline_controls)
+    shape_witnesses=(ShapeWitnesses(manifest,ROOT,outline_controls=outline_controls,image_module=image_module)
                      if manifest['environment']['native_capture'].get('shape_rasterizer') == 'skia-rounded-coverage'
                      else None)
     if (glyph_priors is not None and shape_witnesses and shape_witnesses.flat_black_rgb8 and

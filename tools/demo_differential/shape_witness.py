@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import math
 import struct
 import uuid
+from functools import lru_cache
 
 from .adapters import process
 from .protocol import ProtocolError, read, relative_path
@@ -116,6 +118,91 @@ def shadow_group_request(rows, dpr):
     if max(width, height) > 1024:
         return None
     return ((x - left, y - top, w, h, radius, dpr, width, height, values), (left, top))
+
+
+@lru_cache(maxsize=16)
+def _placed_shadow_pixels(image_module, encoded, fingerprint, size, crop):
+    try:
+        png = base64.b64decode(encoded,validate=True)
+        if len(png)>65536 or hashlib.sha256(png).hexdigest()!=fingerprint:
+            raise ValueError('placed shadow PNG digest differs')
+        with image_module.open(io.BytesIO(png)) as picture:
+            if picture.format!='PNG' or picture.mode!='RGB' or picture.size!=size:
+                raise ValueError('placed shadow device RGB8 extent differs')
+            return picture.crop(crop).tobytes()
+    except (OSError,ValueError) as error:
+        raise ProtocolError('invalid independent Chromium placed shadow') from error
+
+
+def _placed_shadow_control(image_module, source, metrics, *, child=None, tail=0):
+    group = source['isolated_shadow_group']
+    receipt = child['opaque_outline_surface'] if child else group
+    control = receipt.get('placed_shadow_control')
+    if control is None or image_module is None:
+        return None
+    dpr = metrics['dpr']
+    placement = group.get('raster_placement')
+    fields = {'source','caster','radius','shadow','placement','png','sha256'}
+    if child:
+        fields.add('outline')
+    if (not isinstance(control,dict) or set(control)!=fields or
+            control['source']!='independent Chromium placed shadow' or control['caster']!=group['bounds'] or
+            control['radius']!=group['radius'] or control['shadow']!=source['style']['box-shadow'] or
+            control['placement']!=placement or not isinstance(placement,dict) or
+            set(placement)!={'bounds','scale','translation'} or placement['bounds']!=group.get('compositor_bounds') or
+            placement['scale']!=[dpr,dpr] or not isinstance(control['png'],str) or len(control['png'])>87384):
+        raise ProtocolError('placed shadow source disagrees with actual compositor or CSS')
+    surface = placement['bounds']
+    axes = 'x','y','width','height'
+    if not isinstance(surface,dict) or set(surface)!=set(axes) or any(
+            type(value) not in (int,float) or not math.isfinite(value) for value in surface.values()):
+        raise ProtocolError('invalid measured shadow compositor bounds')
+    translation = [surface[key]*dpr%1 for key in ('x','y')]
+    if placement['translation']!=translation or not any(translation):
+        raise ProtocolError('placed shadow transform lost its measured pixel phase')
+    bounds = group['bounds']
+    if child:
+        bounds = receipt['bounds']
+        style = receipt['geometry']
+        expected = dict(bounds=bounds,radius=style['radius'],stroke=style['stroke'],color=style['color'],
+                        shadow=child['style']['box-shadow'])
+        backdrop = receipt['popup_backdrop']
+        if (control['outline']!=expected or receipt['layer_id']!=group['layer_id'] or
+                backdrop['node']!=source['backend_node_id'] or group['white_fill_command']>=backdrop['last_command']):
+            raise ProtocolError('placed outline is outside its measured shadow surface or paint order')
+    x,y,width,height = (bounds[key] for key in axes)
+    crop = (math.floor(x*dpr),math.floor(y*dpr),math.ceil((x+width)*dpr),math.ceil((y+height+tail)*dpr))
+    size = metrics['pixel_width'],metrics['pixel_height']
+    if not (0<=crop[0]<crop[2]<=size[0] and 0<=crop[1]<crop[3]<=size[1]):
+        raise ProtocolError('placed shadow caster is outside its device aperture')
+    pixels = _placed_shadow_pixels(image_module,control['png'],control['sha256'],size,crop)
+    return pixels,crop[2]-crop[0],crop[3]-crop[1]
+
+
+def placed_caster_witness(image_module, source, bounds, metrics):
+    sample = _placed_shadow_control(image_module,source,metrics)
+    if sample is None:
+        return None
+    rgb,width,height = sample
+    red = rgb[::3]
+    if red!=rgb[1::3] or red!=rgb[2::3]:
+        raise ProtocolError('placed black shadow over white is not neutral')
+    positions = tuple(round(bounds[key]*metrics['dpr']) for key in ('x','y'))
+    return red.translate(bytes(reversed(range(256)))),width,height,positions
+
+
+def _placed_outline_witness(image_module, stack, inventory, metrics):
+    shadow,fill,_ = stack
+    child = fill['source']
+    receipt = child['opaque_outline_surface']
+    if receipt.get('placed_shadow_control') is None:
+        return None
+    parent = receipt['popup_backdrop']['node']
+    owners = [row['source'] for row in inventory if row['kind']=='fill' and
+              row['source'].get('backend_node_id')==parent and row['source'].get('isolated_shadow_group')]
+    if len(owners)!=1:
+        raise ProtocolError('placed outline requires one observed parent shadow')
+    return _placed_shadow_control(image_module,owners[0],metrics,child=child,tail=shadow['offset'][1])
 
 
 def _shared_shadow_geometry(row):
@@ -313,10 +400,11 @@ def _shadow_plane(output, entry, name, size):
 
 
 class ShapeWitnesses:
-    def __init__(self, manifest, root, *, outline_controls=None):
+    def __init__(self, manifest, root, *, outline_controls=None, image_module=None):
         self.manifest = manifest
         self.root = root
         self.binary = root / relative_path(manifest['tools']['control_binary'])
+        self.image_module = image_module
         self.samples = {}
         self.shared = {}
         self.blend_samples = {}
@@ -360,7 +448,11 @@ class ShapeWitnesses:
                              fractional_outline=self.fractional_translucent_outline,
                              outline_controls=self.outline_controls, read_native_outline=read_native_outline)
         if dpr==1.5 and self.fractional_translucent_outline and self.outline_controls:
-            bind_button_outlines(pixels,inventories,self.outline_controls,self._native_button_outline)
+            def placed_outline(stack):
+                return _placed_outline_witness(self.image_module,stack,inventories[0],self.manifest['environment']['metrics'])
+
+            bind_button_outlines(pixels,inventories,self.outline_controls,self._native_button_outline,
+                                 read_placed=placed_outline)
             bind_clear_outlines(pixels,inventories,self.outline_controls,self._native_outline)
         return pixels
 
@@ -586,6 +678,8 @@ class ShapeWitnesses:
             filled = (*spec,True)
 
             def web_surface():
+                if placed := placed_caster_witness(self.image_module,web_fill['source'],bounds,metrics):
+                    return placed
                 if filled not in self.shadow_groups:
                     self._shadow_batch([filled])
                 return self.shadow_groups[filled],width,height,shift

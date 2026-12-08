@@ -20,7 +20,10 @@ from demo_differential.shape_blend_witness import (
     _bind_focus_outline_readback, _bind_focus_popup_shadow, _bind_shadowed_outline, _isolated_opacity_stacks, _observed_outline,
     _overlapping_popup_shadow_pixels, _samples, _stacks, bind_blends, verified_blend,
 )
-from demo_differential.shape_witness import ShapeWitnesses, edge_samples, locked_edge_value, shape_request, shadow_group_request
+from demo_differential.shape_witness import (
+    ShapeWitnesses, _placed_outline_witness, edge_samples, locked_edge_value, placed_caster_witness,
+    shape_request, shadow_group_request,
+)
 
 
 def native_outline():
@@ -29,6 +32,46 @@ def native_outline():
 
 
 class RoundedWitnessTests(unittest.TestCase):
+    def test_placed_shadows_require_the_same_device_phase_and_source(self):
+        metrics = dict(dpr=1.5,pixel_width=240,pixel_height=180)
+        surface = dict(x=10,y=13,width=120,height=80)
+        caster = dict(x=20,y=24,width=100,height=60)
+        style = {'box-shadow': 'rgba(0, 0, 0, 0.08) 0px 6px 16px 0px'}
+        placement = dict(bounds=surface,scale=[1.5,1.5],translation=[0,.5])
+        control = dict(source='independent Chromium placed shadow',caster=caster,radius=8,
+                       shadow=style['box-shadow'],placement=placement,png='rgb8',sha256='digest')
+        group = dict(layer_id='2',bounds=caster,radius=8,white_fill_command=23,compositor_bounds=surface,
+                     raster_placement=placement,placed_shadow_control=control)
+        source = dict(backend_node_id=32,style=style,isolated_shadow_group=group)
+        decoder = object()
+        local = {**caster,'x': -2, 'y': 160}
+        with patch('demo_differential.shape_witness._placed_shadow_pixels',return_value=b'\xec'*(150*90*3)) as read:
+            self.assertEqual(placed_caster_witness(decoder,source,local,metrics),
+                             (b'\x13'*(150*90),150,90,(-3,240)))
+            read.assert_called_once_with(decoder,'rgb8','digest',(240,180),(30,36,180,126))
+        wrong = {**control,'placement':dict(placement,translation=[0,0])}
+        with self.assertRaisesRegex(ProtocolError,'disagrees with actual compositor'):
+            placed_caster_witness(decoder,{**source,'isolated_shadow_group':{**group,'placed_shadow_control':wrong}},local,metrics)
+        group['placed_shadow_control'] = wrong
+        group['raster_placement'] = wrong['placement']
+        with self.assertRaisesRegex(ProtocolError,'lost its measured pixel phase'):
+            placed_caster_witness(decoder,source,local,metrics)
+
+        child = dict(x=24,y=54,width=90,height=24)
+        nested = dict(bounds=child,radius=6,stroke=1,color=[217]*3,shadow='rgba(0, 0, 0, 0.02) 0px 2px 0px 0px')
+        outline = dict(layer_id='2',bounds=child,geometry=nested,popup_backdrop=dict(node=32,last_command=31),
+                       placed_shadow_control={**control,'outline':nested})
+        node = dict(opaque_outline_surface=outline,style={'box-shadow': nested['shadow']})
+        group['raster_placement'] = placement
+        inventory = [dict(kind='fill',source=source)]
+        stack = ({'offset': [0,2]}, {'source': node}, {})
+        with patch('demo_differential.shape_witness._placed_shadow_pixels',return_value=b'\xfa'*(135*39*3)) as read:
+            self.assertEqual(_placed_outline_witness(decoder,stack,inventory,metrics),(b'\xfa'*(135*39*3),135,39))
+            read.assert_called_once_with(decoder,'rgb8','digest',(240,180),(36,81,171,120))
+        outline['popup_backdrop']['last_command'] = 22
+        with self.assertRaisesRegex(ProtocolError,'outside its measured shadow surface or paint order'):
+            _placed_outline_witness(decoder,stack,inventory,metrics)
+
     def test_isolated_group_keeps_actual_samples_inside_the_caster_rectangle(self):
         caster = dict(x=2, y=2, width=4, height=4)
         raw = bytes((240, 240, 240, 255)) * 64

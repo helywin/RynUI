@@ -323,7 +323,7 @@ def _focus_prefix_source(row):
     return None
 
 
-def bind_button_outlines(pixels, inventories, controls, read_native):
+def bind_button_outlines(pixels, inventories, controls, read_native, *, read_placed=None):
     possible = {}
     for side,rows in zip(('web','native'),inventories,strict=True):
         for key,stack in _button_outline_stacks(rows,side):
@@ -337,9 +337,11 @@ def bind_button_outlines(pixels, inventories, controls, read_native):
         composited = outline.get('composited_placement')
         key = _outline_control_key(geometry,color,1.5,composited,offset,outline['geometry'].get('layout_clip'),
                                    root_surface=outline.get('root_surface',False))
-        if key not in controls:
+        web_sample = read_placed(layers[0]) if read_placed else None
+        web_sample = web_sample or controls.get(key)
+        if web_sample is None:
             continue
-        web,width,height = controls[key]
+        web,width,height = web_sample
         placement = {} if offset is None else {'layout_offset': tuple(offset)}
         native,native_width,native_height = read_native(*geometry[:3],color,**placement)
         if ((native_width,native_height)!=(width,height) or len(native)!=len(web) or len(web)!=3*width*height):

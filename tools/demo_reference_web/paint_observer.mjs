@@ -1382,7 +1382,9 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLaye
       const clearCorners=dpr===1.5 && !prefix?await clearShadowCorners(cdp,log,layer,bounds,witness,dpr):null;
       const outlines=dpr===1.5 && !prefix?await shadowOutlinePrefixMembers(cdp,log,layer,witness,nodes,dpr):[];
       const svgs=shadowSvgPrefixMembers(log,layer,witness,nodes,outlines);
+      const compositorBounds={x:layer.transform[12],y:layer.transform[13],width:layer.width,height:layer.height};
       matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,bounds,...witness,
+        compositor_bounds:compositorBounds,
         ...(text?{leading_text:text}:separate?{separate_text:separate,parent_layer_id:layer.parentLayerId}:{}),
         ...(opaqueText?{opaque_leading_text:opaqueText}:{}),
         ...(option?{opaque_option_ink:option}:{}),
