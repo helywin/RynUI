@@ -333,7 +333,7 @@ class ShapeWitnesses:
                              outline_controls=self.outline_controls, read_native_outline=read_native_outline)
         if dpr==1.5 and self.fractional_translucent_outline and self.outline_controls:
             bind_button_outlines(pixels,inventories,self.outline_controls,self._native_button_outline)
-            bind_clear_outlines(inventories,self.outline_controls,self._native_outline)
+            bind_clear_outlines(pixels,inventories,self.outline_controls,self._native_outline)
         return pixels
 
     def _native_outline(self, rows, *, popup=()):

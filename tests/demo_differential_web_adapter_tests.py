@@ -984,7 +984,8 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
             shadow = next(layer['isolated_shadow_group'] for layer in delivery_layers
                           if 'gallery.select.async.popup' in layer['owner_targets'] and layer.get('isolated_shadow_group'))
             clear_outlines = [outline for layer in delivery_layers
-                              if (outline:=layer.get('opaque_outline_surface')) and outline.get('clear_backdrop')]
+                              if (outline:=layer.get('opaque_outline_surface')) and outline.get('clear_backdrop')
+                              and outline['layer_id']==shadow['layer_id']]
             self.assertEqual(len(clear_outlines),2)
             for outline in clear_outlines:
                 geometry = outline['geometry']
@@ -994,8 +995,18 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
                 self.assertEqual(backdrop['last_command'],outline['command']-2)
                 self.assertEqual(backdrop['sha256'],hashlib.sha256(bytes(4*geometry['width']*geometry['height'])).hexdigest())
                 control, = (record for record in rows[-1]['resources']['opaque_outline_controls']
-                            if record.get('clear_surface') and record['geometry']==geometry)
+                            if record.get('clear_surface') and record['geometry']==geometry
+                            and record.get('clear_placement')==backdrop.get('placement'))
                 self.assertEqual(base64.b64decode(control['png'],validate=True)[25],6)
+            final_popup = next(row for row in rows if row['type']=='checkpoint' and row['step']=='popup-proof-complete')
+            ref = final_popup['resources']['context_tiles'][2]
+            completed_layers = json.loads((output/ref['path']).read_bytes())['paint_stack']['layers']
+            placement = dict(x=2,y=0,width=344,height=122)
+            placed, = (entry for row in completed_layers if (entry:=row.get('opaque_outline_surface'))
+                       and entry.get('clear_backdrop',{}).get('placement')==placement)
+            control, = (record for record in rows[-1]['resources']['opaque_outline_controls']
+                        if record.get('clear_placement')==placement and record['geometry']==placed['geometry'])
+            self.assertEqual((control['aperture']['width'],control['aperture']['height']),(510,51))
             for step, identity in (('virtual-mounted', 'virtual'), ('virtual-drafted', 'virtual'), ('async-mounted', 'async'),
                                    ('async-delivered', 'async')):
                 checkpoint = next(row for row in rows if row['type']=='checkpoint' and row['step']==step)

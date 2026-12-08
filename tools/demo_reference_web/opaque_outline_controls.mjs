@@ -185,16 +185,17 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
     await context.route('**/*',route=>route.abort());
     const page=await context.newPage();
     let layers=[];
-    const cdp=[...sources.values()].some(source=>source.composited_placement)?await context.newCDPSession(page):null;
+    const cdp=[...sources.values()].some(source=>source.composited_placement || source.clear_placement)?
+      await context.newCDPSession(page):null;
     if (cdp) {
       cdp.on('LayerTree.layerTreeDidChange',event=>{if (event.layers) layers=event.layers;});
       await cdp.send('LayerTree.enable');
     }
     const controls=[];
-    for (const {root_surface,opaque_backdrop,clear_surface,...geometry} of sources.values()) {
+    for (const {root_surface,opaque_backdrop,clear_surface,clear_placement:clearPlacement,...geometry} of sources.values()) {
       const {width:w,height:h,radius,stroke,color,shadow,composited_placement:placement,
         layout_offset:offset,layout_clip:parentClip}=geometry;
-      const isolated=!root_surface && !opaque_backdrop && !placement && !offset;
+      const isolated=!root_surface && !opaque_backdrop && !placement && !clearPlacement && !offset;
       const boxShadow=shadow?'rgba(0, 0, 0, 0.02) 0px 2px 0px 0px':'none';
       const apertureHeight=h+(shadow?2:0);
       const scroll=placement?Math.max(0,placement.y-anchorY):0;
@@ -203,13 +204,17 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
       if (left+w>=width || top+apertureHeight>=height) continue;
       const edge=`border:${stroke}px solid rgb(${color.join(',')});background:white;`;
       const [leadingX,leadingY]=placement?.leading_offset??[0,0];
+      const clearLeft=clearPlacement?left-clearPlacement.x:0;
+      const clearTop=clearPlacement?top-clearPlacement.y:0;
       const layer=placement? `<div id="outline-layer" style="left:${anchorX}px;top:0;width:${placement.width}px;
         height:${placement.height}px;transform:translateZ(0)"><div style="left:${leadingX}px;top:${leadingY}px;width:${placement.leading[0]}px;
-        height:${placement.leading[1]}px;border-radius:${placement.leading[2]}px;${edge}"></div>`:parentClip?
+        height:${placement.leading[1]}px;border-radius:${placement.leading[2]}px;${edge}"></div>`:clearPlacement?
+        `<div id="outline-layer" style="left:${clearLeft}px;top:${clearTop}px;width:${clearPlacement.width}px;
+          height:${clearPlacement.height}px;transform:translateZ(0)">`:parentClip?
         `<div style="left:${left+parentClip.x}px;top:${top+parentClip.y}px;width:${parentClip.width}px;
           height:${parentClip.height}px;border-radius:${parentClip.radius}px;background:white;overflow:hidden">`:'';
-      const localX=placement?.x??(parentClip?-parentClip.x:left);
-      const localY=placement?.y??(parentClip?-parentClip.y:top);
+      const localX=placement?.x??clearPlacement?.x??(parentClip?-parentClip.x:left);
+      const localY=placement?.y??clearPlacement?.y??(parentClip?-parentClip.y:top);
       await page.setContent(`<style>html,body{margin:0;background:${clear_surface?'transparent':'white'}}body{height:${height+scroll}px}
         div{box-sizing:border-box;position:absolute}#outline{left:${localX}px;top:${localY}px;
         width:${w}px;height:${h}px;${edge}border-radius:${radius}px;
@@ -228,19 +233,21 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
         throw new Error('independent opaque outline lost its shadow or compositor transform');
       }
       const capture={scale:'device',animations:'disabled',caret:'hide',timeout:5000,omitBackground:!!clear_surface};
-      if (placement) {
+      const measuredPlacement=placement??clearPlacement;
+      if (measuredPlacement) {
         // Observe the full viewport layer before screenshot clipping changes its transform.
         await page.screenshot(capture);
         const measured=await readCompositedBounds(cdp,layers,'#outline-layer');
-        if (measured?.x!==anchorX || measured.y!==-scroll ||
-            measured.width!==placement.width || measured.height!==placement.height) continue;
+        if (measured?.x!==(placement?anchorX:clearLeft) || measured.y!==(placement?-scroll:clearTop) ||
+            measured.width!==measuredPlacement.width || measured.height!==measuredPlacement.height) continue;
       }
       const clip=offset ? {x:anchorX,y:anchorY,width:2*Math.ceil((w+offset[0])/2),
         height:2*Math.ceil((apertureHeight+offset[1])/2)} : {x:left,y:top,width:w,height:apertureHeight};
       // Playwright's capture clip may change Blink's raster viewport. Retain
       // the complete independently rasterized frame for this physical crop.
-      const png=await page.screenshot(offset?capture:{...capture,clip});
-      const extent=offset?viewport:clip;
+      const fullViewport=offset || clearPlacement;
+      const png=await page.screenshot(fullViewport?capture:{...capture,clip});
+      const extent=fullViewport?viewport:clip;
       if (png[24]!==8 || png[25]!==(clear_surface?6:2) || png.readUInt32BE(16)!==Math.ceil(extent.width*dpr) ||
           png.readUInt32BE(20)!==Math.ceil(extent.height*dpr) || png.length>65536) {
         throw new Error('independent opaque outline RGB8 aperture differs');
@@ -248,7 +255,8 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
       controls.push({geometry,dpr,source:'independent Chromium composited outline',png:png.toString('base64'),
         ...(root_surface?{root_surface}:{}),
         ...(clear_surface?{clear_surface}:{}),
-        ...(offset?{aperture:Object.fromEntries(Object.entries(clip).map(([key,value])=>[key,value*dpr]))}:{}),
+        ...(clearPlacement?{clear_placement:clearPlacement}:{}),
+        ...(fullViewport?{aperture:Object.fromEntries(Object.entries(clip).map(([key,value])=>[key,value*dpr]))}:{}),
         sha256:crypto.createHash('sha256').update(png).digest('hex')});
     }
     return controls;

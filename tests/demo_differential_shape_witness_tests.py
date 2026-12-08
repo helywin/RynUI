@@ -1611,7 +1611,7 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         self.assertIsNone(verified_blend(pixels,*corner,1.5,sides,expected))
 
     def test_composited_outline_uses_the_observed_layer_and_leading_paint(self):
-        from demo_differential.shape_blend_witness import _outline_control_key
+        from demo_differential.shape_blend_witness import _clear_outline_control_key,_outline_control_key
 
         geometry = 133,32,6,True
         gray = (217,)*3
@@ -1632,6 +1632,12 @@ class RoundedBlendWitnessTests(unittest.TestCase):
                       dict(shifted,leading_offset=[2,970])):
             with self.subTest(wrong=wrong),self.assertRaises(ProtocolError):
                 _outline_control_key(geometry,gray,1.5,wrong)
+        clear_shape = 340,34,6
+        clear = dict(x=2,y=0,width=344,height=122)
+        self.assertNotEqual(_clear_outline_control_key(clear_shape,clear),
+                            _clear_outline_control_key(clear_shape,dict(clear,width=346)))
+        with self.assertRaises(ProtocolError):
+            _clear_outline_control_key(clear_shape,dict(clear,width=340))
 
     def test_isolated_shadow_requires_actual_zero_origin_layer_extent(self):
         web,native=[hard_shadow_stack(side)[:2] for side in ('web','native')]

@@ -453,7 +453,7 @@ function opaqueOutlineGeometry(node, dpr, enclosed=false, maxExtent, allowLayout
   const radiusText=style['border-top-left-radius'];
   if (!/^\d+px$/.test(radiusText) || !corners.every(corner=>style['border-'+corner+'-radius']===radiusText)) return null;
   const radius=Number.parseInt(radiusText,10);
-  const controlExtent=dpr===1?340:332;
+  const controlExtent=dpr===1?340:dpr===1.5 && !shadow?Math.floor(512/dpr):332;
   const limit=allowLayoutOffset && shadow ? Math.min(maxExtent??controlExtent,controlExtent) : maxExtent??controlExtent;
   if (!Number.isInteger(radius) || radius<=1 || radius>16 || ![bounds.x,bounds.y,width,bounds.height].every(Number.isInteger) ||
       radius*2>Math.min(width,bounds.height) || Math.max(width,bounds.height)>limit) return null;
@@ -461,9 +461,9 @@ function opaqueOutlineGeometry(node, dpr, enclosed=false, maxExtent, allowLayout
   return {width,height:bounds.height,radius,stroke:1,color,...(shadow?{shadow}:{})};
 }
 
-function rootCompositorSurfaces(layers) {
+function rootCompositorSurfaces(layers,viewportWidth) {
   return layers.map(layer=>(!layer.transform && layer.offsetX===0 && layer.offsetY===0 &&
-    layer.width===1280 && layer.height<=2048)?{...layer,rootSurface:true,transform:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}:layer);
+    layer.width===viewportWidth && layer.height<=2048)?{...layer,rootSurface:true,transform:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}:layer);
 }
 
 function paintSpace(log,layer) {
@@ -572,9 +572,8 @@ async function shadowOutlinePrefixMembers(cdp,log,layer,witness,nodes,dpr) {
       if (outline.layer_id!==layer.layerId || outline.command!==command || !outline.shared_backdrop) continue;
     } else if (dpr===1.5 && !node.opaque_outline_surface &&
                Object.values(bounds).every(value=>Number.isInteger(value*dpr))) {
-      const clear=await replayOutlineBackdrop(cdp,layer,log,command,bounds,command-2,0);
-      if (clear) node.opaque_outline_surface={source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,
-        command,bounds,geometry,clear_backdrop:clear};
+      const outline=await observeClearOutline(cdp,layer,log,command,bounds,geometry);
+      if (outline) node.opaque_outline_surface=outline;
     }
     members.push({node:node.backend_node_id,command});
   }
@@ -697,14 +696,27 @@ function outlineCompositorPlacement(log,layer,command,bounds,geometry,dpr) {
     ...(leadingX || leadingY?{leading_offset:[leadingX,leadingY]}:{})};
 }
 
-async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometry,dpr) {
+async function observeClearOutline(cdp,layer,log,command,bounds,geometry) {
+  const clear=await replayOutlineBackdrop(cdp,layer,log,command,bounds,command-2,0);
+  if (!clear) return null;
+  const space=paintSpace(log,layer);
+  if (space && command===space.start+1) {
+    const x=bounds.x-layer.transform[12], y=bounds.y-layer.transform[13];
+    clear.placement={x,y,width:layer.width,height:layer.height};
+  }
+  return {source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,
+    command,bounds,geometry,clear_backdrop:clear};
+}
+
+async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometry,viewport) {
   const bounds=node.actual.bounds;
+  const {dpr}=viewport;
   const paintBounds={...bounds,width:geometry.width};
   const phased=geometry.shadow && dpr===1.5 && ![bounds.x,bounds.y].every(value=>Number.isInteger(value*dpr));
   const matchShape=outlineDrawMatcher(geometry);
   const matches=[];
   const aperture={...paintBounds,height:bounds.height+(geometry.shadow?2:0)};
-  const layers=geometry.shadow && dpr===1.5 ? rootCompositorSurfaces(compositorLayers) : compositorLayers;
+  const layers=geometry.shadow && dpr===1.5 ? rootCompositorSurfaces(compositorLayers,viewport.width) : compositorLayers;
   for (const layer of compositingLayersForBounds(layers,aperture)) {
     const log=await compositorCommands(cdp,layer,logByLayer);
     const command=geometry.shadow?outlineCommandInPaintSpace(log,layer,paintBounds,geometry,matchShape):
@@ -713,6 +725,10 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
   }
   if (matches.length!==1) return null;
   const {layer,log,command}=matches[0];
+  if (dpr===1.5 && !geometry.shadow && Math.max(geometry.width,geometry.height)>332) {
+    return Object.values(bounds).every(value=>Number.isInteger(value*dpr)) ?
+      observeClearOutline(cdp,layer,log,command,bounds,geometry):null;
+  }
   const result={source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,command,bounds,geometry};
   if (layer.rootSurface && !phased) result.root_surface=true;
   if (dpr===1.5 && geometry.shadow && !layer.rootSurface && !phased) {
@@ -731,9 +747,9 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
   return result;
 }
 
-async function observeRootOutline(cdp,node,compositorLayers,logByLayer,geometry) {
+async function observeRootOutline(cdp,node,compositorLayers,logByLayer,geometry,viewportWidth) {
   const bounds=node.actual.bounds;
-  const roots=rootCompositorSurfaces(compositorLayers).filter(layer=>layer.rootSurface);
+  const roots=rootCompositorSurfaces(compositorLayers,viewportWidth).filter(layer=>layer.rootSurface);
   const matchShape=outlineDrawMatcher(geometry);
   const matches=[];
   for (const layer of compositingLayersForBounds(roots,bounds)) {
@@ -939,15 +955,16 @@ function focusControlPaint(node) {
   return Object.fromEntries(focusPaintProperties.map(name=>[name,node.style[name]]));
 }
 
-async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale,popup=null,focusControl=null) {
+async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,viewport,popup=null,focusControl=null) {
   const bounds=node.actual.bounds;
+  const scale=viewport.dpr;
   if (popup && !popupContainsRect(node,popup.isolated_shadow_group,bounds)) return null;
   const fractionalPopup=popup && scale===1.5 && focusControl;
   const aperture={x:bounds.x-2,y:bounds.y-2,width:bounds.width+4,height:bounds.height+4};
   if (!Object.values(aperture).every(value=>Number.isInteger(value*scale)) ||
       aperture.width*scale>544 || aperture.height*scale>80) return null;
   const layers=popup?compositorLayers.filter(layer=>layer.layerId===popup.isolated_shadow_group.layer_id):
-    rootCompositorSurfaces(compositorLayers);
+    rootCompositorSurfaces(compositorLayers,viewport.width);
   const matches=[];
   for (const layer of compositingLayersForBounds(layers,aperture)) {
     const width=layer.width*scale,height=layer.height*scale;
@@ -1568,20 +1585,20 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
       }
       const outline=opaqueOutlineGeometry(layer,liveViewport.dpr,false,undefined,true);
       if (outline) {
-        const witness=await observeOpaqueOutline(cdp,layer,compositorLayers,layerLogs,outline,liveViewport.dpr);
+        const witness=await observeOpaqueOutline(cdp,layer,compositorLayers,layerLogs,outline,liveViewport);
         if (witness) layer.opaque_outline_surface=witness;
       }
       if (layer.node_type===1 && layer.style['box-shadow']==='rgba(5, 145, 255, 0.1) 0px 0px 0px 2px' &&
           layer.style.opacity==='1' && layer.style.transform==='none' && layer.style['mix-blend-mode']==='normal' &&
           layer.composition_group_path.every(group=>group.opacity==='1')) {
         if (liveViewport.dpr===1.5) {
-          const witness=await observeFocusHalo(cdp,layer,compositorLayers,layerLogs,1.5,null,focusControl);
+          const witness=await observeFocusHalo(cdp,layer,compositorLayers,layerLogs,liveViewport,null,focusControl);
           if (witness) layer.focus_halo=witness;
         } else {
           const witness=await observeHardShadowBackdrop(cdp,layer,compositorLayers,layerLogs,liveViewport.dpr);
           if (witness) layer.hard_shadow_backdrop=witness;
           else if (liveViewport.dpr===1) {
-            const halo=await observeFocusHalo(cdp,layer,compositorLayers,layerLogs,1);
+            const halo=await observeFocusHalo(cdp,layer,compositorLayers,layerLogs,liveViewport);
             if (halo) layer.focus_halo=halo;
           }
         }
@@ -1617,7 +1634,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
           popups.some(popup=>popup.paint_order>node.paint_order)) {
         const geometry=opaqueOutlineGeometry(node,1);
         if (geometry && !geometry.shadow) {
-          const root=await observeRootOutline(cdp,node,compositorLayers,layerLogs,geometry);
+          const root=await observeRootOutline(cdp,node,compositorLayers,layerLogs,geometry,liveViewport.width);
           if (root) node.opaque_outline_surface=root;
         }
       }
@@ -1640,7 +1657,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
           node.style['box-shadow']==='rgba(5, 145, 255, 0.1) 0px 0px 0px 2px' &&
           node.style.opacity==='1' && node.style.transform==='none' && node.style['mix-blend-mode']==='normal' &&
           node.composition_group_path.every(group=>group.opacity==='1')) {
-        const witness=await observeFocusHalo(cdp,node,compositorLayers,layerLogs,liveViewport.dpr,popup,focusControl);
+        const witness=await observeFocusHalo(cdp,node,compositorLayers,layerLogs,liveViewport,popup,focusControl);
         if (witness?.focus_prefix) node.focus_halo=witness;
       }
       if (node.opaque_outline_surface) continue;

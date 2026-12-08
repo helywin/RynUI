@@ -34,6 +34,7 @@ _HALF_BLACK = struct.pack('<f', .5)
 _ACTIVE_BLACK = struct.pack('<f', .04)
 _GRAY_OUTLINE = (217,)*3
 _BLUE_OUTLINE = (64,150,255)
+_MAX_OUTLINE_PHYSICAL_PX = 512
 
 
 def _outline_control_key(geometry, color, dpr, placement=None, layout_offset=None, layout_clip=None, *, root_surface=False):
@@ -90,6 +91,20 @@ def _outline_control_key(geometry, color, dpr, placement=None, layout_offset=Non
     return (*key,layer_box)
 
 
+def _clear_outline_control_key(geometry, placement):
+    key = (*geometry,'clear')
+    if placement is None:
+        return key
+    coordinates = 'x','y','width','height'
+    if (not isinstance(placement,dict) or set(placement)!=set(coordinates) or
+            any(type(placement[name]) is not int for name in coordinates)):
+        raise ProtocolError('invalid independent Chromium clear outline surface')
+    x,y,width,height = (placement[name] for name in coordinates)
+    if not (0<=x and x+geometry[0]<=width<=768 and 0<=y and y+geometry[1]<=height<=384):
+        raise ProtocolError('independent Chromium clear surface excludes its outline')
+    return (*key,(x,y,width,height))
+
+
 def opaque_outline_controls(rows, dpr, image_module):
     if not isinstance(rows, list) or len(rows) > 32:
         raise ProtocolError('invalid independent Chromium outline set')
@@ -108,21 +123,24 @@ def opaque_outline_controls(rows, dpr, image_module):
         clip = g.get('layout_clip')
         clear = row.get('clear_surface',False)
         root_surface = row.get('root_surface',False)
+        clear_placement = row.get('clear_placement')
         fields = ({'width','height','radius','stroke','color'} | ({'shadow'} if shadow else set()) |
                   ({'composited_placement'} if placement is not None else set()) |
                   ({'layout_offset'} if offset is not None else set()) | ({'layout_clip'} if clip is not None else set()))
         colors = (_GRAY_OUTLINE,_BLUE_OUTLINE) if shadow else (_GRAY_OUTLINE,)
         if (set(g) != fields or (shadow and dpr not in (1,1.5)) or type(clear) is not bool or
+                (clear_placement is not None and not clear) or
                 (clear and (dpr!=1.5 or shadow or root_surface or placement or offset or clip)) or
                 any(type(g[k]) is not int for k in ('width','height','radius','stroke')) or
                 not 1 < g['radius'] <= 16 or not 2*g['radius'] <= min(g['width'],g['height']) or
-                max(g['width'],g['height']) > (340 if dpr==1 or clear else 332) or g['stroke'] != 1 or
+                max(g['width'],g['height']) > (_MAX_OUTLINE_PHYSICAL_PX//dpr if clear else 340 if dpr==1 else 332) or
+                g['stroke'] != 1 or
                 not isinstance(g['color'],list) or tuple(g['color']) not in colors):
             raise ProtocolError('invalid independent Chromium outline geometry')
         geometry = (g['width'],g['height'],g['radius']) + ((True,) if shadow else ())
         key = _outline_control_key(geometry,tuple(g['color']),dpr,placement,offset,clip,root_surface=root_surface)
         if clear:
-            key = (*key,'clear')
+            key = _clear_outline_control_key(geometry,clear_placement)
         encoded = row.get('png')
         counts[shadow] += 1
         if not isinstance(encoded, str) or len(encoded) > 87384 or key in controls or counts[shadow] > 16:
@@ -134,6 +152,7 @@ def opaque_outline_controls(rows, dpr, image_module):
         aperture = row.get('aperture')
         if offset is not None:
             size = tuple(3*math.ceil((value+shift)/2) for value,shift in zip(logical_size,offset,strict=True))
+        if offset is not None or clear_placement is not None:
             if (not isinstance(aperture,dict) or set(aperture)!={'x','y','width','height'} or
                     any(type(value) is not int or value < 0 for value in aperture.values()) or
                     (aperture['width'],aperture['height'])!=size or aperture['x']%3 or aperture['y']%3):
@@ -147,7 +166,7 @@ def opaque_outline_controls(rows, dpr, image_module):
             with image_module.open(io.BytesIO(png)) as picture:
                 if picture.format != 'PNG' or picture.mode != ('RGBA' if clear else 'RGB') or max(picture.size)>3072:
                     raise ValueError('outline PNG dimensions, channels or profile differ')
-                if offset is None:
+                if aperture is None:
                     if picture.size!=size:
                         raise ValueError('clipped outline PNG dimensions differ')
                     controls[key] = picture.tobytes(), picture.width, picture.height
@@ -155,9 +174,9 @@ def opaque_outline_controls(rows, dpr, image_module):
                     left,top = aperture['x'],aperture['y']
                     if left+size[0]>picture.width or top+size[1]>picture.height:
                         raise ValueError('outline aperture crosses its independent viewport')
-                    start = (left+math.floor(offset[0]*dpr),top+math.floor(offset[1]*dpr))
-                    stop = (left+math.ceil((logical_size[0]+offset[0])*dpr),
-                            top+math.ceil((logical_size[1]+offset[1])*dpr))
+                    dx,dy = offset or (0,0)
+                    start = (left+math.floor(dx*dpr),top+math.floor(dy*dpr))
+                    stop = (left+math.ceil((logical_size[0]+dx)*dpr),top+math.ceil((logical_size[1]+dy)*dpr))
                     with picture.crop((*start,*stop)) as region:
                         controls[key] = region.tobytes(), region.width, region.height
         except (OSError, ValueError) as error:
@@ -200,7 +219,7 @@ def _observed_outline(fill, geometry, color=(217,217,217)):
     if clear := receipt.get('clear_backdrop'):
         width,height = map(int,geometry[:2])
         return (not clips and shared is None and root is None and len(geometry)==3 and
-                0<width<=340 and 0<height<=340 and isinstance(clear,dict) and
+                0<min(width,height) and max(width,height)*1.5<=_MAX_OUTLINE_PHYSICAL_PX and isinstance(clear,dict) and
                 type(clear.get('last_command')) is int and clear['last_command']==receipt['command']-2>0 and
                 clear.get('sha256')==hashlib.sha256(bytes(4*width*height)).hexdigest())
     if root is not None:
@@ -434,37 +453,51 @@ def _plain_outline_boxes(rows, side, *, allow_translucent=False):
         yield layers,bounds,radius,width,translucent,centerline
 
 
-def bind_clear_outlines(inventories, controls, read_native):
-    if not any(key[-1]=='clear' for key in controls):
+def bind_clear_outlines(pixels, inventories, controls, read_native):
+    clear_geometries = {key[:3] for key in controls if len(key)>3 and key[3]=='clear'}
+    if not clear_geometries:
         return
     pairs = {}
     for side,rows in zip(('web','native'),inventories,strict=True):
         for layers,bounds,radius,stroke,_,_ in _plain_outline_boxes(rows,side):
             geometry = bounds['width'],bounds['height'],radius
-            key = (*geometry,'clear')
             x,y = bounds['x']*1.5,bounds['y']*1.5
             color = _rgb8(layers[1]['color'])
-            if (key not in controls or stroke!=1 or color!=_GRAY_OUTLINE or
+            if (geometry not in clear_geometries or stroke!=1 or color!=_GRAY_OUTLINE or
                     not all(value==int(value) for value in (x,y))):
                 continue
-            if side=='web' and (not layers[0]['source'].get('opaque_outline_surface',{}).get('clear_backdrop') or
-                                not _observed_outline(layers[0],geometry,color)):
-                continue
-            pairs.setdefault((key,x,y),{}).setdefault(side,[]).append(layers)
-    for (key,x,y),matches in pairs.items():
+            control = None
+            if side=='web':
+                clear = layers[0]['source'].get('opaque_outline_surface',{}).get('clear_backdrop')
+                if not clear or not _observed_outline(layers[0],geometry,color):
+                    continue
+                control = controls.get(_clear_outline_control_key(geometry,clear.get('placement')))
+                if control is None:
+                    continue
+            pairs.setdefault((geometry,x,y),{}).setdefault(side,[]).append((layers,control))
+    for (_,x,y),matches in pairs.items():
         if len(matches)!=2 or any(len(rows)!=1 for rows in matches.values()):
             continue
-        layers = matches['web'][0],matches['native'][0]
+        web,control = matches['web'][0]
+        native_layers,_ = matches['native'][0]
+        layers = web,native_layers
         native = read_native(layers[1])
         if native is None:
             continue
-        rgba,width,height = controls[key]
+        rgba,width,height = control
         rgb,span,lines = native
         if ((width,height)!=(span,lines) or len(rgba)!=4*width*height or len(rgb)!=3*width*height):
             raise ProtocolError('independent clear outline apertures differ')
         aperture = layers,rgba,rgb,width,height,(int(x),int(y))
         for row in layers[0]:
             row['verified_clear_outline_aperture'] = aperture
+        for i in range(width*height):
+            alpha = rgba[4*i+3]
+            web = tuple(255-alpha+(value*alpha+127)//255 for value in rgba[4*i:4*i+3])
+            native_rgb = tuple(rgb[3*i:3*i+3])
+            if web!=native_rgb:
+                point = int(x)+i%width,int(y)+i//width
+                pixels.setdefault(point,[]).append((layers,(web,native_rgb)))
 
 
 def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False, outline_controls=(), *, wide_focus=False):
