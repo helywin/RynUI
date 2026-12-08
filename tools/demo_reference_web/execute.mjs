@@ -60,9 +60,9 @@ function observedTextGroups(node = this) {
     if (!boxes.length && part.segment.trim()) throw new Error('printable grapheme lacks an actual Range rectangle');
     const top = boxes[0]?.y;
     if (top !== undefined && !lines.includes(top)) lines.push(top);
-    // Range boxes still provide the geometry/advance. The same styled font's
-    // ink overhang enlarges raster support for a single scalar only.
-    const ink = boxes.length === 1 && [...part.segment].length === 1 && part.segment.trim()
+    // Range boxes provide the layout geometry. Ink metrics supply the
+    // observed baseline and overhang for that visible grapheme.
+    const ink = boxes.length === 1 && part.segment.trim()
       ? context.measureText(part.segment) : null;
     const baseline = ink ? boxes[0].y + ink.fontBoundingBoxAscent : null;
     const inlineInk = ink ? { x: boxes[0].x - ink.actualBoundingBoxLeft,

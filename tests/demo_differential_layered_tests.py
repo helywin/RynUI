@@ -16,7 +16,8 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
                                           _support,_PAINT_BIN_PHYSICAL_PX,_glyph_witness_gate,
                                           _joint_paint_output_basis,_paint_coordinates,_palette_basis,_bounded_paint_basis,
                                           _web_paint_inventory,_hard_shadow_box_domain,_paint_endpoints,_status_input_caret,
-                                          _web_glyph_support,_witnessed_glyph_rounding,_tinted_raster_ink_codes,_shadow_tail,_text_advance_error,
+                                          _web_glyph_source,_web_glyph_support,_web_shaped_layers,_witnessed_glyph_rounding,
+                                          _tinted_raster_ink_codes,_shadow_tail,_text_advance_error,
                                           _matches_soft_shadow_rgb,_empty_select_compositor_caret,_rtl_editor_caret,_hard_paint_gates,
                                           _clip_intersection,_is_window_paint,_tiled_target_clips,_glyph_in_sampled_region,
                                           _glyph_fully_occluded,_sampled_glyph_ink_occluded,
@@ -27,7 +28,8 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
 from demo_differential.calibration import CAPS
 from demo_differential.adapters import RunError
 from demo_differential.color_metrics import in_contribution_domain
-from demo_differential.glyph_witness import GlyphWitness,mask_identity,encoded_coverage,browser_placements,scenario_masks
+from demo_differential.glyph_witness import (GlyphWitness,mask_identity,encoded_coverage,browser_placements,
+                                               browser_shaped_clusters,scenario_masks)
 from demo_differential.protocol import ProtocolError,_plain_json
 from demo_differential.shape_witness import ShapeWitnesses
 
@@ -955,7 +957,7 @@ class LayeredTests(unittest.TestCase):
     def test_web_outline_admits_a_subpixel_stroke_and_rejects_a_disconnected_halo(self):
         row=dict(content='I',outline_origin=(0,1),text_group=dict(font_size='1px',font_weight='400'),
                  source={'style':{'font-family':'ReferenceFont0'}})
-        priors={'web_fonts':{('ReferenceFont0',400):'font'},'font:I':dict(units=1,bounds=[1,0,1.3,1],
+        priors={'web_fonts':{('ReferenceFont0',400):'font'},'font:I':dict(glyph_id=1,units=1,bounds=[1,0,1.3,1],
                   contours=[[(1,0),(1.3,0),(1.3,1),(1,1),(1,0)]])}
         common=([.004]*4,(4,1),(0,0))
         self.assertTrue(_web_glyph_support(row,priors,1,[0,.3,0,0],*common))
@@ -963,6 +965,86 @@ class LayeredTests(unittest.TestCase):
         row['text_group']['font_weight']='600'
         with self.assertRaises(RunError):
             _web_glyph_support(row,priors,1,[0,.3,0,0],*common)
+
+    def test_web_device_witness_groups_actual_ranges_for_a_shaped_glyph(self):
+        groups = [dict(byte_begin=i, byte_end=i+1, line=0, boxes=[box(i*3,0,3,10)], advance=3,
+                       font_size='10px', font_weight='400') for i in range(3)]
+        node = dict(style={'font-family': 'ReferenceFont0', 'font-weight': '400'},
+                    actual={'text': {'content': 'ffi', 'semantic_groups': groups}},
+                    inline_text_nodes=[dict(startCharacterIndex=0, numCharacters=3)])
+        glyphs = [dict(identity='text:'+str(i), source=node, kind='glyph', text_group=group, content=content,
+                       outline_origin=(i*3, 8), bounds=group['boxes'][0], groups=[], clips=[],
+                       color=(0,0,0), alpha=1, opacity=1)
+                  for i, (group, content) in enumerate(zip(groups, 'ffi', strict=True))]
+        font = {'sha256': 'font', 'face_index': 0, 'path': 'out/font.ttf'}
+        priors = {'web_fonts': {('ReferenceFont0',400): 'font'}, 'font:f': {'glyph_id': 8}, 'font:i': {'glyph_id': 9}}
+        with patch('demo_differential.glyph_witness._witness_receipt', return_value={'runs': [[[0, 45]]]}) as proof:
+            plan = browser_shaped_clusters({'fonts': [font]}, ROOT, glyphs, priors)
+            self.assertEqual(proof.call_args.args[-1]['runs'],
+                             [dict(font=0, text='ffi', byte_start=0, byte_end=3, right_to_left=False)])
+        selection = dict(source=node, kind='fill')
+        underlay, shaped = _web_shaped_layers([*glyphs[:2], selection, glyphs[2]], plan)
+        self.assertIs(underlay, selection)
+        self.assertEqual(shaped['content'], 'ffi')
+        self.assertEqual(shaped['text_group']['byte_end'], 3)
+        self.assertEqual(shaped['text_group']['advance'], 9)
+        self.assertEqual(_web_glyph_source(shaped, priors)[-1], {'glyph_id': 45})
+        with self.assertRaisesRegex(RunError, 'complete shaped span'):
+            _web_shaped_layers(glyphs[::2], plan)
+        with self.assertRaisesRegex(RunError, 'contiguous selection paint'):
+            _web_shaped_layers([glyphs[0], dict(glyphs[1], color=(1,1,1)), glyphs[2]], plan)
+        selected = dict(glyphs[0], color=(1,1,1), selected_text=True, selection_boxes=[box(0,0,3,10)])
+        ordinary, selected = _web_shaped_layers([selected, *glyphs[1:]], plan)
+        self.assertEqual(ordinary['outline_origin'], selected['outline_origin'])
+        self.assertEqual(_layer_coverage(ordinary,(1.5,1.5),1), (0,False))
+        self.assertEqual(_layer_coverage(selected,(1.5,1.5),1), (1,True))
+        self.assertEqual(_layer_coverage(ordinary,(3.5,1.5),1), (1,True))
+        self.assertEqual(_layer_coverage(selected,(3.5,1.5),1), (0,False))
+
+    def test_independent_shaped_ink_rejects_erasure_from_either_side(self):
+        values = synthetic()
+        native, web = values[2:4]
+        groups = [dict(byte_begin=i, byte_end=i+1, line=0, boxes=[box(20+i,20,1,5)], advance=1,
+                       color='rgb(0, 0, 0)', font_size='14px', font_weight='400',
+                       inline_ink=dict(x=20+i, right=21+i, top=20, bottom=25, baseline=25))
+                  for i in range(3)]
+        source = dict(font=dict(sha256='font', face_index=0, logical_pixel_size=14),
+                      glyph_id=44, display_scale=1, phase=0, padding=0, bearing_x=0, bearing_y=5,
+                      coverage_width=3, coverage_height=5)
+        ink = dict(instance_index=2, atlas_page=0, atlas_uv=[0,0,1,1], atlas_source=source,
+                   byte_begin=0, byte_end=3, line=0, color=[0,0,0,1], opacity=1, rotation_degrees=0,
+                   translation=[0,0], clip=[10,10,50,40], bounds=box(20,20,3,5))
+        stack = native['resources']['paint_stack']
+        stack['glyph_inventory'] = [dict(content='ffi', scene_identity=dict(index=1,generation=1),
+                                         ink_instances=[ink])]
+        stack['commands'].append(dict(ordinal=2,kind=1,first=2,count=1,atlas_page=0))
+        stack['layers'].append(dict(source_material_id='glyph:0',owner=dict(index=1,generation=1),
+             fragment=dict(index=1,generation=1),publication_revision=1,in_fragment=True,in_submitted_scene=True,
+             packed_index=2,kind=1,atlas_page=0,submitted_membership=[dict(command=2,instance=0)],
+             actual=dict(bounds=ink['bounds'],color=ink['color'],opacity=1,translation=[0,0],clip_bounds=ink['clip']),
+             role='glyph'))
+        node = dict(source_material_id='text:1',node_type=3,node_name='#text',style={},
+                    actual=dict(clips=[],text=dict(content='ffi',semantic_groups=groups)),
+                    paint_order=1,layout_ordinal=1,composition_group_path=[],bounds=ink['bounds'],layout_text='ffi')
+        web['resources']['paint_stack']['layers'].append(node)
+        mask = GlyphWitness(0,-5,3,5,b'\xff'*15)
+        priors = dict(web_shaped_clusters={id(node):[(0,3,'font',44)]},
+                      web_masks=('fontations-skia-a8',{('font','ffi',44,14,0):mask}),
+                      scenario_masks=('fontations-skia-a8',{mask_identity('ffi',source):mask}))
+        image = bytearray(values[4][0][0])
+        for y in range(20,25):
+            start = (y*80+20)*4
+            image[start:start+12] = bytes((0,0,0,255))*3
+        values[4][:] = [(bytes(image),(80,60))]*2
+        self.assertEqual(_layered_context(*values,glyph_priors=priors)[0], [])
+        erased = bytearray(image)
+        start = (22*80+21)*4
+        erased[start:start+4] = b'\xff'*4
+        for side in (0,1):
+            values[4][side] = (bytes(erased),(80,60))
+            failures,_ = _layered_context(*values,glyph_priors=priors)
+            self.assertTrue(any(row['category']=='typography' for row in failures), failures)
+            values[4][side] = (bytes(image),(80,60))
 
     def test_web_svg_transition_uses_pinned_path_and_observed_phase(self):
         from demo_differential.comparison import _stationary_web_svg, _web_svg_aa_is_bounded

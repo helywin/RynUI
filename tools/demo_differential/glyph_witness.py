@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from functools import lru_cache
@@ -81,6 +82,16 @@ def _shaped_glyphs(manifest, root, fonts, font_indices, texts):
             raise ProtocolError('actual directional runs do not cover the UTF-8 text')
         text_runs.append(runs)
 
+    witnesses = read_shaped_runs(manifest, root, fonts, requests)
+    for text, runs in zip(texts, text_runs, strict=True):
+        expected = [(key[0], cluster, glyph) for key in runs for cluster, glyph in witnesses[key]]
+        observed = [(font_index(glyph['font']), glyph['cluster'], glyph['glyph_id']) for glyph in text['glyphs']]
+        if expected != observed or any(type(cluster) is not int or type(glyph) is not int for _, cluster, glyph in observed):
+            raise ProtocolError('actual shaped glyph IDs or UTF-8 clusters differ from the locked font runs')
+        yield set(expected)
+
+
+def read_shaped_runs(manifest, root, fonts, requests):
     keys = list(requests)
     witnesses = {}
     for start in range(0, len(keys), 384):
@@ -90,21 +101,16 @@ def _shaped_glyphs(manifest, root, fonts, font_indices, texts):
         if set(result) != {'runs'} or not isinstance(result['runs'], list) or len(result['runs']) != len(batch):
             raise ProtocolError('CPU shaping witness set differs from the admitted runs')
         for key, sequence in zip(batch, result['runs'], strict=True):
-            font, content, begin, end, _ = key
+            request = requests[key]
+            content, begin, end = (request[field] for field in ('text', 'byte_start', 'byte_end'))
             encoded = content.encode()
             if (not isinstance(sequence, list) or not sequence or
                     any(not isinstance(pair, list) or len(pair) != 2 or any(type(value) is not int for value in pair)
                         or not begin <= pair[0] < end <= len(encoded) or encoded[pair[0]] & 0xC0 == 0x80
                         or not 0 < pair[1] <= 0xFFFF for pair in sequence)):
                 raise ProtocolError('CPU shaping witness lacks a valid UTF-8 cluster or admitted glyph')
-            witnesses[key] = [(font, cluster, glyph) for cluster, glyph in sequence]
-
-    for text, runs in zip(texts, text_runs, strict=True):
-        expected = [glyph for key in runs for glyph in witnesses[key]]
-        observed = [(font_index(glyph['font']), glyph['cluster'], glyph['glyph_id']) for glyph in text['glyphs']]
-        if expected != observed or any(type(cluster) is not int or type(glyph) is not int for _, cluster, glyph in observed):
-            raise ProtocolError('actual shaped glyph IDs or UTF-8 clusters differ from the locked font runs')
-        yield set(expected)
+            witnesses[key] = [tuple(pair) for pair in sequence]
+    return witnesses
 
 
 def scenario_masks(manifest, root, texts):
@@ -142,6 +148,89 @@ def scenario_masks(manifest, root, texts):
     return rasterizer, read_masks(manifest, root, rasterizer, specs, policy=policy, fonts=fonts)
 
 
+def browser_shaped_clusters(manifest, root, rows, priors):
+    """Identify non-nominal glyphs using actual UTF-16 layout fragments and locked faces."""
+    fonts = [{**font, 'path': str(root / relative_path(font['path']))} for font in manifest['fonts']]
+    indices = {font['sha256']: index for index, font in enumerate(fonts)}
+    requests = {}
+    node_runs = {}
+    for node_id, node in {id(row['source']): row['source'] for row in rows}.items():
+        text = node['actual']['text']
+        content = text['content']
+        style = node['style']
+        if any(style.get(field, 'normal') != 'normal'
+               for field in ('font-variant-ligatures', 'font-feature-settings', 'letter-spacing')):
+            continue
+        family = [name.strip(' "\'') for name in style['font-family'].split(',')]
+        weight = int(style['font-weight'])
+        faces = [indices[sha] for name in family if (sha := priors['web_fonts'].get((name, weight))) in indices]
+        fragments = node['inline_text_nodes']
+        if not fragments or not faces:
+            continue
+
+        utf16_to_utf8 = {0: 0}
+        utf16 = utf8 = 0
+        for character in content:
+            utf16 += len(character.encode('utf-16-le')) // 2
+            utf8 += len(character.encode())
+            utf16_to_utf8[utf16] = utf8
+        encoded = content.encode()
+        groups = text['semantic_groups']
+        node_runs[node_id] = (encoded, groups, [])
+        for fragment in fragments:
+            first = fragment['startCharacterIndex']
+            last = first + fragment['numCharacters']
+            if not 0 <= first < last or first not in utf16_to_utf8 or last not in utf16_to_utf8:
+                raise ProtocolError('Chromium text fragment divides a UTF-16 scalar')
+            start, end = utf16_to_utf8[first], utf16_to_utf8[last]
+            members = [group for group in groups if start <= group['byte_begin'] < group['byte_end'] <= end]
+            visible = [group for group in members if group['boxes']]
+            if not visible:
+                continue
+            left = visible[0]['boxes'][0]['x']
+            right = visible[-1]['boxes'][0]['x']
+            rtl = left > right if left != right else any(
+                unicodedata.bidirectional(c) in ('R', 'AL') for c in encoded[start:end].decode())
+            spans = []
+            for group in members:
+                begin, finish = group['byte_begin'], group['byte_end']
+                cluster = encoded[begin:finish].decode()
+                face = next((index for index in faces if all(
+                    c.isspace() or fonts[index]['sha256'] + ':' + c in priors for c in cluster)), None)
+                if face is None:
+                    continue
+                if spans and spans[-1][0] == face and spans[-1][2] == begin:
+                    spans[-1] = (face, spans[-1][1], finish)
+                else:
+                    spans.append((face, begin, finish))
+            for face, begin, finish in spans:
+                key = (face, content, begin, finish, rtl)
+                requests[key] = dict(font=face, text=content, byte_start=begin, byte_end=finish, right_to_left=rtl)
+                node_runs[node_id][2].append(key)
+
+    shaped = read_shaped_runs(manifest, root, fonts, requests)
+    plans = {}
+    for node_id, (content, groups, runs) in node_runs.items():
+        starts = {group['byte_begin'] for group in groups}
+        ends = {group['byte_end'] for group in groups}
+        for run in runs:
+            face, _, _, limit, _ = run
+            sha = fonts[face]['sha256']
+            clusters = {}
+            for start, glyph in shaped[run]:
+                clusters.setdefault(start, []).append(glyph)
+            boundaries = sorted(clusters) + [limit]
+            for begin, end in zip(boundaries, boundaries[1:]):
+                glyphs = clusters[begin]
+                if len(glyphs) != 1 or begin not in starts or end not in ends:
+                    continue
+                span = content[begin:end].decode()
+                if span.isspace() or priors.get(sha + ':' + span, {}).get('glyph_id') == glyphs[0]:
+                    continue
+                plans.setdefault(node_id, []).append((begin, end, sha, glyphs[0]))
+    return plans
+
+
 def browser_scenario_masks(manifest, root, glyphs):
     """Rasterize the independently resolved Web faces and observed placements."""
     policy, = manifest['environment']['native_capture']['font_raster_policies']
@@ -157,7 +246,7 @@ def browser_scenario_masks(manifest, root, glyphs):
         if sha not in indices:
             raise ProtocolError('browser glyph has no independent locked face or cmap')
         for _,_,phase in browser_placements(rasterizer,origin,dpr):
-            specs[sha,scalar,size,phase]=dict(font=indices[sha],glyph_id=prior['glyph_id'],phase=phase,
+            specs[sha,scalar,prior['glyph_id'],size,phase]=dict(font=indices[sha],glyph_id=prior['glyph_id'],phase=phase,
                                                physical_em=size*dpr)
     return rasterizer,read_masks(manifest,root,rasterizer,specs,policy=policy,fonts=fonts) if specs else {}
 
@@ -441,9 +530,9 @@ def browser_placements(rasterizer, origin, dpr):
 
 def place_browser(witnesses, source, size, origin, dpr):
     rasterizer,masks=witnesses
-    face=source['actual_font_sha256'];scalar=source['content']
+    face=source['actual_font_sha256'];scalar=source['content'];glyph=source['glyph_id']
     try:
-        return tuple((masks[face,scalar,size,phase],x,y)
+        return tuple((masks[face,scalar,glyph,size,phase],x,y)
                      for x,y,phase in browser_placements(rasterizer,origin,dpr))
     except KeyError as error:
         raise ProtocolError('browser source has no independent layout-cell glyph witness') from error

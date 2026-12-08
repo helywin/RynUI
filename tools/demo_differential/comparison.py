@@ -630,6 +630,8 @@ def _layer_coverage(layer,point,dpr):
                 alternate.at(px-ax,py-ay) for alternate,ax,ay in layer.get('web_glyph_alternates',())):
             return 0,False
     if kind in ('glyph','caret'):
+        if (excluded := layer.get('excluded_clip')) is not None and _contains(excluded, point):
+            return 0, False
         return (1 if _contains(b,point) else 0),_contains(b,point)
     if kind in ('fill','border') and not _pixel_aperture_overlaps(b,point,dpr):
         # The rounded edge may reach the pixel diagonal, but it cannot
@@ -972,10 +974,12 @@ def _web_paint_inventory(checkpoint,origin,dpr):
                 # Blink snaps the line fragment in CSS pixels before glyphs
                 # are rasterized at the device scale. The Range stays unsnapped.
                 line_shift=math.floor(line_top+.5)-line_top
+            selection=text.get('selection')
+            selection_boxes = [relative(rect(box), origin) for box in selection.get('boxes', [])] if selection else []
             for group in text['semantic_groups']:
                 content=text['content'].encode()[group['byte_begin']:group['byte_end']].decode()
                 if content.isspace():continue
-                color=_css_rgba(group['color']);selection=text.get('selection');utf16_begin=len(text['content'].encode()[:group['byte_begin']].decode().encode('utf-16-le'))//2
+                color=_css_rgba(group['color']);utf16_begin=len(text['content'].encode()[:group['byte_begin']].decode().encode('utf-16-le'))//2
                 utf16_end=utf16_begin+len(content.encode('utf-16-le'))//2
                 selected=selection and selection['start']<utf16_end and utf16_begin<selection['end']
                 for i,box in enumerate(group['boxes']):
@@ -984,7 +988,7 @@ def _web_paint_inventory(checkpoint,origin,dpr):
                     ink=group.get('inline_ink')
                     outline_origin=None
                     if ink is not None:
-                        if (i!=0 or len(group['boxes'])!=1 or len(content)!=1 or
+                        if (i!=0 or len(group['boxes'])!=1 or
                                 set(ink) not in ({'x','right'},{'x','right','top','bottom','baseline'}) or
                                 not all(type(v) in (float,int) and math.isfinite(v) for v in ink.values()) or
                                 ink['right']<ink['x'] or ('baseline' in ink and ink['bottom']<ink['top'])):
@@ -1001,7 +1005,7 @@ def _web_paint_inventory(checkpoint,origin,dpr):
                             outline_origin=(box['x']-origin['x'],ink['baseline']+line_shift-origin['y'])
                     add('glyph',_css_rgba(selection['color']) if selected else color,
                         f'/text/{group["byte_begin"]}/{i}',bounds=local,text_group=group,content=content,
-                        outline_origin=outline_origin)
+                        outline_origin=outline_origin,selected_text=bool(selected),selection_boxes=selection_boxes)
             caret=text.get('caret')
             rtl_caret=_rtl_editor_caret(node,focused,stack.get('viewport',{}))
             if rtl_caret:
@@ -2085,7 +2089,7 @@ def _hard_paint_gates(native_layers,web_layers,step):
 def _glyph_priors_for_run(native,manifest,*,independent_masks=False,web=None):
     from .calibration import scenario_font_priors,font_priors_from_bytes
     from .formal_icon_source import official_font_bytes
-    from .glyph_witness import scenario_masks,browser_scenario_masks,quarter_icon_masks,layout_icon_masks
+    from .glyph_witness import scenario_masks,browser_shaped_clusters,browser_scenario_masks,quarter_icon_masks,layout_icon_masks
     from .protocol import ROOT,relative_path
     ordinary=set();icons=set();texts=[]
     for step,checkpoint in native['checkpoints'].items():
@@ -2125,7 +2129,9 @@ def _glyph_priors_for_run(native,manifest,*,independent_masks=False,web=None):
         result['layout_icon_masks']=layout_icon_masks(manifest,ROOT,texts,reference_keys=sorted(web_svg_keys))
         result['svg_tinted_framebuffer']=manifest['environment'].get('native',{}).get('backend') in ('direct3d12','d3d12')
         if web_rows:
-            result['web_masks']=browser_scenario_masks(manifest,ROOT,(_web_glyph_source(row,result) for row in web_rows))
+            result['web_shaped_clusters'] = browser_shaped_clusters(manifest, ROOT, web_rows, result)
+            shaped_rows = _web_shaped_layers(web_rows, result['web_shaped_clusters'])
+            result['web_masks']=browser_scenario_masks(manifest,ROOT,(_web_glyph_source(row,result) for row in shaped_rows))
     if icons:result.update(font_priors_from_bytes(official_font_bytes(),[ord(c) for c in sorted(icons)],library))
     return result
 
@@ -3257,8 +3263,75 @@ def _bind_stationary_svg_support(web_layers, native_layers, nodes, dpr):
                     row['web_svg_inline_clip_source'] = _web_svg_inline_clip_source(physical,inline_clip_source)
 
 
+def _web_shaped_layers(rows, plans):
+    from .regions import _combine_text_groups
+
+    if not plans:
+        return rows
+    by_source = {}
+    for index, row in enumerate(rows):
+        source = id(row['source'])
+        if row['kind'] == 'glyph' and not row.get('formal_svg') and source in plans:
+            by_source.setdefault(source, []).append((index, row))
+    replacements = {}
+    for source, source_rows in by_source.items():
+        for begin, end, sha, glyph in plans[source]:
+            members = [(index, row) for index, row in source_rows
+                       if begin <= row['text_group']['byte_begin'] < row['text_group']['byte_end'] <= end]
+            if not members:
+                continue
+            logical = sorted((row for _, row in members), key=lambda row: row['text_group']['byte_begin'])
+            first, last = logical[0], logical[-1]
+            if (first['text_group']['byte_begin'] != begin or last['text_group']['byte_end'] != end or
+                    any(a['text_group']['byte_end'] != b['text_group']['byte_begin']
+                        for a, b in zip(logical, logical[1:]))):
+                raise RunError(3, 'calibration', 'actual Chromium glyph does not cover its complete shaped span')
+            if (any(not row.get('outline_origin') for row in logical) or
+                    any(row[field] != first[field] for row in logical
+                        for field in ('groups', 'clips', 'opacity')) or
+                    len({row['outline_origin'][1] for row in logical}) != 1):
+                raise RunError(3, 'calibration', 'shaped Web glyph needs its actual baseline and contiguous paint')
+            for index, _ in members:
+                replacements[index] = ()
+            group = _combine_text_groups([dict(row['text_group'], content=row['content']) for row in logical], 'web')
+            shaped = dict(
+                first, content=group['content'], text_group=dict(first['text_group'], **group),
+                bounds=reduce(union, (row['bounds'] for row in logical)),
+                outline_origin=(min(row['outline_origin'][0] for row in logical), first['outline_origin'][1]),
+                shaped_face=(sha, glyph))
+            replacements[max(index for index, _ in members)] = _web_shaped_selection(shaped, logical)
+    return [part for index, row in enumerate(rows) for part in replacements.get(index, (row,))]
+
+
+def _web_shaped_selection(shaped, members):
+    paints = {(row['color'], row['alpha']) for row in members}
+    if len(paints) == 1:
+        return (shaped,)
+    by_selection = {}
+    for row in members:
+        selected = row.get('selected_text', False)
+        paint = row['color'], row['alpha']
+        if selected in by_selection and by_selection[selected] != paint:
+            raise RunError(3, 'calibration', 'shaped Web glyph lacks contiguous selection paint')
+        by_selection[selected] = paint
+    regions = [box for box in shaped.get('selection_boxes', ())
+               if _clip_intersection(box, shaped['bounds'])['width'] > 0]
+    if set(by_selection) != {False, True} or len(regions) != 1:
+        raise RunError(3, 'calibration', 'shaped Web glyph lacks its actual selection clip')
+    ordinary, selected = by_selection[False], by_selection[True]
+    # Chromium paints the same glyph with complementary hard selection
+    # clips. Its geometry and raster placement are shared by both colors.
+    return (dict(shaped, color=ordinary[0], alpha=ordinary[1], excluded_clip=regions[0]),
+            dict(shaped, identity=shaped['identity']+'/selected', color=selected[0], alpha=selected[1],
+                 clips=[*shaped['clips'], regions[0]]))
+
+
 def _web_glyph_source(row,priors):
     group=row['text_group'];text=row['content'];baseline=row.get('outline_origin')
+    if baseline is not None and (shaped := row.get('shaped_face')) is not None:
+        sha, glyph = shaped
+        return (dict(actual_font_sha256=sha, content=text, glyph_id=glyph),
+                _css_number(group['font_size']), baseline, {'glyph_id': glyph})
     if baseline is None or len(text)!=1:
         raise RunError(3,'calibration','actual Chromium glyph has no finite outline origin')
     families=[name.strip(' "\'') for name in row['source']['style']['font-family'].split(',')]
@@ -3269,13 +3342,15 @@ def _web_glyph_source(row,priors):
             break
     if prior is None:
         raise RunError(3,'calibration','actual Chromium glyph has no fixed-font SFNT prior')
-    return dict(actual_font_sha256=sha,content=text),_css_number(group['font_size']),baseline,prior
+    return dict(actual_font_sha256=sha,content=text,glyph_id=prior['glyph_id']),_css_number(group['font_size']),baseline,prior
 
 
 def _web_glyph_support(row,priors,dpr,coverage,uncertainty,size,origin):
     """Check visible AA against the fixed SFNT outline, including thin strokes."""
     from .calibration import outline_witness
     _,font_size,baseline,prior=_web_glyph_source(row,priors)
+    if 'units' not in prior:
+        raise RunError(3, 'calibration', 'shaped Web glyph requires its independent device mask')
     scale=font_size/prior['units'];reach=1/(dpr*scale)
     width=size[0]
     for index,(alpha,error) in enumerate(zip(coverage,uncertainty,strict=True)):
@@ -3402,6 +3477,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     dpr=case['fixture']['viewport']['dpr'];sample=case['native']['sample_id']
     native_layers,native_stack=_native_paint_inventory(native,origins[1],dpr)
     web_layers,web_stack=_web_paint_inventory(web,origins[0],dpr)
+    web_layers = _web_shaped_layers(web_layers, (glyph_priors or {}).get('web_shaped_clusters'))
     web_masks=glyph_priors and glyph_priors.get('web_masks')
     if web_masks:
         from .glyph_witness import place_browser
@@ -4314,6 +4390,7 @@ def compare(case, native, web, directories, profile, image_module, *, profile_pr
             # paint beyond that clip and moves with its trigger during a sweep.
             # Its complete paint and guard therefore come from the primary pair.
             web_rows, web_stack = _web_paint_inventory(w, origins[0], dpr)
+            web_rows = _web_shaped_layers(web_rows, glyph_priors.get('web_shaped_clusters'))
             native_rows,_=_native_paint_inventory(n,origins[1],dpr)
             roots = [node['backend_node_id'] for node in web_stack['roots'] if node['identity'] == context['target']]
             if len(roots) != 1 or type(roots[0]) is not int or roots[0] <= 0:

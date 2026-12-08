@@ -12,6 +12,7 @@ export const paintStyleNames = [
   'padding-top','padding-right','padding-bottom','padding-left',
   'outline-color','outline-style','outline-width','outline-offset','color','-webkit-text-fill-color',
   'font-family','font-size','font-weight','font-style','line-height','direction','content',
+  'font-variant-ligatures','font-feature-settings','letter-spacing',
   'fill','fill-opacity','fill-rule','stroke','stroke-opacity','stroke-width','stroke-linecap','stroke-linejoin',
   'caret-color','caret-animation','text-shadow'
 ];
@@ -63,6 +64,12 @@ function actualNode() {
       const selected=getComputedStyle(host,'::selection');
       result.text.selection={start:host.selectionStart,end:host.selectionEnd,unit:'UTF-16',
         color:selected.color,background:selected.backgroundColor};
+      if (host.selectionStart < host.selectionEnd && node.textContent === host.value) {
+        const range = document.createRange();
+        range.setStart(node, host.selectionStart);
+        range.setEnd(node, host.selectionEnd);
+        result.text.selection.boxes = [...range.getClientRects()].map(rect);
+      }
       if(host.selectionStart===host.selectionEnd && host.selectionEnd<=node.textContent.length) {
         const caret=document.createRange();caret.setStart(node,host.selectionEnd);caret.collapse(true);
         result.text.caret={edge:rect(caret.getBoundingClientRect()),color:getComputedStyle(host).caretColor,
