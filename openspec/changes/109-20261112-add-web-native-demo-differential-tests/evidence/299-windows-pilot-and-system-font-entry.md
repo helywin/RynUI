@@ -4,3 +4,4 @@
 - `run --suite pilot --reference locked` 执行并完成三例，Button 和 Input 通过。Select 保留 668 条诊断，其中视觉 611 条、文字 57 条，计数包含分块。整体退出码 1。总耗时 2146.682 秒，其中 preflight 467.373 秒、执行 290.046 秒、比较 1281.066 秒。此提交早于宽阴影渲染修复和 RGB8 弱覆盖修复。
 - 同一构建使用 `tools/run_gallery_page_acceptance.py` 的普通系统字体入口复跑 Button、Input、Select，3/3 通过，完成 89 项检查和 46 次帧提交，确认系统字体、宿主输入区域与光标同步，无桌面回退。
 - 三例另以系统字体路径采集 17 个检查点。留存的实际文字选择包括 Segoe UI Variable face 0 和 Microsoft YaHei UI collection face 1，均来自系统文件并经 FreeType 光栅化。系统字体的 Web 侧精确匹配、独立校准、OS IME 与辅助技术保持待验证。
+- `1cf9a752` 重建原生校准控制程序后，用 `windows-msvc-release` 在 D3D12/DXIL、锁定 Chromium、DPR 1.5 和七件锁定字体上完成独立校准与 `run --suite pilot --reference locked`。16 项阈值与 `4dfafb5d` 逐项相同。三例均完成，Button、Input 通过，Select 有 449 条诊断，其中视觉 379 条、文字 70 条，与分块未截断计数一致。退出码 1，运行错误 0，无桌面回退。总耗时 2665.160 秒，其中 preflight 702.279 秒、执行 367.206 秒、比较 1454.504 秒。本次范围早于共享透明层文字和半物理像素描边修复。
