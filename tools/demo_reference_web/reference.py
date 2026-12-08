@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import errno
 import json
 import re
 import os
@@ -289,6 +290,33 @@ def validate_observations(directory, request):
     return records
 
 
+def _verify_reference_capture(cache, key, browser_environment, captures):
+    manifest = verify_cache(cache, key)
+    require(manifest['browser_environment'] == browser_environment, 'reference cache browser/GPU environment mismatch')
+    require(manifest['capture_hashes'] == captures, 'same-input reference capture drift')
+
+
+def _publish_reference_capture(cache, output, key, key_inputs, browser_environment, captures):
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.pending-', dir=cache.parent) as staging:
+        temporary = Path(staging)
+        for name in captures:
+            shutil.copy2(output / name, temporary / name)
+        (temporary / 'inputs.json').write_bytes(canonical(key_inputs) + b'\n')
+        manifest = {'schema_version': 1, 'key': key, 'capture_hashes': captures, 'browser_environment': browser_environment,
+                    'files': {p.name: sha(p) for p in temporary.iterdir() if p.is_file()}}
+        (temporary / 'manifest.json').write_bytes(canonical(manifest) + b'\n')
+        readonly(temporary)
+        try:
+            temporary.rename(cache)
+        except OSError as error:
+            if error.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                raise
+            _verify_reference_capture(cache, key, browser_environment, captures)
+            return False
+    return True
+
+
 def execute(request, prepared_dir, output, *, reference='locked', publish_cache=True, timeout=EXECUTION_TIMEOUT_SECONDS):
     require(type(timeout) is int and 1 <= timeout <= 180, 'browser timeout must be in 1..180 seconds')
     prepared_dir = output_path(prepared_dir)
@@ -365,28 +393,13 @@ def execute(request, prepared_dir, output, *, reference='locked', publish_cache=
     captures = {c['path']: c['sha256'] for r in observations
                 for c in (*r['captures'],*(t['capture'] for t in r.get('resources',{}).get('context_tiles',[])))}
     browser_environment = observations[0]['provenance']['browser']
+    cache_published = False
     if cache_hit:
-        old = verify_cache(cache, key)
-        require(old['browser_environment'] == browser_environment, 'reference cache browser/GPU environment mismatch')
-        require(old['capture_hashes'] == captures, 'same-input reference capture drift')
+        _verify_reference_capture(cache, key, browser_environment, captures)
     elif publish_cache:
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        temporary = Path(tempfile.mkdtemp(prefix='.pending-', dir=cache.parent))
-        try:
-            for name in captures:
-                shutil.copy2(output / name, temporary / name)
-            (temporary / 'inputs.json').write_bytes(canonical(key_inputs) + b'\n')
-            manifest = {'schema_version': 1, 'key': key, 'capture_hashes': captures, 'browser_environment': browser_environment,
-                        'files': {p.name: sha(p) for p in temporary.iterdir() if p.is_file()}}
-            (temporary / 'manifest.json').write_bytes(canonical(manifest) + b'\n')
-            readonly(temporary)
-            os.rename(temporary, cache)
-        finally:
-            if temporary.exists():
-                temporary.chmod(0o755)
-                shutil.rmtree(temporary)
+        cache_published = _publish_reference_capture(cache, output, key, key_inputs, browser_environment, captures)
     result = {'executed': True, 'paired': False, 'cache_key': key, 'cache_hit': cache_hit,
-              'cache_published': not cache_hit and publish_cache,
+              'cache_published': cache_published,
               'steps': len(definition['actions']), 'checkpoints': len(definition['checkpoints']),
               'observations': str(output / 'observations.jsonl')}
     (output / 'result.json').write_bytes(canonical(result) + b'\n')

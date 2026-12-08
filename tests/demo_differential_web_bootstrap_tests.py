@@ -1,11 +1,15 @@
 """Locked source/dependency/cache controls; artifacts remain in this checkout out/."""
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import json
 import os
 from pathlib import Path
 import shutil
 import sys
+import tempfile
+from threading import Barrier
 import unittest
+from unittest.mock import patch
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -128,6 +132,53 @@ class WebBootstrapTests(unittest.TestCase):
         (cache / 'capture.png').unlink()
         with self.assertRaisesRegex(boot.PreparationError, 'cache truncated'):
             boot.verify_cache(cache, 'environment-a')
+
+
+class ReferenceCachePublicationTests(unittest.TestCase):
+    def test_concurrent_publication_verifies_winner_and_cleans_readonly_staging(self):
+        from demo_reference_web import reference
+
+        OUT.mkdir(parents=True, exist_ok=True)
+        for second in (b'pixel', b'changed pixel'):
+            with self.subTest(second=second), tempfile.TemporaryDirectory(dir=OUT) as temp:
+                root = Path(temp)
+                cache = root / 'reference-cache' / 'shared-key'
+                arrivals = Barrier(2)
+                readonly = reference.readonly
+                jobs = []
+                for index, pixels in enumerate((b'pixel',second)):
+                    output = root / str(index)
+                    output.mkdir()
+                    image = output / 'capture.png'
+                    image.write_bytes(pixels)
+                    jobs.append((output,{'capture.png':boot.sha(image)}))
+
+                def finish_staging(path):
+                    readonly(path)
+                    arrivals.wait(timeout=15)
+
+                def publish(job):
+                    output,captures = job
+                    return reference._publish_reference_capture(cache,output,'shared-key',{}, {'gpu':'test'},captures)
+
+                with patch.object(reference,'readonly',finish_staging), ThreadPoolExecutor(max_workers=2) as executor:
+                    futures = [executor.submit(publish,job) for job in jobs]
+                    successes = []
+                    mismatches = []
+                    for result in futures:
+                        try:
+                            successes.append(result.result(timeout=20))
+                        except boot.PreparationError as error:
+                            mismatches.append(str(error))
+                if second == b'pixel':
+                    self.assertCountEqual(successes,[True,False])
+                    self.assertEqual(mismatches,[])
+                else:
+                    self.assertEqual(successes,[True])
+                    self.assertEqual(mismatches,['same-input reference capture drift'])
+                self.assertEqual(list(cache.parent.iterdir()),[cache])
+                manifest = boot.verify_cache(cache,'shared-key')
+                self.assertEqual(manifest['capture_hashes']['capture.png'],boot.sha(cache/'capture.png'))
 
 
 if __name__ == '__main__':
