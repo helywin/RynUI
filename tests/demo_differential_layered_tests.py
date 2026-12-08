@@ -12,8 +12,8 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
 from demo_differential.comparison import (_layered_context,_actual_material,css_shadows,_composite_point,
-                                          _layer_coverage,_native_paint_inventory,_paint_bins,_contains,_inset,
-                                          _support,_PAINT_BIN_PHYSICAL_PX,_glyph_witness_gate,
+                                          _layer_coverage,_native_paint_inventory,_paint_bins,_layered_pixels,_contains,_inset,
+                                          _support,_glyph_witness_gate,
                                           _joint_paint_output_basis,_paint_coordinates,_palette_basis,_bounded_paint_basis,
                                           _web_paint_inventory,_hard_shadow_box_domain,_paint_endpoints,_status_input_caret,
                                           _web_glyph_source,_web_glyph_support,_web_shaped_layers,_witnessed_glyph_rounding,
@@ -2158,16 +2158,25 @@ class LayeredTests(unittest.TestCase):
                 dict(identity='shadow',kind='shadow',bounds=box(5.5,9.5,40,24),offset=(1,4),spread=2,blur=6),
                 dict(identity='outline',kind='outline',bounds=box(21,37,10,20),offset_width=3,width=1)]
         frame=(-60,-12,100,96)
+        width,height=frame[2]-frame[0],frame[3]-frame[1]
+        opaque=b'\xff'*4*width*height
+        altered=b'\x00'+opaque[1:]
         for dpr in (1,1.5):
             index=_paint_bins(layers,frame,dpr)
-            step=_PAINT_BIN_PHYSICAL_PX
+            counts={'guard':0}
+            visited={}
+            for _,x,y,logical_y,candidates in _layered_pixels((altered,opaque),(width,height),frame,
+                                                           (index,index),counts,dpr):
+                self.assertEqual(logical_y,(y+.5)/dpr)
+                logical_x=(x+.5)/dpr
+                visited[x,y]=[row['identity'] for row,left,right in candidates[0] if left<=logical_x<right]
+            self.assertEqual(counts['guard']+len(visited),width*height)
+            self.assertIn(frame[:2],visited)
             for y in range(frame[1],frame[3]):
                 for x in range(frame[0],frame[2]):
                     point=((x+.5)/dpr,(y+.5)/dpr)
-                    actual=[row['identity'] for row,support in index.get((x//step,y//step),())
-                            if _contains(support,point)]
                     expected=[row['identity'] for row in layers if _contains(_inset(_support(row),-1/dpr),point)]
-                    self.assertEqual(actual,expected)
+                    self.assertEqual(visited.get((x,y),[]),expected)
 
     def test_identical_known_white_fill_is_flat_and_visible_border_still_present(self):
         failures,measurements=_layered_context(*synthetic())

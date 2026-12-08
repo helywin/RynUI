@@ -487,10 +487,11 @@ def _paint_bins(layers,box,dpr):
     return bins
 
 
-def _layered_pixels(crops,size,box,bins,counts):
+def _layered_pixels(crops,size,box,bins,counts,dpr):
     block=_PAINT_BIN_PHYSICAL_PX
     white=tuple(b'\xff\xff\xff\xff'*length for length in range(block+1))
     for y in range(box[1],box[3]):
+        logical_y=(y+.5)/dpr
         index=(y-box[1])*size[0]
         row_bin=y//block
         for column_bin in range(box[0]//block,(box[2]-1)//block+1):
@@ -506,8 +507,14 @@ def _layered_pixels(crops,size,box,bins,counts):
                     crops[0][start_byte:end_byte]==crops[1][start_byte:end_byte]==white[length]):
                 counts['guard']+=length
             else:
+                # The vertical support and horizontal bounds are invariant
+                # across this scanline span. Preserve each bin's paint order.
+                candidates=tuple(tuple((row,support['x'],support['x']+support['width'])
+                                       for row,support in scene.get(key,())
+                                       if support['y']<=logical_y<support['y']+support['height'])
+                                 for scene in bins)
                 for offset in range(length):
-                    yield index+offset,x+offset,y,key
+                    yield index+offset,x+offset,y,logical_y,candidates
             index+=length
 
 
@@ -3977,6 +3984,22 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     def paint_coordinates(rgb,basis_key):
         return _paint_coordinates(rgb,basis_cache[basis_key])
 
+    @lru_cache(maxsize=8192)
+    def inside_paint_domain(rgb,basis_key):
+        basis=basis_cache[basis_key]
+        values=paint_coordinates(rgb,basis_key)[1]
+        if basis['mode']=='joint-collinear':
+            low,high=domain_cache[basis_key]
+            eps=solve_visible_contributions(tuple(v/255 for v in rgb),basis)['quantization_bound']
+            return low-eps<=values[0]<=high+eps
+        domain,rounded_box=domain_cache[basis_key]
+        if rounded_box is None:
+            return in_contribution_domain(values,domain,basis['quantization_bounds'])
+        # Each write rounds once in the physical RGB8 domain. A later
+        # source-over cannot amplify the preceding half-code error.
+        rounding=len(basis_key[0])*.5/255
+        return in_contribution_domain(tuple(v/255 for v in rgb),rounded_box,(rounding,)*3)
+
     svg_masks=(glyph_priors or {}).get('quarter_icon_masks')
     scenario_masks=(glyph_priors or {}).get('scenario_masks')
     ink_rasterizer=scenario_masks[0] if scenario_masks else None
@@ -3986,16 +4009,18 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             if layer['kind'] in ('outline','border'):
                 layer['stroke_geometry']=_stroke_geometry(layer)
     bins=[_paint_bins(rows,box,dpr) for rows in inventories]
-    for index,x,y,key_bin in _layered_pixels(crops,size,box,bins,counts):
-        point=((x+.5)/dpr,(y+.5)/dpr)
+    for index,x,y,logical_y,candidates in _layered_pixels(crops,size,box,bins,counts,dpr):
+        logical_x=(x+.5)/dpr
+        point=(logical_x,logical_y)
+        rgb_pair=tuple(tuple(data[index*4:index*4+3]) for data in crops)
         sides=[]
         domain_failures=[];color_domain_failures=[];collinear_domain_failures=[]
         flat_color_failures=[];local_material_failures=[]
         soft_shadow_failures=[]
-        for side,indexed in enumerate(bins):
+        for side,rows in enumerate(candidates):
             active=[];coverages=[];variable=[]
-            for row,support in indexed.get(key_bin,()):
-                if not _contains(support,point) or _bound_shadow_is_transparent(row,x,y):continue
+            for row,left,right in rows:
+                if not left<=logical_x<right or _bound_shadow_is_transparent(row,x,y):continue
                 value,transition=_layer_coverage(row,point,dpr)
                 if value==0 and not transition:continue
                 active.append(row);coverages.append(value)
@@ -4017,7 +4042,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             variable=[position for position in variable if not any(i not in variable and coverages[i]==1 and
                 active[i]['alpha']*active[i]['opacity']==1 and (active[i]['groups']==active[position]['groups'] or
                     opaque_pixel_fill(active[i],coverages[i],x,y,dpr)) for i in range(position+1,len(active)))]
-            observed=tuple(crops[side][index*4:index*4+3])
+            observed=rgb_pair[side]
             if not variable:
                 flat=tuple(round(v*255) for v in _composite_point(active,coverages))
                 opacity_fill=_flat_opacity_fill(active,coverages) if opacity_surfaces else None
@@ -4056,25 +4081,14 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                     endpoints=tuple(_paint_endpoints(active,coverages,variable))
                     vertices=[coordinates(solve_visible_contributions(endpoint,basis)) for endpoint in endpoints]
                     domain_cache[basis_key]=(contribution_domain(vertices),_hard_shadow_box_domain(active,endpoints))
-                domain,rounded_box=domain_cache[basis_key]
-                if rounded_box is None:
-                    inside=in_contribution_domain(values,domain,basis['quantization_bounds'])
-                else:
-                    # Shadow, fill and border each write an RGB8 result. A later
-                    # source-over cannot amplify the preceding half-code error.
-                    # Keep the accumulated bound in the physical RGB8 domain.
-                    rounding=len(active)*.5/255
-                    inside=in_contribution_domain(tuple(v/255 for v in observed),rounded_box,(rounding,)*3)
-                if not inside:
+                if not inside_paint_domain(observed,basis_key):
                     domain_failures.append(side)
             if basis['mode']=='joint-collinear':
                 if basis_key not in domain_cache:
                     endpoints=[solve_visible_contributions(endpoint,basis)['joint_contrast']
                                for endpoint in _paint_endpoints(active,coverages,variable)]
                     domain_cache[basis_key]=(min(endpoints),max(endpoints))
-                low,high=domain_cache[basis_key]
-                eps=solve_visible_contributions(tuple(v/255 for v in observed),basis)['quantization_bound']
-                if not low-eps<=values[0]<=high+eps:
+                if not inside_paint_domain(observed,basis_key):
                     collinear_domain_failures.append(side)
             kinds={active[i]['kind'] for i in variable}
             kind='joint' if len(variable)>1 else ('glyph' if kinds & {'glyph','caret'} else 'shadow' if kinds & {'shadow','inset-shadow'} else 'edge')
@@ -4150,7 +4164,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             sides.append(dict(active=active,coverages=coverages,variable=variable,kind=kind,values=tuple(values),
                               basis=basis,basis_key=basis_key,chip_shadow_group=chip_group))
         classification=sides[0]['kind'];counts[classification]+=1
-        a,b=[tuple(data[index*4:index*4+3]) for data in crops]
+        a,b=rgb_pair
         corner = (_encoded_d3d12_popup_corner(sides,(a,b),x,y)
                   if flat_black_rgb8 and dpr==1.5 and a!=b else None)
         border_shadow = (_encoded_shadow_over_border(sides,(a,b),x,y,dpr=dpr)
