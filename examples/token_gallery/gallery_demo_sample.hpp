@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <set>
 
@@ -40,6 +41,12 @@ struct GalleryDemoSampleContext final {
                 const std::function<void()>& original);
 };
 
+struct GalleryDemoSceneFault final {
+    enum class Kind { clip_last_glyph, omit_icon };
+    Kind kind;
+    std::string_view target;
+};
+
 class GalleryDemoSampleScope final {
 public:
     explicit GalleryDemoSampleScope(std::shared_ptr<GalleryDemoSampleContext> context);
@@ -53,6 +60,7 @@ private:
 
 [[nodiscard]] std::shared_ptr<GalleryDemoSampleContext> gallery_demo_sample_context();
 [[nodiscard]] bool gallery_demo_fault_allowed(std::string_view fault, std::string_view scenario);
+[[nodiscard]] std::optional<GalleryDemoSceneFault> gallery_demo_scene_fault(std::string_view fault);
 [[nodiscard]] std::unique_ptr<ryn::ThemeProps> gallery_demo_theme_props(const GalleryDemoSampleContext* context,
                                                                         std::string_view target,
                                                                         const ryn::ThemeConfig& config);

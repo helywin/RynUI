@@ -239,6 +239,7 @@ public:
     ryn::detail::SceneResources& resources;
     ryn::detail::SdlSceneRenderer& renderer;
     graphics::OrderedScene visible;
+    std::optional<GalleryDemoSceneFault> scene_fault;
     std::string error;
     std::uint64_t cursor_syncs{};
     bool trace{};
@@ -280,6 +281,10 @@ public:
             }
             const runtime::Rect clip{0, 0, events.viewport.width, events.viewport.height};
             static_cast<void>(app.scene_composer().build_visible_scene(app.nodes(), clip, visible));
+            if (scene_fault) {
+                apply_gallery_demo_scene_fault(scene_fault->kind, pages.target(scene_fault->target), app, inputs,
+                                               visible, events.scale);
+            }
             resources.set_frame_time(time);
             if (!resources.synchronize({&app.services().surfaces().instances(),
                                         text_scene.atlas(),
@@ -4374,6 +4379,9 @@ int run_gallery_pages(int argc, char** argv) {
         ryn::detail::SceneResources resources(renderer);
         resources.glyphs().set_sparse_upload_coalescing_limit(512 * 1024);
         GalleryPageSubmitter submitter(events, pages, app, inputs, scene, resources, renderer);
+        if (demo_scenario) {
+            submitter.scene_fault = gallery_demo_scene_fault(demo_scenario->fault);
+        }
         if (options.visual) {
             submitter.offscreen_frame = options.output.parent_path() / "current.bmp";
         }

@@ -167,7 +167,8 @@ class MetaTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 0)
         report = read(result.report_path)
         faults = ['button-padding-plus-one', 'input-reject-commit', 'duplicate-callback', 'button-color-shift',
-                  'button-radius-plus-two', 'button-alpha-reduced', 'input-font-size-plus-one']
+                  'button-radius-plus-two', 'button-alpha-reduced', 'input-font-size-plus-one',
+                  'input-clip-last-glyph', 'input-omit-formal-icon']
         self.assertEqual([fault for fault, _ in self.runner.calls],
                          ['none', *(item for identity in faults for item in (identity, 'none'))])
         self.assertEqual(len({path for _, path in self.runner.calls}), 1 + 2 * len(faults))
@@ -572,6 +573,8 @@ class OrdinaryFaultPlumbingTests(unittest.TestCase):
             'button-radius-plus-two': ('radius', 8),
             'button-alpha-reduced': ('opacity', .5),
             'input-font-size-plus-one': ('font_size', 15),
+            'input-clip-last-glyph': ('ink_clip_right', 3),
+            'input-omit-formal-icon': ('submitted_icon', False),
         }.get(fault_id)
         if fault.case == INPUT:
             original = pilots.input_case()

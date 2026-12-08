@@ -16,6 +16,7 @@ struct FaultBinding final {
     std::string_view scenario;
     std::string_view target{};
     ThemeFault theme{};
+    std::optional<GalleryDemoSceneFault::Kind> scene{};
 };
 
 constexpr std::string_view button_case = "antd665.button.basic-states.v1";
@@ -28,6 +29,10 @@ constexpr std::array fault_bindings{
     FaultBinding{"input-font-size-plus-one", input_case, "gallery.input.controlled", ThemeFault::font_size},
     FaultBinding{"input-reject-commit", input_case},
     FaultBinding{"duplicate-callback", input_case},
+    FaultBinding{"input-clip-last-glyph", input_case, "gallery.input.controlled", ThemeFault::none,
+                 GalleryDemoSceneFault::Kind::clip_last_glyph},
+    FaultBinding{"input-omit-formal-icon", input_case, "gallery.input.uncontrolled", ThemeFault::none,
+                 GalleryDemoSceneFault::Kind::omit_icon},
 };
 
 const FaultBinding* find_fault(std::string_view id) {
@@ -39,6 +44,14 @@ const FaultBinding* find_fault(std::string_view id) {
 bool gallery_demo_fault_allowed(std::string_view fault, std::string_view scenario) {
     const auto* binding = find_fault(fault);
     return fault == "none" || (binding && binding->scenario == scenario);
+}
+
+std::optional<GalleryDemoSceneFault> gallery_demo_scene_fault(std::string_view fault) {
+    const auto* binding = find_fault(fault);
+    if (!binding || !binding->scene) {
+        return std::nullopt;
+    }
+    return GalleryDemoSceneFault{*binding->scene, binding->target};
 }
 
 std::unique_ptr<ryn::ThemeProps> gallery_demo_theme_props(const GalleryDemoSampleContext* context,

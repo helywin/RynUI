@@ -42,6 +42,8 @@ FAULTS = (
     Fault('button-radius-plus-two', BUTTON, ('token', 'visual')),
     Fault('button-alpha-reduced', BUTTON, ('token', 'visual')),
     Fault('input-font-size-plus-one', INPUT, ('typography', 'token', 'layout', 'visual')),
+    Fault('input-clip-last-glyph', INPUT, ('typography', 'layout', 'visual')),
+    Fault('input-omit-formal-icon', INPUT, ('visual', 'typography')),
 )
 DIFFERENCE_CATEGORIES = frozenset(('visual', 'layout', 'typography', 'token', 'state', 'input', 'logic', 'lifecycle'))
 

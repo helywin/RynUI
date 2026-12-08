@@ -40,6 +40,74 @@ bool owns(ryn::detail::ButtonComponentHost& app, runtime::ComponentId owner, run
     return false;
 }
 
+void clip_last_glyph(ryn::detail::TextSceneService& service, ryn::detail::TextSceneId scene, float scale) {
+    const auto& primitive = service.primitive(scene);
+    if (primitive.coverage.empty()) {
+        return;
+    }
+    auto& store = service.glyph_scene().instances();
+    const auto last = std::ranges::max_element(primitive.coverage, {}, &graphics::GlyphCoverage::byte_end);
+    const auto index = primitive.instances.first + static_cast<std::uint32_t>(last - primitive.coverage.begin());
+    const auto& instance = store.at(index);
+    const auto texture = std::ranges::find_if(service.atlas().entries(), [&](const auto& entry) {
+        return std::array{entry.uv.left, entry.uv.top, entry.uv.right, entry.uv.bottom} == instance.uv_rect &&
+               std::ranges::any_of(primitive.draw_ranges, [&](const auto& range) {
+                   return range.atlas_page == entry.page && range.instances.first <= index &&
+                          index - range.instances.first < range.instances.count;
+               });
+    });
+    if (texture == service.atlas().entries().end() || texture->display_scale != scale ||
+        instance.transform.angle_degrees != 0) {
+        throw std::runtime_error("last glyph clipping needs a current upright atlas tile");
+    }
+    auto clip = instance.clip_bounds;
+    const auto translation = std::array{instance.translation_opacity[0], instance.translation_opacity[1]};
+    const auto ink_right = instance.position_size[0] + translation[0] +
+                           static_cast<float>(graphics::glyph_atlas_padding + texture->coverage_rect.width) / scale;
+    clip[2] = std::clamp(ink_right - 1, clip[0], clip[2]);
+    static_cast<void>(store.update_geometry({index, 1}, clip, translation));
+}
+
+std::optional<std::uint32_t> visible_icon_instance(ryn::detail::ButtonComponentHost& app, runtime::ComponentId owner) {
+    for (const auto& text : app.text().mounted_texts()) {
+        if (!owns(app, owner, text.component)) {
+            continue;
+        }
+        try {
+            const auto icon = app.text().icon_snapshot(text.component);
+            if (icon.visible && icon.source.bundled_name() && icon.layers.size() == 1) {
+                const auto range = app.text().scene_service().primitive(icon.layers.front()).instances;
+                if (range.count == 1) {
+                    return range.first;
+                }
+            }
+        } catch (const std::out_of_range&) {
+            // Ordinary Text has no icon snapshot.
+        }
+    }
+    return std::nullopt;
+}
+
+void omit_glyph(graphics::OrderedScene& scene, std::uint32_t instance) {
+    if (scene.composition()) {
+        throw std::runtime_error("icon omission requires a plain draw stream");
+    }
+    const std::vector commands(scene.commands().begin(), scene.commands().end());
+    scene.clear();
+    scene.reserve(commands.size() + 1);
+    for (auto command : commands) {
+        scene.barrier();
+        if (command.kind != graphics::SceneDrawKind::glyph || instance < command.first_instance ||
+            instance - command.first_instance >= command.instance_count) {
+            scene.append_command(command);
+            continue;
+        }
+        const auto before = instance - command.first_instance;
+        scene.append_glyph({command.atlas_page, {command.first_instance, before}});
+        scene.append_glyph({command.atlas_page, {instance + 1, command.instance_count - before - 1}});
+    }
+}
+
 runtime::Rect bounds(ryn::detail::ButtonComponentHost& app, runtime::ComponentId component) {
     const auto& node = app.nodes().require(app.components().root(component));
     auto result = node.bounds;
@@ -693,6 +761,25 @@ public:
 };
 
 } // namespace
+
+void apply_gallery_demo_scene_fault(GalleryDemoSceneFault::Kind fault, ryn::runtime::ComponentId owner,
+                                    ryn::detail::ButtonComponentHost& app, ryn::detail::InputComponentHost& inputs,
+                                    ryn::graphics::OrderedScene& scene, float scale) {
+    if (!owner.valid() || !app.components().contains(owner)) {
+        return;
+    }
+    if (fault == GalleryDemoSceneFault::Kind::clip_last_glyph) {
+        const auto layers = inputs.text_layers(owner);
+        auto& service = app.text().scene_service();
+        for (const auto layer : {layers.base, layers.selected}) {
+            if (service.contains(layer)) {
+                clip_last_glyph(service, layer, scale);
+            }
+        }
+    } else if (const auto index = visible_icon_instance(app, owner)) {
+        omit_glyph(scene, *index);
+    }
+}
 
 GalleryDemoJson
 gallery_demo_text_snapshot(const ryn::detail::TextSceneService& service, ryn::detail::TextSceneId scene,

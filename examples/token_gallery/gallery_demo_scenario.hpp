@@ -27,6 +27,10 @@ struct GalleryDemoNativeActions final {
     std::function<const ryn::graphics::OrderedScene&()> submitted_scene;
 };
 
+void apply_gallery_demo_scene_fault(GalleryDemoSceneFault::Kind, ryn::runtime::ComponentId,
+                                    ryn::detail::ButtonComponentHost&, ryn::detail::InputComponentHost&,
+                                    ryn::graphics::OrderedScene&, float scale);
+
 // Uses the const scene query so editor selection/placeholder views remain read-only.
 [[nodiscard]] GalleryDemoJson
 gallery_demo_text_snapshot(const ryn::detail::TextSceneService&, ryn::detail::TextSceneId, ryn::runtime::Rect,
