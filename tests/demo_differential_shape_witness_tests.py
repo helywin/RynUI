@@ -943,6 +943,44 @@ class RoundedBlendWitnessTests(unittest.TestCase):
                     self.assertFalse(_bind_focus_popup_shadow(
                         {},(layers[0][::-1],layers[1]),focus,prefix,read_native,dpr=dpr))
 
+    def test_grouped_popup_shadow_composites_each_measured_focus_pixel_once(self):
+        left,top = 15,18
+        origin = left,top
+        bounds = {'x': left/1.5+2, 'y': top/1.5+2}
+        prefix_rgb = bytes([22,119,255,255,255,255])
+        shadow = bytes([13,13]),2,1,origin
+        native_white = bytes([242,242,242,255])*2,2,1,origin
+
+        def read_shadow(rgb):
+            self.assertEqual(rgb,(255,255,255))
+            return native_white
+
+        group = (2,shadow,read_shadow)
+        domain = bytes([1,1]),2,1,origin
+        focus = tuple((dict(kind='border',bounds=bounds,source=dict(owner_targets=['control'])),)
+                      for _ in range(2))
+        shadows = tuple(tuple(dict(kind='shadow',source=dict(owner_targets=['control.popup']),
+                                   d3d12_shadow_backdrop=group,d3d12_shadow_domain=domain,native_shadow_grouped=grouped)
+                              for _ in range(2)) for grouped in (False,True))
+        inventories = tuple([*under,*over] for under,over in zip(focus,shadows,strict=True))
+        sides = tuple(dict(active=rows) for rows in inventories)
+
+        def read_native(rows, *, popup):
+            self.assertIs(rows,focus[1])
+            self.assertEqual(popup,())
+            return prefix_rgb,2,1
+
+        pixels = {}
+        prefix = prefix_rgb,2,1,0
+        self.assertEqual(_bind_focus_popup_shadow(pixels,inventories,focus,prefix,read_native,dpr=1.5),
+                         {origin,(left+1,top)})
+        pair = (20,112,242),(21,113,242)
+        self.assertEqual(verified_blend(pixels,*origin,1.5,sides,pair),pair[0])
+        self.assertIsNone(verified_blend(pixels,*origin,1.5,sides,(pair[0],(21,112,241))))
+        self.assertIsNone(verified_blend(pixels,*origin,1.5,(sides[0],dict(active=inventories[1][::-1])),pair))
+        self.assertEqual(verified_blend(pixels,left+1,top,1.5,sides,((242,)*3,)*2),(242,)*3)
+        self.assertIsNone(verified_blend(pixels,left+1,top,1.5,sides,((241,)*3,)*2))
+
     def test_same_chromium_layer_shadow_requires_the_bound_outline_and_unmodified_backdrop(self):
         point = (2,4)
         bounds = dict(x=2,y=4,width=2,height=1)

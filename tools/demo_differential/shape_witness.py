@@ -364,6 +364,9 @@ class ShapeWitnesses:
                     (native:=_native_shadow_group(rows,native_layers,web_sample_root,sample))):
                 continue
             grouped = _single_native_shadow_draw(native, native_stack or {})
+            if grouped:
+                for row in native:
+                    row['native_shadow_grouped'] = True
             if (self.flat_black_rgb8 and dpr == 1.5 and native_origin is not None and native_overlap_limit is not None):
                 self._bind_native_shadow_aperture(rows,native,spec,shift,witness,native_origin,layers,native_layers,
                                                   native_overlap_limit,sample=sample,grouped=grouped)
@@ -379,7 +382,6 @@ class ShapeWitnesses:
                     row['native_shadow_witness'] = native_witness
                     row['native_shadow_clip_chain'] = clip_chain
                     if grouped:
-                        row['native_shadow_grouped'] = True
                         row['native_shadow_sources'] = (opaque,), spec[6], spec[7], shift
                     elif spec in self.shadow_sources:
                         row['native_shadow_sources'] = self.shadow_sources[spec], spec[6], spec[7], shift

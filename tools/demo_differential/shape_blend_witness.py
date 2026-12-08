@@ -715,7 +715,9 @@ def _bind_focus_popup_shadow(pixels, inventories, layers, focus, read_native, *,
         return set()
     key, = matched
     web_shadows,native_shadows = web[key],native[key]
-    alpha,span,lines,(shadow_x,shadow_y) = web_shadows[0][group_key][count_index+1]
+    group = web_shadows[0][group_key]
+    alpha,span,lines,(shadow_x,shadow_y) = group[count_index+1]
+    grouped = dpr == 1.5 and all(row.get('native_shadow_grouped') is True for row in native_shadows)
     rgb,width,height,_ = focus
     left,top = (round((layers[0][0]['bounds'][axis]-2)*dpr) for axis in ('x','y'))
     colors = {}
@@ -726,7 +728,21 @@ def _bind_focus_popup_shadow(pixels, inventories, layers, focus, read_native, *,
             if shadow and (dpr == 1 or d3d12_shadow_domain_contains(web_shadows[0], x, y)):
                 color = rgb[index:index+3]
                 colors[x,y] = index,tuple(code*(256-shadow)//256 for code in color)
-    if not colors or (readback := read_native(layers[1],popup=native_shadows)) is None:
+    if not colors:
+        return set()
+    # A grouped draw blends once. Its independently checked white readback
+    # provides the RGB8 transmission for the measured opaque lower stack.
+    shadow_rgb = None
+    if grouped:
+        mask = group[2]((255,)*3)
+        if mask is None:
+            return set()
+        shadow_rgb,native_span,native_lines,shift = mask
+        if ((native_span,native_lines,shift)!=(span,lines,(shadow_x,shadow_y)) or
+                len(shadow_rgb)!=4*span*lines):
+            raise ProtocolError('grouped shadow readback aperture differs from the reference')
+    readback = read_native(layers[1],popup=() if grouped else native_shadows)
+    if readback is None:
         return set()
     native_rgb,native_width,native_height = readback
     if (width,height)!=(native_width,native_height) or len(native_rgb)!=3*width*height:
@@ -735,7 +751,14 @@ def _bind_focus_popup_shadow(pixels, inventories, layers, focus, read_native, *,
     witnessed = set()
     for xy,(index,web_pixel) in colors.items():
         native_pixel = tuple(native_rgb[index:index+3])
-        if web_pixel!=native_pixel:
+        if grouped:
+            x,y = xy
+            at = 4*((y-shadow_y)*span+x-shadow_x)
+            transmission,green,blue,opaque = shadow_rgb[at:at+4]
+            if opaque!=255 or transmission!=green or transmission!=blue:
+                continue
+            native_pixel = tuple((code*transmission+127)//255 for code in native_pixel)
+        if grouped or web_pixel!=native_pixel:
             pixels.setdefault(xy,[]).append((allowed,(web_pixel,native_pixel)))
             witnessed.add(xy)
     return witnessed
@@ -962,7 +985,8 @@ def d3d12_shadow_domain_contains(row, x, y):
 
 
 def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
-    if observed[0] == observed[1]:
+    entries = pixels.get((x,y))
+    if not entries:
         return None
     px, py = (x + .5) / dpr, (y + .5) / dpr
     def admissible(allowed, side, rounded_core, popup, button_tail):
@@ -989,7 +1013,7 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
                     for row in allowed for clip in row.get('clips', ())))
 
     matches = 0
-    for layers, expected in pixels.get((x, y), ()):
+    for layers, expected in entries:
         web_fill = layers[0][-2] if len(layers[0])==3 else {}
         source = web_fill.get('source',{})
         outline = source.get('opaque_outline_surface') or {}
