@@ -399,12 +399,13 @@ class ShapeWitnesses:
                 self.manifest,self.root,self.binary,box,radius,focus=focus,popup=popup_layers)
         return self.native_outline_readbacks[key]
 
-    def _native_button_outline(self, width, height, radius, color):
+    def _native_button_outline(self, width, height, radius, color, *, layout_offset=None):
         from .native_shadow_witness import capture_button_outline
 
-        key = width,height,radius,color
+        key = width,height,radius,color,layout_offset
         if key not in self.native_button_outlines:
-            self.native_button_outlines[key] = capture_button_outline(self.manifest,self.root,self.binary,*key)
+            self.native_button_outlines[key] = capture_button_outline(
+                self.manifest,self.root,self.binary,width,height,radius,color,layout_offset=layout_offset)
         return self.native_button_outlines[key]
 
     def d3d12_opacity_palette(self, activation_key, *, transparent_ink=False):

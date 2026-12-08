@@ -175,20 +175,25 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
     }
     const controls=[];
     for (const geometry of sources.values()) {
-      const {width:w,height:h,radius,stroke,color,shadow,composited_placement:placement}=geometry;
-      const isolated=color[0]!==64 && !placement;
+      const {width:w,height:h,radius,stroke,color,shadow,composited_placement:placement,
+        layout_offset:offset,layout_clip:parentClip}=geometry;
+      const isolated=color[0]!==64 && !placement && !offset;
       const boxShadow=shadow?'rgba(0, 0, 0, 0.02) 0px 2px 0px 0px':'none';
       const apertureHeight=h+(shadow?2:0);
       const scroll=placement?Math.max(0,placement.y-anchorY):0;
-      const left=placement?anchorX+placement.x:anchorX;
-      const top=placement?placement.y-scroll:anchorY;
+      const left=placement?anchorX+placement.x:anchorX+(offset?.[0]??0);
+      const top=placement?placement.y-scroll:anchorY+(offset?.[1]??0);
       if (left+w>=width || top+apertureHeight>=height) continue;
       const edge=`border:${stroke}px solid rgb(${color.join(',')});background:white;`;
       const layer=placement? `<div id="outline-layer" style="left:${anchorX}px;top:0;width:${placement.width}px;
         height:${placement.height}px;transform:translateZ(0)"><div style="left:0;top:0;width:${placement.leading[0]}px;
-        height:${placement.leading[1]}px;border-radius:${placement.leading[2]}px;${edge}"></div>`:'';
+        height:${placement.leading[1]}px;border-radius:${placement.leading[2]}px;${edge}"></div>`:parentClip?
+        `<div style="left:${left+parentClip.x}px;top:${top+parentClip.y}px;width:${parentClip.width}px;
+          height:${parentClip.height}px;border-radius:${parentClip.radius}px;background:white;overflow:hidden">`:'';
+      const localX=placement?.x??(parentClip?-parentClip.x:left);
+      const localY=placement?.y??(parentClip?-parentClip.y:top);
       await page.setContent(`<style>html,body{margin:0;background:white}body{height:${height+scroll}px}
-        div{box-sizing:border-box;position:absolute}#outline{left:${placement?.x??left}px;top:${placement?.y??top}px;
+        div{box-sizing:border-box;position:absolute}#outline{left:${localX}px;top:${localY}px;
         width:${w}px;height:${h}px;${edge}border-radius:${radius}px;
         ${isolated?'transform:translateZ(0);':''}box-shadow:${boxShadow};}</style>${layer}<div id="outline"></div>${layer?'</div>':''}`);
       await page.evaluate(y=>scrollTo(0,y),scroll);
@@ -212,12 +217,18 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
         if (measured?.x!==anchorX || measured.y!==-scroll ||
             measured.width!==placement.width || measured.height!==placement.height) continue;
       }
-      const png=await page.screenshot({...capture,clip:{x:left,y:top,width:w,height:apertureHeight}});
-      if (png[24]!==8 || png[25]!==2 || png.readUInt32BE(16)!==Math.ceil(w*dpr) ||
-          png.readUInt32BE(20)!==Math.ceil(apertureHeight*dpr) || png.length>65536) {
+      const clip=offset ? {x:anchorX,y:anchorY,width:2*Math.ceil((w+offset[0])/2),
+        height:2*Math.ceil((apertureHeight+offset[1])/2)} : {x:left,y:top,width:w,height:apertureHeight};
+      // Playwright's capture clip may change Blink's raster viewport. Retain
+      // the complete independently rasterized frame for this physical crop.
+      const png=await page.screenshot(offset?capture:{...capture,clip});
+      const extent=offset?viewport:clip;
+      if (png[24]!==8 || png[25]!==2 || png.readUInt32BE(16)!==Math.ceil(extent.width*dpr) ||
+          png.readUInt32BE(20)!==Math.ceil(extent.height*dpr) || png.length>65536) {
         throw new Error('independent opaque outline RGB8 aperture differs');
       }
       controls.push({geometry,dpr,source:'independent Chromium composited outline',png:png.toString('base64'),
+        ...(offset?{aperture:Object.fromEntries(Object.entries(clip).map(([key,value])=>[key,value*dpr]))}:{}),
         sha256:crypto.createHash('sha256').update(png).digest('hex')});
     }
     return controls;

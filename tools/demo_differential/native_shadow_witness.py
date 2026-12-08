@@ -243,14 +243,15 @@ def capture_svg_alpha_codes(manifest, root, binary, *, opacity, backdrop=255):
     return bytes(codes)
 
 
-def capture_button_outline(manifest, root, binary, width, height, radius, color=(64,150,255)):
+def capture_button_outline(manifest, root, binary, width, height, radius, color=(64,150,255), *, layout_offset=None):
     from .calibration import KIND, request_bytes, verify_native_control_geometry
 
     work = root/'out/demo-differential/native-button-outlines'/uuid.uuid4().hex
     work.mkdir(parents=True)
     request_path,output = work/'request.json',work/'output'
-    geometry = dict(x=80,y=40,width=width,height=height)
-    displaced = color == (217,)*3
+    x,y = layout_offset or (0,0)
+    geometry = dict(x=80+x,y=40+y,width=width,height=height)
+    displaced = layout_offset is not None or color == (217,)*3
     offset = [0,2] if displaced else [0,0]
     shadow = geometry if displaced else dict(geometry,y=geometry['y']+2)
     shadow_args = dict(shadow_offset=offset) if displaced else {}
@@ -283,8 +284,9 @@ def capture_button_outline(manifest, root, binary, width, height, radius, color=
                 (index==1 and source.get('clip_kind')!='viewport')):
             raise ProtocolError('native button outline differs from its independent source')
     pixel_width = record['capture']['width']
-    span,lines = math.ceil(width*1.5),math.ceil((height+2)*1.5)
-    left,top = 120,60
+    left,top = math.floor(geometry['x']*1.5),math.floor(geometry['y']*1.5)
+    span = math.ceil((geometry['x']+width)*1.5)-left
+    lines = math.ceil((geometry['y']+height+2)*1.5)-top
     result = bytearray()
     for y in range(top,top+lines):
         at = 4*(y*pixel_width+left)

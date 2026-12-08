@@ -36,10 +36,28 @@ _GRAY_OUTLINE = (217,)*3
 _BLUE_OUTLINE = (64,150,255)
 
 
-def _outline_control_key(geometry, color, dpr, placement=None):
+def _outline_control_key(geometry, color, dpr, placement=None, layout_offset=None, layout_clip=None):
     # A gray and blue button can share the same dimensions.
     distinct_color = _BLUE_OUTLINE if dpr==1 else _GRAY_OUTLINE
     key = (*geometry,color) if len(geometry)==4 and color==distinct_color else geometry
+    if layout_offset is not None:
+        if (dpr != 1.5 or len(geometry) != 4 or placement is not None or not isinstance(layout_offset, list) or
+                len(layout_offset) != 2 or any(type(value) is not int or value not in (0, 1) for value in layout_offset)):
+            raise ProtocolError('invalid independent Chromium outline layout offset')
+        key = (*key, tuple(layout_offset))
+        if layout_clip is None:
+            return key
+        clip_fields = 'x','y','width','height','radius'
+        if (not isinstance(layout_clip, dict) or set(layout_clip) != set(clip_fields) or
+                any(type(layout_clip[name]) is not int for name in clip_fields)):
+            raise ProtocolError('invalid independent Chromium outline clip')
+        x,y,w,h,radius = (layout_clip[name] for name in clip_fields)
+        if (x>0 or y>0 or x+w<geometry[0] or y+h<geometry[1]+2 or
+                not 0<2*radius<=min(w,h) or max(w,h)>768):
+            raise ProtocolError('independent Chromium outline clip excludes its declared aperture')
+        return (*key,(x,y,w,h,radius))
+    if layout_clip is not None:
+        raise ProtocolError('independent Chromium outline clip lacks a layout offset')
     if placement is None:
         return key
     coords = ('x','y','width','height')
@@ -71,8 +89,11 @@ def opaque_outline_controls(rows, dpr, image_module):
             raise ProtocolError('invalid independent Chromium outline geometry')
         shadow = g.get('shadow') is True
         placement = g.get('composited_placement')
+        offset = g.get('layout_offset')
+        clip = g.get('layout_clip')
         fields = ({'width','height','radius','stroke','color'} | ({'shadow'} if shadow else set()) |
-                  ({'composited_placement'} if placement is not None else set()))
+                  ({'composited_placement'} if placement is not None else set()) |
+                  ({'layout_offset'} if offset is not None else set()) | ({'layout_clip'} if clip is not None else set()))
         colors = (_GRAY_OUTLINE,_BLUE_OUTLINE) if shadow else (_GRAY_OUTLINE,)
         if (set(g) != fields or (shadow and dpr not in (1,1.5)) or
                 any(type(g[k]) is not int for k in ('width','height','radius','stroke')) or
@@ -81,22 +102,44 @@ def opaque_outline_controls(rows, dpr, image_module):
                 not isinstance(g['color'],list) or tuple(g['color']) not in colors):
             raise ProtocolError('invalid independent Chromium outline geometry')
         geometry = (g['width'],g['height'],g['radius']) + ((True,) if shadow else ())
-        key = _outline_control_key(geometry,tuple(g['color']),dpr,placement)
+        key = _outline_control_key(geometry,tuple(g['color']),dpr,placement,offset,clip)
         encoded = row.get('png')
         counts[shadow] += 1
         if not isinstance(encoded, str) or len(encoded) > 87384 or key in controls or counts[shadow] > 16:
             raise ProtocolError('duplicate or unbounded Chromium outline PNG')
         if dpr not in (1,1.5):
             raise ProtocolError('unexpected Chromium outline physical aperture')
-        size = math.ceil(g['width']*dpr),math.ceil((g['height']+2*shadow)*dpr)
+        logical_size = g['width'], g['height'] + 2*shadow
+        size = tuple(math.ceil(value*dpr) for value in logical_size)
+        aperture = row.get('aperture')
+        if offset is not None:
+            size = tuple(3*math.ceil((value+shift)/2) for value,shift in zip(logical_size,offset,strict=True))
+            if (not isinstance(aperture,dict) or set(aperture)!={'x','y','width','height'} or
+                    any(type(value) is not int or value < 0 for value in aperture.values()) or
+                    (aperture['width'],aperture['height'])!=size or aperture['x']%3 or aperture['y']%3):
+                raise ProtocolError('unbound independent Chromium outline aperture')
+        elif aperture is not None:
+            raise ProtocolError('unexpected independent Chromium outline aperture')
         try:
             png = base64.b64decode(encoded,validate=True)
             if len(png) > 65536 or hashlib.sha256(png).hexdigest() != row.get('sha256'):
                 raise ValueError('outline PNG digest differs')
             with image_module.open(io.BytesIO(png)) as picture:
-                if picture.format != 'PNG' or picture.mode != 'RGB' or picture.size != size:
+                if picture.format != 'PNG' or picture.mode != 'RGB' or max(picture.size)>3072:
                     raise ValueError('outline PNG dimensions, channels or profile differ')
-                controls[key] = picture.tobytes(), picture.width, picture.height
+                if offset is None:
+                    if picture.size!=size:
+                        raise ValueError('clipped outline PNG dimensions differ')
+                    controls[key] = picture.tobytes(), picture.width, picture.height
+                else:
+                    left,top = aperture['x'],aperture['y']
+                    if left+size[0]>picture.width or top+size[1]>picture.height:
+                        raise ValueError('outline aperture crosses its independent viewport')
+                    start = (left+math.floor(offset[0]*dpr),top+math.floor(offset[1]*dpr))
+                    stop = (left+math.ceil((logical_size[0]+offset[0])*dpr),
+                            top+math.ceil((logical_size[1]+offset[1])*dpr))
+                    with picture.crop((*start,*stop)) as region:
+                        controls[key] = region.tobytes(), region.width, region.height
         except (OSError, ValueError) as error:
             raise ProtocolError('malformed independent Chromium outline PNG') from error
     return controls
@@ -108,12 +151,26 @@ def _observed_outline(fill, geometry, color=(217,217,217)):
     expected = dict(zip(('width','height','radius'),geometry[:3]),stroke=1,color=list(color))
     if len(geometry) == 4:
         expected['shadow'] = True
+    rendered = receipt.get('geometry') if isinstance(receipt, dict) else None
+    clips = source.get('actual',{}).get('clips',())
+    if isinstance(rendered, dict) and 'layout_offset' in rendered:
+        bounds = source.get('actual', {}).get('bounds', {})
+        contexts = ('shared_backdrop','popup_backdrop')
+        if (any(type(bounds.get(key)) not in (int, float) or bounds[key]%1 for key in ('x','y')) or
+                sum(isinstance(receipt.get(name),dict) for name in contexts) != 1):
+            return False
+        expected['layout_offset'] = [int(bounds[key]) % 2 for key in ('x','y')]
+        if clips:
+            clip = rendered.get('layout_clip')
+            if not isinstance(clip,dict) or 'radius' not in clip or len(clips)!=1:
+                return False
+            outer = clips[0]['bounds']
+            expected['layout_clip'] = dict(outer,x=outer['x']-bounds['x'],y=outer['y']-bounds['y'],radius=clip['radius'])
     if not (isinstance(receipt, dict) and receipt.get('source') == 'Chromium LayerTree.snapshotCommandLog' and
             receipt.get('bounds') == source.get('actual', {}).get('bounds') and
             isinstance(receipt.get('layer_id'),str) and receipt['layer_id'].isdigit() and
             type(receipt.get('command')) is int and receipt['command'] > 0 and receipt.get('geometry') == expected):
         return False
-    clips = source.get('actual',{}).get('clips',())
     shared = receipt.get('shared_backdrop')
     root = receipt.get('root_backdrop')
     if root is not None:
@@ -183,12 +240,16 @@ def _button_outline_stacks(rows, side):
         if fill['bounds']!=bounds or _radius(fill)!=radius:
             continue
         x,y,w,h = (bounds[key] for key in ('x','y','width','height'))
-        if (any(value!=round(value) for value in (x,y,w,h,radius)) or
-                any(value*1.5!=round(value*1.5) for value in (x,y,radius))):
+        if any(value!=round(value) for value in (x,y,w,h,radius)) or radius*1.5!=round(radius*1.5):
             continue
         geometry = int(w),int(h),int(radius),True
         if web:
-            if (not all(row['source'] is fill['source'] and not row['clips'] for row in stack) or
+            outline = fill['source'].get('opaque_outline_surface', {})
+            offset = outline.get('geometry', {}).get('layout_offset')
+            if (not all(row['source'] is fill['source'] for row in stack) or
+                    any(row['clips'] for row in stack) and (offset is None or not outline.get('popup_backdrop')) or
+                    (offset is None and (int(x)%2 or int(y)%2)) or
+                    (offset is not None and offset != [int(x)%2,int(y)%2]) or
                     shadow['caster_inset']!=1 or border['bounds']!=bounds or _radius(border)!=radius or
                     tuple(border['widths'])!=(1,)*4 or not _observed_outline(fill,geometry,color)):
                 continue
@@ -201,7 +262,7 @@ def _button_outline_stacks(rows, side):
                     any(clip['x']>x or clip['x']+clip['width']<x+w or clip['y']>y or clip['y']+clip['height']<y+h+2
                         for row in stack for clip in row['clips'])):
                 continue
-        yield (geometry,color,round(x*1.5),round(y*1.5)),stack
+        yield (geometry,color,math.floor(x*1.5),math.floor(y*1.5)),stack
 
 
 def _focus_prefix_source(row):
@@ -223,14 +284,18 @@ def bind_button_outlines(pixels, inventories, controls, read_native):
             continue
         layers = pair['web'][0],pair['native'][0]
         outline = layers[0][1]['source']['opaque_outline_surface']
-        key = _outline_control_key(geometry,color,1.5,outline.get('composited_placement'))
+        offset = outline['geometry'].get('layout_offset')
+        key = _outline_control_key(geometry,color,1.5,outline.get('composited_placement'),offset,
+                                   outline['geometry'].get('layout_clip'))
         if key not in controls:
             continue
         web,width,height = controls[key]
-        native,native_width,native_height = read_native(*geometry[:3],color)
+        placement = {} if offset is None else {'layout_offset': tuple(offset)}
+        native,native_width,native_height = read_native(*geometry[:3],color,**placement)
         if ((native_width,native_height)!=(width,height) or len(native)!=len(web) or len(web)!=3*width*height):
             raise ProtocolError('independent button outline apertures differ')
-        first_tail = width*math.ceil(1.5*geometry[1])
+        phase_y = (offset[1]*1.5)%1 if offset is not None else 0
+        first_tail = width*math.ceil(1.5*geometry[1]+phase_y)
         shadow_floor = 255-math.ceil(layers[0][0]['alpha']*255)
         for i in range(width*height):
             left_code,right_code = web[3*i:3*i+3],native[3*i:3*i+3]
@@ -1030,7 +1095,7 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
     if not entries:
         return None
     px, py = (x + .5) / dpr, (y + .5) / dpr
-    def admissible(allowed, side, rounded_core, popup, button_outline):
+    def admissible(allowed, side, rounded_core, popup, button_outline, layout_offset):
         active = side['active']
         group_key = 'bound_shadow_pair' if dpr==1 else 'd3d12_shadow_backdrop'
         group = allowed[-1].get(group_key)
@@ -1051,7 +1116,10 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
         return (active and len(observed_order) == len(active) and
                 all(a is b for a, b in zip(observed_order, active, strict=True)) and
                 all(clip['x'] <= px < clip['x'] + clip['width'] and clip['y'] <= py < clip['y'] + clip['height']
-                    for row in allowed for clip in row.get('clips', ())))
+                    for row in allowed for clip in row.get('clips', ())) and
+                (layout_offset is None or all(clip['x'] <= x/dpr and (x+1)/dpr <= clip['x']+clip['width'] and
+                    clip['y'] <= y/dpr and (y+1)/dpr <= clip['y']+clip['height']
+                    for row in allowed for clip in row.get('clips', ()))))
 
     matches = 0
     for layers, expected in entries:
@@ -1059,11 +1127,22 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
         source = web_fill.get('source',{})
         outline = source.get('opaque_outline_surface') or {}
         geometry = outline.get('geometry',{})
-        button_outline = dpr==1.5 and geometry.get('shadow') is True and geometry.get('color')==list(_GRAY_OUTLINE)
-        shared = outline.get('shared_backdrop')
+        layout_offset = geometry.get('layout_offset')
+        button_outline = dpr==1.5 and geometry.get('shadow') is True and (
+            layout_offset is not None or geometry.get('color')==list(_GRAY_OUTLINE))
+        shared = outline.get('shared_backdrop') or (outline.get('popup_backdrop') if layout_offset is not None else None)
         if (shared is not None and (not sides[0]['active'] or
                 sides[0]['active'][0]['source'].get('backend_node_id')!=shared.get('node'))):
             continue
+        if clip := geometry.get('layout_clip'):
+            if shared is None:
+                continue
+            base = sides[0]['active'][0]
+            bounds = web_fill['bounds']
+            outer = base['bounds']
+            if any(outer[name] != clip[name] + (bounds[name] if name in ('x','y') else 0) for name in outer) or (
+                    _radius(base) != clip['radius']):
+                continue
         focus = (source.get('focus_halo') or {}).get('focus_prefix') or {}
         enclosed = bool(source.get('actual',{}).get('clips') and
                         (outline.get('popup_backdrop') is not None or focus.get('popup_backdrop') is not None))
@@ -1077,7 +1156,8 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
                     base['source'].get('actual',{}).get('bounds')!=clip['bounds'] or _radius(base)!=clip['radius']):
                 continue
             popup = base['bounds'],clip['radius']
-        if (all(admissible(rows,side,enclosed,popup,button_outline) for rows,side in zip(layers,sides,strict=True)) and
+        if (all(admissible(rows,side,enclosed,popup,button_outline,layout_offset)
+                for rows,side in zip(layers,sides,strict=True)) and
                 (expected if encode is None else encode(expected))==observed):
             matches += 1
     return observed[0] if matches == 1 else None

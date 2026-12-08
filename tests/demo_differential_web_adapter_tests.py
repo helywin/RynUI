@@ -892,6 +892,26 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
                                                {'spread': -4, 'offset': [0, 3]},
                                                {'spread': 0, 'offset': [0, 6]}])
         if sys.platform == 'win32':
+            ordered = {member['node']: member['command'] for member in witness['outline_prefix_members']}
+            viewport = definition['fixture']['viewport']
+            frame_size = tuple(round(viewport[axis]*viewport['dpr']) for axis in ('width','height'))
+            for identity, backdrop in (('gallery.select.prefix', 'shared_backdrop'),
+                                       ('gallery.select.deliver', 'popup_backdrop')):
+                button, = (row for row in stack['layers'] if row['node_name']=='BUTTON' and identity in row['owner_targets'])
+                outline = button['opaque_outline_surface']
+                geometry = outline['geometry']
+                self.assertEqual(geometry['layout_offset'], [int(outline['bounds'][axis])%2 for axis in ('x','y')])
+                self.assertEqual(outline['layer_id'], witness['layer_id'])
+                self.assertEqual(outline[backdrop]['last_command'], outline['command']-9)
+                if backdrop == 'shared_backdrop':
+                    self.assertEqual(ordered[button['backend_node_id']],outline['command'])
+                else:
+                    self.assertEqual(outline[backdrop]['node'],popup_id)
+                control, = (row for row in rows[-1]['resources']['opaque_outline_controls'] if row['geometry']==geometry)
+                png = base64.b64decode(control['png'], validate=True)
+                self.assertEqual(hashlib.sha256(png).hexdigest(),control['sha256'])
+                self.assertEqual((int.from_bytes(png[16:20],'big'),int.from_bytes(png[20:24],'big')), frame_size)
+                self.assertLess(control['aperture']['width'],frame_size[0])
             ref = initial['resources']['context_tiles'][1]
             tile = json.loads((output/ref['path']).read_bytes())
             focus, = (row for row in tile['paint_stack']['layers']

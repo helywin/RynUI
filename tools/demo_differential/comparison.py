@@ -1724,6 +1724,17 @@ def _web_opaque_shadow_codes(codes, alphas):
     return codes
 
 
+def _d3d12_ordered_shadow_codes(codes, sources, index):
+    if sources is None:
+        return None
+    for rgba in sources:
+        transmission,green,blue,alpha = rgba[4*index:4*index+4]
+        if transmission != green or transmission != blue or alpha != 255:
+            return None
+        codes = tuple((code*transmission+127)//255 for code in codes)
+    return codes
+
+
 def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors, *, svg_palette=None):
     suffixes = [_d3d12_shadow_suffix(side['active'],side['variable'],x,y) for side in sides]
     if not all(suffixes) or suffixes[0][1] is not suffixes[1][1]:
@@ -1790,16 +1801,12 @@ def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors, *, svg_
     else:
         # Each black shadow writes to the shared N32 surface in paint order.
         web,web_clear = _web_opaque_shadow_codes((web,web_clear),(plane[at] for plane in read_web()))
-    if (web,)*3 != observed[0] or (native_sources := read_sources()) is None:
+    if (web,)*3 != observed[0]:
         return None
-    native = native_matte
-    native_clear = 255
-    for rgba in native_sources:
-        transmission,green,blue,alpha = rgba[4*at:4*at+4]
-        if transmission != green or transmission != blue or alpha != 255:
-            return None
-        native = (native*transmission+127)//255
-        native_clear = (native_clear*transmission+127)//255
+    encoded = _d3d12_ordered_shadow_codes((native_matte,255),read_sources(),at)
+    if encoded is None:
+        return None
+    native,native_clear = encoded
     _,_,read_native = suffixes[0][1]
     if ((native,)*3 != observed[1] or (native_clear,)*3 !=
             _opaque_shadow_pixel(read_native((255,)*3),x,y)):
@@ -1821,21 +1828,50 @@ def _encoded_d3d12_shadow_over_outline(pixels, sides, observed, x, y):
     if observed[0]==observed[1] or (x,y) not in pixels:
         return None
     prefixes,groups,borders = [],[],[]
+    ordered = None
     for index,side in enumerate(sides):
         active = side['active']
         suffix = _d3d12_shadow_suffix(active,side['variable'],x,y)
         if suffix is None or suffix[0]==0:
             return None
         first,group = suffix
-        border = _border_aperture(active[first-1],x,y,web=index==0,dpr=1.5,partial=True)
-        if border is None or border[-1]!=(22,119,255):
+        row = active[first-1]
+        if index == 0:
+            source = row.get('source', {})
+            if (source.get('opaque_outline_surface',{}).get('geometry',{}).get('layout_offset') is not None and
+                    source.get('backend_node_id') in active[-1].get('d3d12_shadow_outline_prefix',())):
+                ordered = active[-1].get('d3d12_ordered_shadow_sources')
+        if ordered is None:
+            border = _border_aperture(row,x,y,web=index==0,dpr=1.5,partial=True)
+            if border is None or border[-1]!=(22,119,255):
+                return None
+            borders.append(border)
+        elif active[-1].get('d3d12_ordered_shadow_sources') is not ordered:
             return None
-        prefixes.append(dict(active=active[:first]))
+        coverage = side.get('coverages')
+        prefixes.append(dict(active=active[:first],coverages=None if coverage is None else coverage[:first]))
         groups.append(group)
-        borders.append(border)
-    if groups[0] is not groups[1] or borders[0]!=borders[1]:
+    if groups[0] is not groups[1]:
         return None
     _,web_mask,read_native = groups[0]
+    if ordered is not None:
+        read_web,read_sources,width,height,(left,top) = ordered
+        px,py = x-left,y-top
+        if not (0<=px<width and 0<=py<height):
+            return None
+        at = py*width+px
+        alphas = tuple(plane[at] for plane in read_web())
+
+        def encode_ordered(expected):
+            web,native = expected
+            web = _web_opaque_shadow_codes(web,alphas)
+            if web != observed[0]:
+                return None
+            return web,_d3d12_ordered_shadow_codes(native,read_sources(),at)
+
+        return verified_blend(pixels,x,y,1.5,prefixes,observed,encode=encode_ordered)
+    if borders[0]!=borders[1]:
+        return None
     alpha = _shadow_alpha_at(web_mask,x,y)
     if alpha is None:
         return None

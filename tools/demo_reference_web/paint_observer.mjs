@@ -431,7 +431,7 @@ const sides=['top','right','bottom','left'];
 const corners=['top-left','top-right','bottom-right','bottom-left'];
 const skCorners=['upperLeftRadius','upperRightRadius','lowerRightRadius','lowerLeftRadius'];
 
-function opaqueOutlineGeometry(node, dpr, enclosed=false, maxExtent=dpr===1?340:332) {
+function opaqueOutlineGeometry(node, dpr, enclosed=false, maxExtent, allowLayoutOffset=false) {
   const style=node.style;
   const bounds=node.actual.bounds;
   if (!bounds) return null;
@@ -447,7 +447,7 @@ function opaqueOutlineGeometry(node, dpr, enclosed=false, maxExtent=dpr===1?340:
       (!shadow && style['box-shadow']!=='none') || style.opacity!=='1' || style.transform!=='none' ||
       style['mix-blend-mode']!=='normal' || style.filter!=='none' || (!enclosed && node.actual.clips.length) ||
       node.composition_group_path.some(group=>group.opacity!=='1')) return null;
-  if ((blue && !shadow) || ((blue || grayShadow) &&
+  if ((blue && !shadow) || (!allowLayoutOffset && (blue || grayShadow) &&
       ![bounds.x,bounds.y].every(v=>Number.isInteger(v*dpr))) ||
       (!blue && borderColor!=='rgb(217, 217, 217)')) return null;
   if (!sides.every(side=>style['border-'+side+'-width']==='1px' && style['border-'+side+'-style']==='solid' &&
@@ -455,8 +455,10 @@ function opaqueOutlineGeometry(node, dpr, enclosed=false, maxExtent=dpr===1?340:
   const radiusText=style['border-top-left-radius'];
   if (!/^\d+px$/.test(radiusText) || !corners.every(corner=>style['border-'+corner+'-radius']===radiusText)) return null;
   const radius=Number.parseInt(radiusText,10);
+  const controlExtent=dpr===1?340:332;
+  const limit=allowLayoutOffset && shadow ? Math.min(maxExtent??controlExtent,controlExtent) : maxExtent??controlExtent;
   if (!Number.isInteger(radius) || radius<=1 || radius>16 || ![bounds.x,bounds.y,width,bounds.height].every(Number.isInteger) ||
-      radius*2>Math.min(width,bounds.height) || Math.max(width,bounds.height)>maxExtent) return null;
+      radius*2>Math.min(width,bounds.height) || Math.max(width,bounds.height)>limit) return null;
   return {width,height:bounds.height,radius,stroke:1,color:blue?[64,150,255]:[217,217,217],...(shadow?{shadow}:{})};
 }
 
@@ -536,16 +538,41 @@ function outlineDrawMatcher(geometry) {
   };
 }
 
-function shadowOutlinePrefixMembers(log,layer,witness,nodes,dpr) {
+function opaqueOutlineControlGeometry(geometry,bounds,dpr,popup) {
+  if (dpr!==1.5) return geometry;
+  // Retain the position modulo an integral device-pixel translation.
+  const layout_offset=[bounds.x,bounds.y].map(value=>value-2*Math.floor(value/2));
+  const clip=popup?.bounds;
+  const layout_clip=clip?{...clip,x:clip.x-bounds.x,y:clip.y-bounds.y,radius:popup.radius}:null;
+  return {...geometry,layout_offset,...(layout_clip?{layout_clip}:{})};
+}
+
+async function shadowOutlinePrefixMembers(cdp,log,layer,witness,nodes,dpr) {
   if (!paintSpace(log,layer)) return [];
   const members=[];
   const maxExtent=Math.max(layer.width,layer.height);
   for (const node of nodes) {
-    const geometry=opaqueOutlineGeometry(node,dpr,false,maxExtent);
-    if (!geometry || geometry.shadow || !Number.isSafeInteger(node.backend_node_id) ||
-        compositingLayersForBounds([layer],node.actual.bounds).length!==1) continue;
-    const command=outlineCommandInPaintSpace(log,layer,node.actual.bounds,geometry,outlineDrawMatcher(geometry));
-    if (command!==null && command<witness.clip_command) members.push({node:node.backend_node_id,command});
+    const bounds=node.actual.bounds;
+    const geometry=opaqueOutlineGeometry(node,dpr,false,maxExtent,true);
+    if (!geometry || !Number.isSafeInteger(node.backend_node_id) ||
+        compositingLayersForBounds([layer],bounds).length!==1) continue;
+    const command=outlineCommandInPaintSpace(log,layer,bounds,geometry,outlineDrawMatcher(geometry));
+    if (command===null || command>=witness.clip_command) continue;
+    if (geometry.shadow) {
+      const owner=layer.backendNodeId;
+      if (!owner || owner===node.backend_node_id || !node.ancestry.includes(owner)) continue;
+      if (!node.opaque_outline_surface) {
+        const aperture={...bounds,height:bounds.height+2};
+        const backdrop=await replayOutlineOnWhite(cdp,layer,log,command,aperture);
+        if (!backdrop) continue;
+        node.opaque_outline_surface={source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,
+          command,bounds,geometry:opaqueOutlineControlGeometry(geometry,bounds,dpr),
+          shared_backdrop:{node:owner,...backdrop}};
+      }
+      const outline=node.opaque_outline_surface;
+      if (outline.layer_id!==layer.layerId || outline.command!==command || !outline.shared_backdrop) continue;
+    }
+    members.push({node:node.backend_node_id,command});
   }
   // One actual paint command must identify one outline.
   return members.length<=32 && new Set(members.map(member=>member.command)).size===members.length?members:[];
@@ -804,7 +831,7 @@ async function observeShadowedOutline(cdp,node,popup,layer,logByLayer) {
   }
 }
 
-async function observePopupOutline(cdp,node,popup,layer,logByLayer,geometry) {
+async function observePopupOutline(cdp,node,popup,layer,logByLayer,geometry,dpr) {
   const bounds=node.actual.bounds;
   const receipt=popup.isolated_shadow_group;
   const aperture={...bounds,height:bounds.height+2};
@@ -814,7 +841,8 @@ async function observePopupOutline(cdp,node,popup,layer,logByLayer,geometry) {
   const command=outlineCommandInPaintSpace(log,layer,bounds,geometry,outlineDrawMatcher(geometry),receipt);
   if (command===null) return null;
   const backdrop=await replayOutlineOnWhite(cdp,layer,log,command,aperture);
-  return backdrop?{source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,command,bounds,geometry,
+  return backdrop?{source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,command,bounds,
+    geometry:opaqueOutlineControlGeometry(geometry,bounds,dpr,receipt),
     popup_backdrop:{node:popup.backend_node_id,...backdrop}}:null;
 }
 
@@ -1237,7 +1265,7 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLaye
       const opaqueText=dpr===1 && !text && !separate?await opaqueLeadingShadowText(cdp,log,layer,node,nodes,witness):null;
       const option=(dpr===1 || dpr===1.5)?opaquePopupOptionPaint(log,layer,node,witness,nodes,dpr):null;
       const prefix=dpr===1.5?clippedShadowPrefix(log,layer,witness.clip_command,node,nodes):null;
-      const outlines=dpr===1.5 && !prefix?shadowOutlinePrefixMembers(log,layer,witness,nodes,dpr):[];
+      const outlines=dpr===1.5 && !prefix?await shadowOutlinePrefixMembers(cdp,log,layer,witness,nodes,dpr):[];
       const svgs=shadowSvgPrefixMembers(log,layer,witness,nodes,outlines);
       matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,bounds,...witness,
         ...(text?{leading_text:text}:separate?{separate_text:separate,parent_layer_id:layer.parentLayerId}:{}),
@@ -1565,11 +1593,11 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
         const witness=await observeFocusHalo(cdp,node,compositorLayers,layerLogs,liveViewport.dpr,popup,focusControl);
         if (witness?.focus_prefix) node.focus_halo=witness;
       }
-      if (liveViewport.dpr!==1 || node.opaque_outline_surface) continue;
+      if (node.opaque_outline_surface) continue;
       const paintLayer=compositorLayers.find(layer=>layer.layerId===popup.isolated_shadow_group.layer_id);
-      const geometry=opaqueOutlineGeometry(node,1,true);
+      const geometry=opaqueOutlineGeometry(node,liveViewport.dpr,true,undefined,true);
       if (!paintLayer || !geometry?.shadow) continue;
-      const witness=await observePopupOutline(cdp,node,popup,paintLayer,layerLogs,geometry);
+      const witness=await observePopupOutline(cdp,node,popup,paintLayer,layerLogs,geometry,liveViewport.dpr);
       if (witness) node.opaque_outline_surface=witness;
     }
   }

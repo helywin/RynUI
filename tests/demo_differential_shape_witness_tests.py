@@ -647,6 +647,42 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         native_border['clips'] = [dict(x=1,y=70,width=258,height=28)]
         self.assertIsNone(compare(samples,sides,observed,*point))
 
+    def test_d3d12_shadow_over_sampled_outline_requires_the_observed_same_layer(self):
+        from demo_differential.comparison import _encoded_d3d12_shadow_over_outline
+
+        point = (0, 1)
+        white_shadow = bytes((249, 249, 249, 255))
+        group = (3, (bytes((6,)), 1, 1, point), lambda color: (white_shadow, 1, 1, point))
+        sources = (lambda: (bytes((5,)), bytes((0,)), bytes((2,))), lambda: (white_shadow,), 1, 1, point)
+        shadow = dict(kind='shadow', d3d12_shadow_backdrop=group, d3d12_ordered_shadow_sources=sources,
+                      d3d12_shadow_domain=(bytes((1,)), 1, 1, point))
+        web_shadow = dict(shadow, d3d12_shadow_outline_prefix={9})
+        common = dict(alpha=1, opacity=1, color=(217/255,)*3, groups=[], clips=[],
+                      bounds=dict(x=0, y=0, width=24, height=24))
+        web = dict(common, kind='border', widths=[1]*4, radii=(4,)*4,
+                   source=dict(backend_node_id=9, opaque_outline_surface=dict(geometry={'layout_offset':[0,1]})))
+        native = dict(common, kind='outline', width=1, offset_width=0, radii=3)
+        lower = dict(kind='shadow')
+        web_fill = dict(kind='fill', source=web['source'])
+        native_fill = dict(kind='fill')
+        prefixes = (lower,web_fill,web),(lower,native_fill,native)
+        sides = [dict(active=[*prefix, overlay], variable=[2,3], coverages=[.1,1,.8,.1])
+                 for prefix,overlay in zip(prefixes,(web_shadow,shadow),strict=True)]
+        samples = {point: [(prefixes, ((222,)*3,(223,)*3))]}
+        observed = (215,)*3,(218,)*3
+
+        def compare(pixels=observed):
+            return _encoded_d3d12_shadow_over_outline(samples,sides,pixels,*point)
+
+        self.assertEqual(compare(), observed[0])
+        for erased in (((250,)*3,observed[1]), (observed[0],(249,)*3)):
+            self.assertIsNone(compare(erased))
+        native['clips'] = [dict(x=.1,y=0,width=40,height=40)]
+        self.assertIsNone(compare())
+        native['clips'] = []
+        web_shadow['d3d12_shadow_outline_prefix'] = {10}
+        self.assertIsNone(compare())
+
     def test_popup_shadow_replays_a_verified_colored_prefix_at_both_encodings(self):
         from demo_differential.comparison import _encoded_shadow_over_blend
 
