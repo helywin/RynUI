@@ -1443,6 +1443,22 @@ class LayeredTests(unittest.TestCase):
         sides[1]['active'][1:] = [native_caret, native_ink]
         self.assertIsNone(_placeholder_caret_rgb8(sides, 12, 7))
 
+        support = GlyphWitness(0,0,2,1,bytes((10,226))),18,8
+        web_ink['web_glyph_mask'] = native_ink['native_glyph_mask'] = support
+        native_ink['source']['actual']['coverage_transfer'] = 1
+        sides[1]['active'][1:] = [native_ink, native_caret]
+        self.assertEqual(_placeholder_caret_rgb8(sides,18,8,dpr=1.5),((30,)*3,(31,)*3))
+        self.assertEqual(_placeholder_caret_rgb8(sides,19,8,dpr=1.5),((111,)*3,(112,)*3))
+        web_caret['alpha'] = 128/255
+        native_caret['alpha'] = .5
+        self.assertEqual(_placeholder_caret_rgb8(sides,18,8,dpr=1.5),((126,)*3,(127,)*3))
+        self.assertIsNone(_placeholder_caret_rgb8(sides,20,8,dpr=1.5))
+        native_caret['clips'] = [box(12,4,1,10)]
+        self.assertIsNone(_placeholder_caret_rgb8(sides,19,8,dpr=1.5))
+        native_caret['clips'] = []
+        native_ink['native_glyph_mask'] = GlyphWitness(0,0,2,1,b'\x00\x00'),18,8
+        self.assertIsNone(_placeholder_caret_rgb8(sides,19,8,dpr=1.5))
+
     def test_shadow_over_root_glyph_requires_matching_placed_ink_and_encoded_pixels(self):
         from demo_differential.comparison import _encoded_shadow_over_root_glyph
 

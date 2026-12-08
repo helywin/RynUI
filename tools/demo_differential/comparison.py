@@ -2917,32 +2917,45 @@ def _encoded_shadow_over_quarter_opacity_ink(sides,observed,x,y):
     return None
 
 
-def _placeholder_caret_rgb8(sides, x, y):
+def _placeholder_caret_rgb8(sides, x, y, *, dpr=1):
     web, native = (side['active'] for side in sides)
     if (tuple(row['kind'] for row in web)!=('fill','caret','glyph') or
             tuple(row['kind'] for row in native)!=('fill','glyph','caret')):
         return None
     web_fill, web_caret, web_glyph = web
     native_fill, native_glyph, native_caret = native
-    if (web_caret['bounds']!=native_caret['bounds'] or web_caret['bounds']['width']!=1 or
-            web_caret['alpha']!=224/255 or struct.pack('<f', native_caret['alpha'])!=struct.pack('<f', .88) or
-            native_glyph['source']['actual'].get('coverage_transfer')!=2):
+    rasterizer, transfer = ('directwrite-3x1',1) if dpr==1.5 else ('fontations-skia-a8',2)
+    bounds = web_caret['bounds']
+    alpha = math.floor(web_caret['alpha']*255+.5)
+    if (dpr not in (1,1.5) or bounds!=native_caret['bounds'] or
+            not 0<alpha<255 or math.floor(native_caret['alpha']*255+.5)!=alpha or
+            not 0<web_glyph['alpha']<1 or struct.pack('<f',web_glyph['alpha'])!=struct.pack('<f',native_glyph['alpha']) or
+            native_glyph['source']['actual'].get('coverage_transfer')!=transfer):
+        return None
+    left, right = bounds['x']*dpr, (bounds['x']+bounds['width'])*dpr
+    covered = min(x+1,right)-max(x,left)
+    caret_ink = alpha*covered
+    if (y<bounds['y']*dpr or y+1>(bounds['y']+bounds['height'])*dpr or
+            covered not in ((.5,1) if dpr==1.5 else (1,)) or caret_ink!=int(caret_ink)):
         return None
     for side, fill, caret, glyph in ((sides[0], web_fill, web_caret, web_glyph),
                                      (sides[1], native_fill, native_caret, native_glyph)):
-        if (fill['color']!=(1,)*3 or not opaque_pixel_fill(fill,side['coverages'][0],x,y,1,rounded_core=True) or
-                glyph.get('formal_svg') or glyph['alpha']!=.25 or not caret.get('caret_paint_bounds') or
-                not _covers_pixel(caret['bounds'], x, y) or any(
+        if (fill['color']!=(1,)*3 or not opaque_pixel_fill(fill,side['coverages'][0],x,y,dpr,rounded_core=True) or
+                glyph.get('formal_svg') or not caret.get('caret_paint_bounds') or any(
                     row['color']!=(0,)*3 or row['opacity']!=1 or any(opacity!=1 for _,opacity in row['groups']) or
-                    any(not _covers_pixel(clip,x,y) for clip in row['clips']) for row in (caret,glyph))):
+                    any(not _covers_pixel(clip,x,y,dpr) for clip in row['clips']) for row in (caret,glyph))):
             return None
-    coverage = _paired_ink_coverage(web_glyph, native_glyph, x, y, 'fontations-skia-a8')
+    coverage = _paired_ink_coverage(web_glyph,native_glyph,x,y,rasterizer)
     if not coverage:
         return None
-    # The black A8 glyph shader uses the same integral ink as Chromium.
-    # The caret and glyph are written in opposite orders on the two sides.
-    ink = 64*(coverage+1)//256
-    return (31*(256-ink)//256,)*3, ((31*(255-ink)+127)//255,)*3
+    from .glyph_witness import black_a8_ink
+
+    # Each backend writes the same black inks in its observed order.
+    ink = black_a8_ink(coverage,web_glyph['alpha'])
+    web = (255-int(caret_ink))*(256-ink)//256
+    native_transmission = math.floor((1-native_caret['alpha']*covered)*255+.5)
+    native = (native_transmission*(255-ink)+127)//255
+    return (web,)*3,(native,)*3
 
 
 def _witnessed_glyph_rounding(sides,basis,observations,priors,point,dpr):
@@ -4190,7 +4203,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             b=a
         if software_vulkan_rgb8 and dpr==1 and a!=b and _quarter_opacity_black_ink(sides,x,y)==(a,b):
             b=a
-        if software_vulkan_rgb8 and dpr==1 and a!=b and _placeholder_caret_rgb8(sides,x,y)==(a,b):
+        if (a!=b and (software_vulkan_rgb8 and dpr==1 or flat_black_rgb8 and dpr==1.5) and
+                _placeholder_caret_rgb8(sides,x,y,dpr=dpr)==(a,b)):
             b=a
         if opacity_surfaces and (split_shape_rgb8 or d3d12_opacity_ink) and sides[0]['variable']:
             web_ink=sides[0]['active'][-1]
