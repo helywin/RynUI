@@ -207,7 +207,7 @@ bool SdlSceneRenderer::prepare_shadow_group_coverage() {
     try {
         const auto packed = effect_resources_->instances();
         const auto metrics = attachment().metrics();
-        std::unordered_set<std::uint32_t> visible;
+        std::unordered_set<std::uint64_t> visible;
         for (const auto& command : scene_->commands()) {
             if (command.kind != graphics::SceneDrawKind::rounded_effect || command.instance_count < 2 ||
                 std::uint64_t(command.first_instance) + command.instance_count > packed.size() ||
@@ -226,11 +226,12 @@ bool SdlSceneRenderer::prepare_shadow_group_coverage() {
             if (!std::ranges::all_of(effects, compatible)) {
                 continue;
             }
-            const auto cached = owner->shadow_groups.find(command.first_instance);
+            const auto key = shadow_group_key(command.first_instance, command.instance_count);
+            const auto cached = owner->shadow_groups.find(key);
             if (cached != owner->shadow_groups.end() && cached->second.metrics == metrics &&
                 cached->second.sources.size() == effects.size() &&
                 std::memcmp(cached->second.sources.data(), effects.data(), effects.size_bytes()) == 0) {
-                visible.insert(command.first_instance);
+                visible.insert(key);
                 continue;
             }
             std::vector<LockedShapeGeometry> shadows;
@@ -246,15 +247,15 @@ bool SdlSceneRenderer::prepare_shadow_group_coverage() {
             auto color = first.color;
             color[3] = 1;
             std::vector<RoundedEffectGpuInstance> sources(effects.begin(), effects.end());
-            auto& group = owner->shadow_groups[command.first_instance];
+            auto& group = owner->shadow_groups[key];
             if (!upload_coverage_draw(group.draw, *mask, metrics, color, 1)) {
                 release_coverage(group.draw);
-                owner->shadow_groups.erase(command.first_instance);
+                owner->shadow_groups.erase(key);
                 return false;
             }
             group.sources = std::move(sources);
             group.metrics = metrics;
-            visible.insert(command.first_instance);
+            visible.insert(key);
         }
         for (auto group = owner->shadow_groups.begin(); group != owner->shadow_groups.end();) {
             if (visible.contains(group->first)) {

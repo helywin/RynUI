@@ -798,8 +798,8 @@ void SdlSceneRenderer::release_resource(void* handle, ResourceKind kind) noexcep
             }
             owned->coverage.reset();
         }
-        for (auto& [first, group] : owned->shadow_groups) {
-            (void)first;
+        for (auto& [key, group] : owned->shadow_groups) {
+            (void)key;
             release_coverage(group.draw);
         }
         owned->shadow_groups.clear();
@@ -870,8 +870,8 @@ void SdlSceneRenderer::draw_rounded_effect(std::uint32_t first, std::uint32_t co
     }
     const auto* owned = resource(effect_resources_->buffer(), ResourceKind::effect);
     if (owned && !attachment().composition()) {
-        const auto group = owned->shadow_groups.find(first);
-        if (group != owned->shadow_groups.end() && group->second.sources.size() == count) {
+        const auto group = owned->shadow_groups.find(shadow_group_key(first, count));
+        if (group != owned->shadow_groups.end()) {
             draw_coverage(group->second.draw);
             return;
         }

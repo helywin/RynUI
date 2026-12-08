@@ -245,6 +245,10 @@ private:
         CoverageDraw draw;
     };
 
+    static constexpr std::uint64_t shadow_group_key(std::uint32_t first, std::uint32_t count) noexcept {
+        return (std::uint64_t{first} << 32) | count;
+    }
+
     struct Resource final {
         void* native{};
         GpuDeviceHandle device{};
@@ -253,7 +257,7 @@ private:
         std::uint32_t width{};
         std::uint32_t height{};
         std::unique_ptr<std::unordered_map<std::uint32_t, CoverageDraw>> coverage;
-        std::unordered_map<std::uint32_t, ShadowGroupCoverage> shadow_groups;
+        std::unordered_map<std::uint64_t, ShadowGroupCoverage> shadow_groups;
         void release() noexcept;
         ~Resource();
     };

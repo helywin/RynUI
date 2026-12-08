@@ -5,3 +5,4 @@
 - Windows 原生 Select 实采重新覆盖全部 10 个检查点。之前同一组三层阴影有 276 条已定位的像素记录，最大 RGB8 码差从 3 降到 0。普通系统字体入口通过 Button、Input、Select 共 3/3，完成 89 项检查和 46 次帧提交。
 - 正式 `windows-msvc-release` 的 `rynui.composition_d3d12_hidden` 通过 1/1。测试覆盖组内一张掩码、局部更新与恢复、不同颜色和显式绘制边界。逐条诊断回放沿用原始 Web 参考；完整新版配对由同机独立校准后执行。
 - WSL2 Linux、GCC 13.3、`linux-gcc-release`、Vulkan 软件渲染与私有 Wayland 的同组测试通过 1/1，用时 7.79 秒。独立控制分别核对带白色主体和仅有阴影时的整组与逐层掩码字节。校验目标按 Skia 构建选项接入所需定义和实现，支持未启用 Fontations 的构建。定向 Python 回归通过 219 项和 88 个子测试。
+- 审查发现同一起点的两条不同长度命令会共用一个缓存条目。D3D12 隐藏读回先复现其中一条退回逐层绘制，修复后两条均按各自完整范围合成。互换同色组顺序的物理读回逐字节一致。Windows 合成及 Effect Paint CTest 通过 2/2，WSL2 Linux 私有 Wayland/Vulkan 软件合成通过 1/1，普通系统字体入口通过 3/3。

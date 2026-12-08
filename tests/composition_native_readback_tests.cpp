@@ -396,6 +396,18 @@ void locked_shadow_uses_the_same_raster_at_visible_extents(const std::string& dr
         group.order.barrier();
     }
     require(group_read(3).pixels != initial.pixels, "draw barriers did not preserve separate shadow rounding");
+
+    group.order.clear();
+    group.order.append_command({SceneDrawKind::rounded_effect, 0, 2});
+    group.order.barrier();
+    group.order.append_command({SceneDrawKind::rounded_effect, 0, 3});
+    const auto reused = group_read(2);
+    require(reused.pixels != initial.pixels, "overlapping draw ranges did not apply both shadows");
+    group.order.clear();
+    group.order.append_command({SceneDrawKind::rounded_effect, 0, 3});
+    group.order.barrier();
+    group.order.append_command({SceneDrawKind::rounded_effect, 0, 2});
+    require(group_read(2).pixels == reused.pixels, "shared instances used a stale mask for another draw range");
 }
 #endif
 
