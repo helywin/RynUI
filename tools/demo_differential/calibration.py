@@ -1509,10 +1509,12 @@ def control_icon_outlines(cell,actual,priors,dpr):
 
 
 def rounded_distance(x,y,rect,radius):
-    radius=min(radius,rect['width']/2,rect['height']/2)
-    qx=abs(x-rect['x']-rect['width']/2)-rect['width']/2+radius
-    qy=abs(y-rect['y']-rect['height']/2)-rect['height']/2+radius
-    return math.hypot(max(qx,0),max(qy,0))+min(max(qx,qy),0)-radius
+    half_width,half_height=rect['width']/2,rect['height']/2
+    radius=min(radius,half_width,half_height)
+    qx=abs(x-rect['x']-half_width)-half_width+radius
+    qy=abs(y-rect['y']-half_height)-half_height+radius
+    distance=math.hypot(qx,qy) if qx>0 and qy>0 else max(qx,qy)
+    return distance-radius
 
 
 def gaussian_rounded_shadow(x,y,rect,shadow,radius):

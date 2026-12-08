@@ -384,9 +384,10 @@ def _contains(bounds,point):
 
 
 def _pixel_aperture_overlaps(bounds,point,dpr):
-    return all(coordinate+.5>low and coordinate-.5<high for coordinate,low,high in (
-        (point[0]*dpr,bounds['x']*dpr,(bounds['x']+bounds['width'])*dpr),
-        (point[1]*dpr,bounds['y']*dpr,(bounds['y']+bounds['height'])*dpr)))
+    x,y=point[0]*dpr,point[1]*dpr
+    left,top=bounds['x'],bounds['y']
+    return (x+.5>left*dpr and x-.5<(left+bounds['width'])*dpr and
+            y+.5>top*dpr and y-.5<(top+bounds['height'])*dpr)
 
 
 def _glyph_aperture(row, box, dpr):
@@ -1154,6 +1155,12 @@ def _web_paint_inventory(checkpoint,origin,dpr):
 
 def _composite_point(layers,coverages):
     """One finite source-over stack; actual opacity groups close exactly once."""
+    if not layers:
+        return (1.,)*3
+    if len(layers)==1 and coverages and coverages[0]==1:
+        layer=layers[0]
+        if layer['alpha']==layer['opacity']==1 and not layer['groups']:
+            return tuple(layer['color'])
     materials=tuple((tuple(row['color']),row['alpha'],row['opacity'],tuple(tuple(group) for group in row['groups']))
                     for row in layers)
     return _composite_materials(materials,tuple(coverages))
@@ -1736,11 +1743,14 @@ def _d3d12_ordered_shadow_codes(codes, sources, index):
 
 
 def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors, *, svg_palette=None):
+    web_active,native_active = (side['active'] for side in sides)
+    if not web_active or not native_active:
+        return None
+    ordered = web_active[-1].get('d3d12_ordered_shadow_sources')
+    if ordered is None or native_active[-1].get('d3d12_ordered_shadow_sources') is not ordered:
+        return None
     suffixes = [_d3d12_shadow_suffix(side['active'],side['variable'],x,y) for side in sides]
     if not all(suffixes) or suffixes[0][1] is not suffixes[1][1]:
-        return None
-    ordered = sides[0]['active'][-1].get('d3d12_ordered_shadow_sources')
-    if ordered is None or sides[1]['active'][-1].get('d3d12_ordered_shadow_sources') is not ordered:
         return None
     read_web,read_sources,width,height,shift = ordered
     px,py = x-shift[0],y-shift[1]
@@ -4080,7 +4090,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         if web_paints and web_paints[-1]['kind']=='border-side':
             if (core:=_observed_opaque_border_core(sides,(a,b))) is not None:
                 border_cores.setdefault(core,[]).append(index)
-        tinted=_tinted_raster_ink_codes(sides,glyph_priors,point,dpr,tinted_text_rasterizer)
+        tinted=(_tinted_raster_ink_codes(sides,glyph_priors,point,dpr,tinted_text_rasterizer)
+                if len(web_paints)>=2 and web_paints[-1]['kind']=='glyph' else None)
         if tinted is None and (software_vulkan_rgb8 and dpr == 1 or chip_palette is not None):
             tinted = _chip_backing_svg_codes(sides, x, y, d3d12_palette=chip_palette)
         if tinted is not None:
@@ -4148,7 +4159,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             encoded=verified_blend(blend_pixels,x,y,dpr,sides,(a,b))
         if encoded is None and inline_svg and a!=b and _inline_svg_codes(sides,inline_svg,svg_palette,x,y)==(a,b):
             encoded=a
-        if encoded is None and d3d12_opacity_ink:
+        if encoded is None and d3d12_opacity_ink and a!=b:
             encoded=_encoded_d3d12_opacity_ink(sides,(a,b),x,y,shape_witnesses.d3d12_opacity_palette,dpr=dpr)
         if encoded is None:
             encoded=_encoded_white_popup(sides,(a,b),x,y,blend_pixels)
