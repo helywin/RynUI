@@ -1925,9 +1925,11 @@ def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors, *, svg_
             # The measured Chromium source takes precedence when its clip and phase bind.
             web_matte,native_matte = (rgb[0] for rgb in ink)
             owner = prefixes[1]['active'][-1]['identity']
-        elif (ink := _d3d12_svg_shadow_mattes(prefixes,shadow,x,y,dpr,svg_palette,clear_prefix=clear_prefix)) is not None:
+        elif (ink := _d3d12_svg_shadow_mattes(prefixes,shadow,x,y,dpr,svg_palette,clear_prefix=clear_prefix,
+                                             inline_controls=(priors or {}).get('inline_svg_controls'))) is not None:
             web_matte,native_matte = ink
-            owner = prefixes[1]['active'][-1]['identity']
+            if ink != (255, 255):
+                owner = prefixes[1]['active'][-1]['identity']
         else:
             mattes = _d3d12_overlapping_glyph_mattes(prefixes,priors,x,y,dpr)
             if mattes is None:
@@ -3372,7 +3374,17 @@ def _white_backing_svg_codes(sides, x, y):
     return (255-browser_source,)*3, (255-_vulkan_svg_alpha_code(coverage,native_alpha),)*3
 
 
-def _d3d12_svg_shadow_mattes(sides, shadow, x, y, dpr, read_palette, *, clear_prefix):
+def _svg_before_shadow(shadow, web, backing, x, y, dpr):
+    members = shadow.get('d3d12_shadow_svg_prefix', {})
+    member = members.get(web['source']['backend_node_id'])
+    if member is None:
+        return False
+    owner, alpha, viewport = member
+    return (owner == backing['source']['backend_node_id'] and alpha == math.floor(web['alpha']*255+.5)
+            and _covers_pixel(viewport,x,y,dpr))
+
+
+def _d3d12_svg_shadow_mattes(sides, shadow, x, y, dpr, read_palette, *, clear_prefix, inline_controls=None):
     from .glyph_witness import black_a8_ink
 
     if read_palette is None or not (clear_prefix or shadow.get('d3d12_shadow_svg_prefix')):
@@ -3380,6 +3392,14 @@ def _d3d12_svg_shadow_mattes(sides, shadow, x, y, dpr, read_palette, *, clear_pr
     if not _opaque_white_svg_backing(sides) or any(
             not opaque_pixel_fill(side['active'][-2], side['coverages'][-2], x, y, dpr, rounded_core=True)
             for side in sides):
+        if not clear_prefix and inline_controls and _blank_svg_on_white(sides,x,y,dpr):
+            backing, svg = sides[0]['active'][-2:]
+            # A transparent texel leaves no active native glyph row. Keep its
+            # paired source for the independent Chromium control lookup.
+            bound = svg.get('bound_native_svg')
+            if (bound is not None and _svg_before_shadow(shadow,svg,backing,x,y,dpr) and
+                    _inline_svg_sample(svg,bound,inline_controls,x,y)==(255,0)):
+                return 255,255
         return None
     web, native = (side['active'][-1] for side in sides)
     if not web.get('formal_svg') or any(row['opacity'] != 1 or
@@ -3388,14 +3408,8 @@ def _d3d12_svg_shadow_mattes(sides, shadow, x, y, dpr, read_palette, *, clear_pr
     coverage = _paired_svg_coverage(web, native, x, y)
     if coverage is None:
         return None
-    if not clear_prefix:
-        member = shadow.get('d3d12_shadow_svg_prefix', {}).get(web['source']['backend_node_id'])
-        if member is None:
-            return None
-        backing, alpha, viewport = member
-        if (backing != sides[0]['active'][-2]['source']['backend_node_id'] or
-                alpha != math.floor(web['alpha'] * 255 + .5) or not _covers_pixel(viewport, x, y, dpr)):
-            return None
+    if not clear_prefix and not _svg_before_shadow(shadow,web,sides[0]['active'][-2],x,y,dpr):
+        return None
     return 255 - black_a8_ink(coverage, web['alpha']), read_palette(native['alpha'])[coverage]
 
 
@@ -3439,10 +3453,9 @@ def _read_inline_svg_control(row, image_module):
     return key, (colors[::3], width, height, aperture_origin)
 
 
-def _inline_svg_codes(sides, controls, read_palette, x, y):
-    if not controls or read_palette is None or not _opaque_white_svg_backing(sides):
+def _inline_svg_sample(web, native, controls, x, y):
+    if not controls:
         return None
-    web, native = (side['active'][-1] for side in sides)
     shape = native.get('native_glyph_mask')
     node = web.get('source',{})
     surface = node.get('isolated_svg_surface')
@@ -3477,8 +3490,18 @@ def _inline_svg_codes(sides, controls, read_palette, x, y):
     if (not 0 <= dx < mask.width or not 0 <= dy < mask.height or
             dx + shift_x >= width or dy + shift_y >= height):
         return None
-    web_value = shading[(dy + shift_y) * width + dx + shift_x]
-    native_value = read_palette(native['alpha'])[mask.at(dx,dy)]
+    return shading[(dy + shift_y)*width + dx + shift_x], mask.at(dx,dy)
+
+
+def _inline_svg_codes(sides, controls, read_palette, x, y):
+    if read_palette is None or not _opaque_white_svg_backing(sides):
+        return None
+    web, native = (side['active'][-1] for side in sides)
+    sample = _inline_svg_sample(web,native,controls,x,y)
+    if sample is None:
+        return None
+    web_value, coverage = sample
+    native_value = read_palette(native['alpha'])[coverage]
     return (web_value,)*3,(native_value,)*3
 
 
@@ -3537,6 +3560,22 @@ def _encoded_shadow_over_root_glyph(sides, observed, x, y):
     return _witnessed_shadowed_ink(prefixes, encode, expected, observed)
 
 
+def _blank_svg_on_white(sides, x, y, dpr):
+    web, native = sides
+    if (len(web['active'])<2 or web['variable']!=[len(web['active'])-1] or
+            not native['active'] or native['variable']):
+        return False
+    path = web['active'][-1]
+    outline,support = path.get('web_svg_outline'),path.get('web_svg_support')
+    if (outline is None or support is None or outline[1:]!=support[1:] or
+            any(not _covers_pixel(clip,x,y,dpr) for clip in path['clips']) or
+            any(mask.at(x-left,y-top) for mask,left,top in (outline,support))):
+        return False
+    return all(side['active'][index]['color']==(1,)*3 and opaque_pixel_fill(
+        side['active'][index],side['coverages'][index],x,y,dpr,rounded_core=True)
+               for side,index in ((web,-2),(native,-1)))
+
+
 def _encoded_shadow_over_svg(sides, observed, x, y):
     rows = sides[0]['active']
     if not rows or not rows[-1].get('bound_shadow_pair') or not any(row.get('web_svg_outline') for row in rows):
@@ -3553,21 +3592,8 @@ def _encoded_shadow_over_svg(sides, observed, x, y):
     if ink is not None:
         return _witnessed_shadowed_ink(prefixes, encode, encode(ink), observed)
 
-    web,native = prefixes
-    if len(web['active'])<2 or web['variable']!=[len(web['active'])-1] or native['variable']:
+    if not _blank_svg_on_white(prefixes,x,y,1):
         return None
-    path = web['active'][-1]
-    outline,support = path.get('web_svg_outline'),path.get('web_svg_support')
-    if (outline is None or support is None or outline[1:]!=support[1:] or
-            any(not _covers_pixel(clip,x,y) for clip in path['clips'])):
-        return None
-    if any(mask.at(x-left,y-top) for mask,left,top in (outline,support)):
-        return None
-    for prefix,index in ((web,-2),(native,-1)):
-        backing = prefix['active'][index]
-        if backing['color']!=(1,)*3 or not opaque_pixel_fill(
-                backing,prefix['coverages'][index],x,y,1,rounded_core=True):
-            return None
     # The browser's conservative vector guard can extend into a jointly
     # clear mask pixel. The whole shadow over white must still replay exactly.
     white = (255,)*3
@@ -3773,7 +3799,7 @@ def _bind_stationary_svg_support(web_layers, native_layers, nodes, dpr):
         _, x, y = mask
         em = source['font']['logical_pixel_size'] * dpr
         viewport = (x + source['phase'] / 4, y + source['phase_y'] / 4, em, em)
-        candidates[signature, viewport] = mask
+        candidates[signature, viewport] = row
     for row in web_layers:
         if not row.get('formal_svg') or not (viewport := row.get('svg_viewport')):
             continue
@@ -3791,8 +3817,9 @@ def _bind_stationary_svg_support(web_layers, native_layers, nodes, dpr):
         if draw is not None:
             viewport, inline_clip_source = draw
         physical = tuple(viewport[name] * dpr for name in ('x', 'y', 'width', 'height'))
-        if (support := candidates.get((signature, physical))) is not None:
-            row['web_svg_support'] = support
+        if (native := candidates.get((signature, physical))) is not None:
+            row['web_svg_support'] = native['native_glyph_mask']
+            row['bound_native_svg'] = native
             if draw is not None:
                 row['verified_svg_paint_viewport'] = True
                 if inline_clip_source is not None:

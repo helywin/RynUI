@@ -1695,6 +1695,46 @@ class LayeredTests(unittest.TestCase):
         native['clips'] = [box(.2, 0, 2, 2)]
         self.assertIsNone(witness(sides, same_layer, 0, 0, 1.5, None, svg_palette=palette))
 
+    def test_ordered_shadow_requires_independent_blank_svg_before_using_white_backing(self):
+        from demo_differential.comparison import _witnessed_d3d12_ordered_shadows
+
+        transmission = bytes((247,247,247,255))
+        group = (3,(b'\x08',1,1,(0,0)),lambda backdrop:(transmission,1,1,(0,0)))
+        ordered = (lambda:(b'\x07',b'\x00',b'\x02'),lambda:(transmission,),1,1,(0,0))
+        viewport = box(0,0,2,2)
+        shadow = dict(d3d12_shadow_backdrop=group,d3d12_ordered_shadow_sources=ordered,
+                      d3d12_shadow_domain=(b'\x01',1,1,(0,0)),d3d12_shadow_svg_prefix={7:(5,64,viewport)})
+        white = dict(kind='fill',color=(1,)*3,alpha=1,opacity=1,groups=[],clips=[],bounds=viewport,radii=0,
+                     source={'backend_node_id':5})
+        mask = GlyphWitness(0,0,1,1,b'\x00'),0,0
+        atlas = dict(glyph_id=9,font={'logical_pixel_size':12},display_scale=1.5,
+                     phase=0,phase_y=0,svg_layout_snap=False)
+        glyph = dict(kind='glyph',color=(0,)*3,alpha=.25,opacity=1,groups=[],clips=[viewport])
+        native = dict(glyph,native_glyph_mask=mask,glyph_source=(None,{'atlas_source':atlas}))
+        web = dict(glyph,formal_svg=True,source={'backend_node_id':7},web_svg_outline=mask,
+                   web_svg_support=mask,bound_native_svg=native)
+        sides = [dict(active=[white,web,shadow,shadow,shadow],variable=[1,2,3,4],coverages=[1,0,.5,.5,.5]),
+                 dict(active=[white,shadow,shadow,shadow],variable=[1,2,3],coverages=[1,.5,.5,.5])]
+        key = 9,18,(0,0),struct.pack('<f',.25)
+        controls = {key:(b'\xff',1,1,(0,0))}
+        priors = {'inline_svg_controls':controls}
+        observed = (246,)*3,(247,)*3
+
+        def replay(actual=observed):
+            return _witnessed_d3d12_ordered_shadows(sides,actual,0,0,1.5,priors,svg_palette=lambda opacity: None)
+
+        self.assertEqual(replay(),(observed[0],None))
+        self.assertIsNone(replay(((245,)*3,observed[1])))
+        self.assertIsNone(replay((observed[0],(248,)*3)))
+        controls[key] = (b'\xf8',1,1,(0,0))
+        self.assertIsNone(replay())
+        controls[key] = (b'\xff',1,1,(0,0))
+        web['web_svg_outline'] = GlyphWitness(0,0,1,1,b'\x01'),0,0
+        self.assertIsNone(replay())
+        web['web_svg_outline'] = mask
+        shadow['d3d12_shadow_svg_prefix'][7] = (5,64,box(.2,0,2,2))
+        self.assertIsNone(replay())
+
     def test_shadow_over_leading_text_requires_the_submitted_text_node_and_baseline(self):
         from demo_differential.comparison import _encoded_shadow_over_leading_text
         from demo_differential.glyph_witness import encoded_coverage
