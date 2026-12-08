@@ -263,6 +263,8 @@ provenance 包括 source HEAD、working diff hash、相关 source/generated/lock
 
 自动分类优先输出观察事实：geometry→layout，text/font/ink→typography，effective Token→token，状态差→state，缺分发/命中→input，callback/value order→logic，retired/deadline→lifecycle，像素残差→visual；前置来源/环境失败单列。可同时有多类，关联 component source/Theme token/renderer 文件仅为 `suspected_owner`，未经实证不能写确定根因。
 
+比较产物按分块保留各类别及触发条件的全量计数，并记录保留用于定位的失败样例数。样例限额只约束报告体积，修复前后的变化按同一参考、检查点、分块和计数口径衡量。
+
 report 保存首次分歧 step、最小失败 ROI 和上下文、两侧 observed/expected、阈值、原始 trace与归一化 trace、声明的 repro argv；`replay --failure ... --affected` 固定旧 case/参考/profile，检测新二进制/adapter/source，自动选择失败集加依赖闭包并生成全新 run。若 fixture/oracle 本身被改，标为测试定义迁移，必须连同旧合同回归与 meta tests，不能伪称同条件修复成功。
 
 从首次分歧比较两端实际输入、布局与字体、绘制几何与提交顺序、读回编码及回执，定位最早能被独立正负例证实的环节。将同一根因在不同分块、检查点和组件中的诊断合在一个修复批次。框架问题在已有的布局、字形、场景、renderer 或输入机制内修复，遵守公开 Props、Theme、Component Token 与平台合同。组件局部改动需要能证明原因属于该组件自己的合同。

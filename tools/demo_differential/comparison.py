@@ -3602,9 +3602,11 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         raise RunError(4,'capture-coverage','full paint support/shadow/outline/popup plus guard is not captured; required relative support '+str(scope)) from error
     failures=_formal_paint_gates(native,web,native_stack,origins,box,dpr)
     failures.extend(_hard_paint_gates(native_layers,web_layers,declaration['step']))
+    failure_counts=Counter((row['category'],row['message']) for row in failures)
     measurements=[];counts={k:0 for k in ('flat','edge','glyph','shadow','joint','guard')}
     verified_shadow_encoding_pixels=0
     def fail(category,message,**data):
+        failure_counts[category,message]+=1
         if len(failures)<64:
             # Numeric loops use tuples for physical coordinates and source sets.
             # The strict report wire format represents both as JSON arrays.
@@ -4111,6 +4113,9 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     measurements.append(dict(target=sample,category='paint-strata',box=box,size=size,classified_pixels=size[0]*size[1],counts=counts,
                              maximum_joint_error=max_joint,maximum_flat_delta_e00=max_color,
                              verified_shadow_encoding_pixels=verified_shadow_encoding_pixels,
+                             retained_failure_examples=len(failures),
+                             failure_counts=[dict(category=category,message=message,count=count)
+                                             for (category,message),count in sorted(failure_counts.items())],
                              native_snapshot=native_stack.get('snapshot_digest'),web_snapshot=web_stack.get('snapshot_digest')))
     measurements.append(dict(target=sample,category='raw-byte-diagnostic',metrics=raster_metrics(*crops,size,(255,255,255,255))))
     return failures,measurements

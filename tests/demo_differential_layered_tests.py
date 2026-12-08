@@ -1951,6 +1951,18 @@ class LayeredTests(unittest.TestCase):
         self.assertTrue(any(f['category']=='visual' for f in failures))
         self.assertGreater(next(m for m in measurements if m['category']=='paint-strata')['classified_pixels'],40*30)
 
+    def test_paint_failure_counts_include_pixels_after_the_example_limit(self):
+        values = synthetic()
+        _, dimensions = values[4][1]
+        values[4][1] = (bytes((64, 64, 64, 255)) * math.prod(dimensions), dimensions)
+        failures, measurements = _layered_context(*values)
+        strata = next(row for row in measurements if row['category'] == 'paint-strata')
+        self.assertEqual(strata['retained_failure_examples'], len(failures))
+        self.assertEqual(len(failures), 64)
+        total = sum(row['count'] for row in strata['failure_counts'])
+        self.assertGreaterEqual(total, strata['classified_pixels'])
+        self.assertTrue(all(row['category'] == 'visual' for row in strata['failure_counts']))
+
     def test_preserved_control_border_cannot_supply_two_missing_glyphs(self):
         values=synthetic()
         for side in (values[2],values[3]):
