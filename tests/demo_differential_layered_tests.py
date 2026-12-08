@@ -17,7 +17,7 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
                                           _web_paint_inventory,_hard_shadow_box_domain,_paint_endpoints,_status_input_caret,
                                           _web_glyph_support,_witnessed_glyph_rounding,_tinted_raster_ink_codes,_shadow_tail,_text_advance_error,
                                           _matches_soft_shadow_rgb,_empty_select_compositor_caret,_rtl_editor_caret,_hard_paint_gates,
-                                          _clip_intersection,_tiled_target_clips,_glyph_in_sampled_region,
+                                          _clip_intersection,_is_window_paint,_tiled_target_clips,_glyph_in_sampled_region,
                                           _glyph_fully_occluded,_sampled_glyph_ink_occluded,
                                           _witnessed_black_glyph_over_tint,_opaque_fill_encoding,_flat_opacity_fill,
                                           _opacity_fill_under_svg_guard,_white_ink_opacity_rgb8,_glyph_witness_endpoints,
@@ -439,6 +439,20 @@ class LayeredTests(unittest.TestCase):
         self.assertTrue(_hard_paint_gates([native],[white,dict(border,alpha=.5)],'actual'))
         self.assertTrue(_hard_paint_gates([dict(native,bounds=box(10.5,10.5,38,29))],[white,border],'actual'))
         self.assertTrue(_hard_paint_gates([dict(native,radii=4.5)],[white,border],'actual'))
+
+    def test_tiled_window_paint_uses_observed_source_ancestry(self):
+        sample = 10
+        root = dict(side='web', source=dict(backend_node_id=sample, ancestry=[sample, 2]))
+        inline = dict(side='web', source=dict(backend_node_id=11, ancestry=[11, sample, 2],
+                                              owner_targets=['inline.popup']))
+        portal = dict(side='web', source=dict(backend_node_id=12, ancestry=[12, 7, 2],
+                                              owner_targets=['external.menu']))
+        self.assertFalse(_is_window_paint(root, sample))
+        self.assertFalse(_is_window_paint(inline, sample))
+        self.assertTrue(_is_window_paint(portal, sample))
+        for window_layer in (False, True):
+            self.assertEqual(_is_window_paint(dict(side='native', source=dict(window_layer=window_layer)), sample),
+                             window_layer)
 
     def test_tiled_checkpoint_compares_clip_inside_both_actual_cameras(self):
         origins=(box(10,30,300,1000),box(40,-10,300,1000))

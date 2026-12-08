@@ -4250,11 +4250,11 @@ def _context_tile_pairs(native,web,sides,context,directories,image_module,color,
     return [(*frames[index],region) for index,region in slices]
 
 
-def _is_window_paint(row):
-    source=row['source']
-    if row['side']=='native':
+def _is_window_paint(row, web_sample_root):
+    source = row['source']
+    if row['side'] == 'native':
         return source.get('window_layer') is True
-    return any(name.endswith('.popup') for name in source.get('owner_targets',[]))
+    return source['backend_node_id'] != web_sample_root and web_sample_root not in source['ancestry']
 
 
 def compare(case, native, web, directories, profile, image_module, *, profile_proof=None):
@@ -4315,11 +4315,15 @@ def compare(case, native, web, directories, profile, image_module, *, profile_pr
             # Document tiles have a document clip. A window-layer popup can
             # paint beyond that clip and moves with its trigger during a sweep.
             # Its complete paint and guard therefore come from the primary pair.
-            web_rows,_=_web_paint_inventory(w,origins[0],dpr)
+            web_rows, web_stack = _web_paint_inventory(w, origins[0], dpr)
             native_rows,_=_native_paint_inventory(n,origins[1],dpr)
+            roots = [node['backend_node_id'] for node in web_stack['roots'] if node['identity'] == context['target']]
+            if len(roots) != 1 or type(roots[0]) is not int or roots[0] <= 0:
+                raise RunError(4, 'capture-coverage', 'tiled Web context lacks its actual sample paint root')
+            web_sample_root = roots[0]
             overlay=[]
             for row in (*web_rows,*native_rows):
-                if _is_window_paint(row):
+                if _is_window_paint(row, web_sample_root):
                     overlay.append(_support(row))
                 else:
                     required=union(required,_support(row))

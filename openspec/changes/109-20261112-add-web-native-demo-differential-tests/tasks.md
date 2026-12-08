@@ -49,7 +49,7 @@
 
 对布局、字形及渲染合成的共享修复，通过不同受影响组件的正常入口验证。有真实独立对照的栅格差异按实测来源及环境判定，未证明的差异保留失败。组件特有配置继续由公开 Props、Theme 或 Component Token 表达。
 
-- [ ] 6.1 完成布局/spacing/alignment/clip/overflow、长样例 tiles 覆盖和 window-layer popup ROI；通过缺 tile、错误裁图、自报过小 bounds、边缘外漏与错误刚性原点的正负控制，禁止图像缩放配准。
+- [x] 6.1 完成布局/spacing/alignment/clip/overflow、长样例 tiles 覆盖和 window-layer popup ROI；通过缺 tile、错误裁图、自报过小 bounds、边缘外漏与错误刚性原点的正负控制，禁止图像缩放配准。见 [窗口层归属与分块回放](evidence/288-observed-window-layer-ownership.md)。
 - [ ] 6.2 完成实际文本/font face/run/line/baseline、Icon identity 与局部墨迹/轮廓比较；用 Latin/CJK/bidi/ligature/选区确定性输入测试检出缺字、错字体、裁字和图标实际漏绘，不能只检查 metadata。
 - [ ] 6.3 完成平坦颜色/边框/圆角/gradient/阴影/alpha 分层指标及显式 SDR/channel/color profile；用双背景透明校准、错通道/色域/硬断点/重复 alpha 负例验证，不能用 SSIM 或全图均值单独通过。
 - [ ] 6.4 实现 pinned-font 与 system-font profile、font hash/face/fallback 检查；测试缺字/意外 fallback/系统字体错配失败，保留旧 page acceptance 的 system_fonts 合同与普通 Gallery 默认字体行为。
