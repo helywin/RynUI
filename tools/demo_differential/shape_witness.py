@@ -1,6 +1,7 @@
 """Source-only physical samples for locked rounded fills and borders."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import math
 import struct
@@ -248,6 +249,33 @@ def _shadow_prefix_text_members(source, clips):
                 member['command']!=5+4*index or type(member['alpha']) is not int or not 0<member['alpha']<=255):
             raise ProtocolError('invalid Chromium shadow prefix text command')
     return tuple(zip(clips,members,strict=True))
+
+
+def _shadow_clear_corner_mask(source, dpr):
+    receipt = source.get('clear_corner_prefix')
+    if receipt is None:
+        return None
+    logical_radius = source.get('radius')
+    command = source.get('clip_command')
+    if type(logical_radius) not in (int,float) or type(command) is not int:
+        raise ProtocolError('Chromium clear corner prefix lacks its caster source')
+    radius = logical_radius*dpr
+    if not 1<=radius<=32 or radius!=int(radius):
+        raise ProtocolError('Chromium clear corner prefix has a different physical radius')
+    count = 4*int(radius)**2
+    if (not isinstance(receipt,dict) or receipt.get('source')!='Chromium LayerTree.replaySnapshot' or
+            type(receipt.get('before_command')) is not int or receipt['before_command']!=command-1 or
+            receipt.get('scale')!=2*dpr or type(receipt.get('radius_px')) is not int or receipt['radius_px']!=radius or
+            not isinstance(encoded:=receipt.get('mask'),str) or len(encoded)!=4*((count+2)//3)):
+        raise ProtocolError('Chromium clear corner prefix does not bind the shadow commands')
+    try:
+        mask = base64.b64decode(encoded,validate=True)
+    except ValueError as error:
+        raise ProtocolError('invalid Chromium clear corner prefix bytes') from error
+    if (len(mask)!=count or set(mask)-{0,1} or not any(mask) or
+            hashlib.sha256(mask).hexdigest()!=receipt.get('sha256')):
+        raise ProtocolError('invalid Chromium clear corner prefix mask')
+    return mask
 
 
 def _white_popup_fill(shadows, layers, *, web, sample=None):
@@ -569,6 +597,8 @@ class ShapeWitnesses:
             surface = (len(native)+1,web_surface,native_surface,physical,round(radius*dpr),clear_bottom,code_limit)
             for row in (*web,web_fill,*native,native_fill):
                 row['d3d12_popup_surface'] = surface
+            if clear_corner := _shadow_clear_corner_mask(source,dpr):
+                web_fill['d3d12_clear_corner_prefix'] = clear_corner
 
         web_planes = None
 

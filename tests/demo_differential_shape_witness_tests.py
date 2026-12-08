@@ -1382,6 +1382,7 @@ class RoundedBlendWitnessTests(unittest.TestCase):
 
     def test_d3d12_popup_corner_requires_both_independent_caster_readbacks(self):
         from demo_differential.comparison import _encoded_d3d12_popup_corner
+        from demo_differential.shape_witness import _shadow_clear_corner_mask
 
         origin = (3,4)
         browser = bytes([5]),1,1,origin
@@ -1401,6 +1402,23 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         self.assertIsNone(_encoded_d3d12_popup_corner(sides,(observed[0],(255,)*3),*origin))
         native = normal
         self.assertIsNone(_encoded_d3d12_popup_corner(sides,observed,6,4))
+        unknown_prefix = (*group[:-2],None,group[-1])
+        shadow['d3d12_popup_surface'] = fill['d3d12_popup_surface'] = unknown_prefix
+        self.assertIsNone(_encoded_d3d12_popup_corner(sides,observed,*origin))
+        mask = bytearray(4*6**2)
+        mask[4*6+3] = 1
+        space = dict(source='Chromium LayerTree.replaySnapshot',before_command=11,scale=3,radius_px=6,
+                     mask=base64.b64encode(mask).decode('ascii'),sha256=hashlib.sha256(mask).hexdigest())
+        source = dict(radius=4,clip_command=12,clear_corner_prefix=space)
+        fill['d3d12_clear_corner_prefix'] = _shadow_clear_corner_mask(source,1.5)
+        self.assertEqual(_encoded_d3d12_popup_corner(sides,observed,*origin),observed[0])
+        self.assertIsNone(_encoded_d3d12_popup_corner(sides,((255,)*3,observed[1]),*origin))
+        self.assertIsNone(_encoded_d3d12_popup_corner(sides,observed,24,4))
+        space['before_command'] = 10
+        with self.assertRaises(ProtocolError):
+            _shadow_clear_corner_mask(source,1.5)
+        del fill['d3d12_clear_corner_prefix']
+        shadow['d3d12_popup_surface'] = fill['d3d12_popup_surface'] = group
         sides[0]['active'][0] = dict(white,color=(0,)*3,alpha=.06)
         self.assertIsNone(_encoded_d3d12_popup_corner(sides,observed,*origin))
 

@@ -1305,6 +1305,57 @@ function opaquePopupOptionPaint(log,layer,popup,witness,nodes,dpr) {
     tint_command:white+7,ink_command:white+10,option_bounds:optionBounds,text_clip:textBounds};
 }
 
+async function clearShadowCorners(cdp,log,layer,bounds,witness,dpr) {
+  const scale=2*dpr;
+  const [left,top,span,lines,radius]=[bounds.x,bounds.y,bounds.width,bounds.height,witness.radius]
+    .map(value=>value*dpr);
+  const [originX,originY,width,height]=[layer.transform[12],layer.transform[13],layer.width,layer.height]
+    .map(value=>value*scale);
+  if (!witness.white_fill_command || layer.width>768 || layer.height>384 || radius<1 || radius>32 ||
+      2*radius>Math.min(span,lines) ||
+      ![left,top,span,lines,radius,originX,originY,width,height].every(Number.isInteger)) return null;
+  const size=2*radius+2;
+  const corners=[[0,0],[span-radius,0],[0,lines-radius],[span-radius,lines-radius]];
+  const crops=corners.map(([x,y])=>({x:2*(left+x)-originX-1,y:2*(top+y)-originY-1,width:size,height:size}));
+  if (crops.some(crop=>crop.x<0 || crop.y<0 || crop.x+size>width || crop.y+size>height)) return null;
+  const before=witness.clip_command-1;
+  const {snapshotId}=await cdp.send('LayerTree.makeSnapshot',{layerId:layer.layerId});
+  try {
+    const {commandLog}=await cdp.send('LayerTree.snapshotCommandLog',{snapshotId});
+    if (JSON.stringify(commandLog.slice(0,before+2))!==JSON.stringify(log.slice(0,before+2))) return null;
+    const {dataURL}=await cdp.send('LayerTree.replaySnapshot',{snapshotId,scale,toStep:before});
+    const prefix='data:image/png;base64,';
+    if (typeof dataURL!=='string' || !dataURL.startsWith(prefix) || dataURL.length>1048576) return null;
+    const image={png:dataURL.slice(prefix.length),width,height,opaque:false};
+    const sample=await cdp.send('Runtime.evaluate',{
+      expression:`Promise.all(${JSON.stringify(crops)}.map(crop=>(
+        ${snapshotColorBytes.toString()})({...(${JSON.stringify(image)}),crop})))`,
+      awaitPromise:true,returnByValue:true});
+    const encoded=sample.result?.value;
+    if (sample.exceptionDetails || !Array.isArray(encoded) || encoded.length!==corners.length ||
+        encoded.some(value=>typeof value!=='string')) return null;
+    const mask=Buffer.alloc(corners.length*radius*radius);
+    for (let corner=0;corner<corners.length;++corner) {
+      const bytes=Buffer.from(encoded[corner],'base64');
+      if (bytes.length!==4*size*size) return null;
+      for (let y=0;y<radius;++y) for (let x=0;x<radius;++x) {
+        // A physical pixel covers two samples per dimension at this scale.
+        // Also require the adjacent samples to be clear on all sides.
+        let empty=true;
+        for (let dy=0;dy<4;++dy) for (let dx=0;dx<4;++dx) {
+          if (bytes[4*((2*y+dy)*size+2*x+dx)+3]!==0) empty=false;
+        }
+        mask[(corner*radius+y)*radius+x]=Number(empty);
+      }
+    }
+    if (!mask.some(Boolean)) return null;
+    return {source:'Chromium LayerTree.replaySnapshot',before_command:before,scale,radius_px:radius,
+      mask:mask.toString('base64'),sha256:crypto.createHash('sha256').update(mask).digest('hex')};
+  } finally {
+    await cdp.send('LayerTree.releaseSnapshot',{snapshotId});
+  }
+}
+
 async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLayer, nodes, dpr) {
   const bounds=node.actual.bounds;
   const matrix=[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
@@ -1326,12 +1377,14 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLaye
       const opaqueText=dpr===1 && !text && !separate?await opaqueLeadingShadowText(cdp,log,layer,node,nodes,witness):null;
       const option=(dpr===1 || dpr===1.5)?opaquePopupOptionPaint(log,layer,node,witness,nodes,dpr):null;
       const prefix=dpr===1.5?clippedShadowPrefix(log,layer,witness.clip_command,node,nodes):null;
+      const clearCorners=dpr===1.5 && !prefix?await clearShadowCorners(cdp,log,layer,bounds,witness,dpr):null;
       const outlines=dpr===1.5 && !prefix?await shadowOutlinePrefixMembers(cdp,log,layer,witness,nodes,dpr):[];
       const svgs=shadowSvgPrefixMembers(log,layer,witness,nodes,outlines);
       matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,bounds,...witness,
         ...(text?{leading_text:text}:separate?{separate_text:separate,parent_layer_id:layer.parentLayerId}:{}),
         ...(opaqueText?{opaque_leading_text:opaqueText}:{}),
         ...(option?{opaque_option_ink:option}:{}),
+        ...(clearCorners?{clear_corner_prefix:clearCorners}:{}),
         ...(outlines.length?{outline_prefix_members:outlines}:{}),
         ...(svgs.length?{svg_prefix_members:svgs}:{}),
         ...(prefix??{})});

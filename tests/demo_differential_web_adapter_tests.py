@@ -983,6 +983,13 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
             delivery_layers = json.loads((output/ref['path']).read_bytes())['paint_stack']['layers']
             shadow = next(layer['isolated_shadow_group'] for layer in delivery_layers
                           if 'gallery.select.async.popup' in layer['owner_targets'] and layer.get('isolated_shadow_group'))
+            prefix = shadow['clear_corner_prefix']
+            mask = base64.b64decode(prefix['mask'],validate=True)
+            self.assertEqual(prefix['before_command'],shadow['clip_command']-1)
+            self.assertEqual(prefix['scale'],2*stack['viewport']['dpr'])
+            self.assertEqual(len(mask),4*prefix['radius_px']**2)
+            self.assertEqual(hashlib.sha256(mask).hexdigest(),prefix['sha256'])
+            self.assertEqual(set(mask),{0,1})
             clear_outlines = [outline for layer in delivery_layers
                               if (outline:=layer.get('opaque_outline_surface')) and outline.get('clear_backdrop')
                               and outline['layer_id']==shadow['layer_id']]

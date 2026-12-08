@@ -1713,6 +1713,16 @@ def _d3d12_chip_shadow(active, coverages, variable, x, y, *, web):
     return (group,pixel) if pixel is not None else None
 
 
+def _clear_popup_corner_pixel(mask, width, height, radius, x, y):
+    if mask is None:
+        return False
+    horizontal = int(x>=width-radius)
+    vertical = int(y>=height-radius)
+    local_x = x-horizontal*(width-radius)
+    local_y = y-vertical*(height-radius)
+    return bool(mask[((2*vertical+horizontal)*radius+local_y)*radius+local_x])
+
+
 def _encoded_d3d12_popup_corner(sides, observed, x, y):
     suffixes = [_d3d12_shadow_suffix(side['active'],side['variable'],x,y,key='d3d12_popup_surface') for side in sides]
     if not all(suffixes) or suffixes[0][1] is not suffixes[1][1]:
@@ -1722,7 +1732,9 @@ def _encoded_d3d12_popup_corner(sides, observed, x, y):
     dy = min(y-top,top+height-y-1)
     if not (0<=dx<radius and 0<=dy<radius):
         return None
-    if clear_bottom is None or y+2>clear_bottom:
+    fill = sides[0]['active'][-1]
+    if ((clear_bottom is None or y+2>clear_bottom) and
+            not _clear_popup_corner_pixel(fill.get('d3d12_clear_corner_prefix'),width,height,radius,x-left,y-top)):
         return _encoded_d3d12_caster_over_outline(sides,suffixes,observed,x,y)
     ink = _shadow_alpha_at(read_web(),x,y)
     if ink is None:
@@ -1738,7 +1750,6 @@ def _encoded_d3d12_popup_corner(sides, observed, x, y):
     matte = _d3d12_black_fill_colors(prefixes,x,y,1)
     if matte is None:
         return _encoded_d3d12_caster_over_outline(sides,suffixes,observed,x,y,separate=True)
-    fill = sides[0]['active'][-1]
     if not (witness := fill.get('locked_edge_witness')):
         return None
     edge,(edge_x,edge_y) = witness
