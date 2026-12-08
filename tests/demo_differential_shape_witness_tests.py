@@ -495,7 +495,7 @@ class RoundedBlendWitnessTests(unittest.TestCase):
                 _shadow_outline_nodes({'clip_command':10,'outline_prefix_members':members})
 
     def test_soft_shadow_replays_an_entire_straight_border_pixel(self):
-        from demo_differential.comparison import _encoded_shadow_over_straight_border
+        from demo_differential.comparison import _encoded_shadow_over_border
 
         point = (0,89)
         web_sample = bytes([1]),1,1,point
@@ -511,17 +511,17 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         sides = [dict(active=[border,shadow,shadow.copy()]) for border,shadow in
                  ((web_border,web_shadow),(native_border,native_shadow))]
         observed = ((21,118,254),(22,119,254))
-        self.assertEqual(_encoded_shadow_over_straight_border(sides,observed,*point),observed[0])
-        self.assertIsNone(_encoded_shadow_over_straight_border(sides,((21,117,254),observed[1]),*point))
-        self.assertIsNone(_encoded_shadow_over_straight_border(sides,(observed[0],(22,119,253)),*point))
+        self.assertEqual(_encoded_shadow_over_border(sides,observed,*point),observed[0])
+        self.assertIsNone(_encoded_shadow_over_border(sides,((21,117,254),observed[1]),*point))
+        self.assertIsNone(_encoded_shadow_over_border(sides,(observed[0],(22,119,253)),*point))
         web_border['clips'] = [dict(x=.25,y=80,width=260,height=12)]
-        self.assertIsNone(_encoded_shadow_over_straight_border(sides,observed,*point))
+        self.assertIsNone(_encoded_shadow_over_border(sides,observed,*point))
         web_border['clips'] = []
         native_border['radii'] = 12
-        self.assertIsNone(_encoded_shadow_over_straight_border(sides,observed,*point))
+        self.assertIsNone(_encoded_shadow_over_border(sides,observed,*point))
 
     def test_d3d12_shadow_requires_an_opaque_entire_pixel_of_the_same_straight_border(self):
-        from demo_differential.comparison import _encoded_shadow_over_straight_border
+        from demo_differential.comparison import _encoded_shadow_over_border
 
         point = (0,135)
         web_mask = bytes([1,1]),2,1,point
@@ -540,7 +540,7 @@ class RoundedBlendWitnessTests(unittest.TestCase):
                       d3d12_shadow_domain=(bytes([1, 1]), 2, 1, point))
         sides = [dict(active=[border,shadow.copy()]) for border in (web_border,native_border)]
         def compare(x,y,colors=observed):
-            return _encoded_shadow_over_straight_border(sides,colors,x,y,dpr=1.5)
+            return _encoded_shadow_over_border(sides,colors,x,y,dpr=1.5)
 
         self.assertEqual(compare(*point),observed[0])
         self.assertIsNone(compare(1,135))
@@ -566,6 +566,39 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         web_border['source']['backend_node_id'] = 17
         web_shadow.pop('d3d12_ordered_shadow_sources')
         self.assertIsNone(compare(*point))
+
+    def test_d3d12_shadow_uses_the_full_rounded_stroke_on_a_verified_backdrop(self):
+        from demo_differential.comparison import _encoded_shadow_over_border
+
+        point = (5,46)
+        backing = (217,)*3
+        observed = (202,)*3,(203,)*3
+        common = dict(alpha=1,opacity=1,color=(217/255,)*3,groups=[])
+        web = dict(common,kind='border',radii=(6,)*4,widths=[1]*4,bounds=dict(x=0,y=0,width=100,height=32))
+        native = dict(common,kind='outline',radii=5,width=1,offset_width=0,bounds=dict(x=1,y=1,width=98,height=30))
+
+        def capture(color):
+            self.assertEqual(color,backing)
+            return bytes([203,203,203,255]),1,1,point
+
+        group = (3,(bytes([17]),1,1,point),capture)
+        shadow = dict(kind='shadow',d3d12_shadow_backdrop=group,d3d12_shadow_domain=(bytes([1]),1,1,point))
+        sides = [dict(active=[border,shadow.copy()]) for border in (web,native)]
+        web_shadow = sides[0]['active'][-1]
+
+        def compare(colors=observed):
+            return _encoded_shadow_over_border(sides,colors,*point,dpr=1.5)
+
+        self.assertIsNone(compare())
+        web_shadow['d3d12_shadow_prefix_clips'] = ()
+        self.assertEqual(compare(),observed[0])
+        self.assertIsNone(compare(((255,)*3,observed[1])))
+        self.assertIsNone(compare((observed[0],(255,)*3)))
+        native['clips'] = [dict(x=3.5,y=0,width=100,height=32)]
+        self.assertIsNone(compare())
+        native['clips'] = []
+        web['radii'],native['radii'] = (8,)*4,7
+        self.assertIsNone(compare())
 
     def test_d3d12_shadow_over_partial_focus_stroke_needs_a_verified_prefix(self):
         from demo_differential.comparison import _encoded_d3d12_shadow_over_outline

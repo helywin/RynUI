@@ -1531,7 +1531,7 @@ def _encoded_plain_tint_edge(sides,observed,x,y,*,dpr=1):
     return observed[0] if _locked_black_tint_edge_codes(sides,x,y,alpha,dpr=dpr)==observed else None
 
 
-def _straight_border_aperture(row, x, y, *, web, dpr, partial=False):
+def _border_aperture(row, x, y, *, web, dpr, partial=False, rounded_core=False):
     if (row['kind']!=('border' if web else 'outline') or row['alpha']!=1 or row['opacity']!=1 or
             any(opacity!=1 for _,opacity in row['groups'])):
         return None
@@ -1563,7 +1563,13 @@ def _straight_border_aperture(row, x, y, *, web, dpr, partial=False):
         on_horizontal = y+1<=t+dpr or y>=t+h-dpr
     vertical = on_vertical and t+radius<=y and y+1<=t+h-radius
     horizontal = on_horizontal and l+radius<=x and x+1<=l+w-radius
-    return (l,t,w,h,radius,_rgb8(row['color'])) if vertical or horizontal else None
+    # Away from both rounded edges by the pixel half diagonal, the entire
+    # physical aperture has the same opaque material as the straight stroke.
+    if not (vertical or horizontal) and (not rounded_core or partial or
+            _layer_coverage(row,((x+.5)/dpr,(y+.5)/dpr),dpr)!=(1.,False)):
+        return None
+    color = _rgb8(row['color'])
+    return (l,t,w,h,radius,color) if color is not None else None
 
 
 def _opaque_shadow_pixel(readback, x, y):
@@ -1816,7 +1822,7 @@ def _encoded_d3d12_shadow_over_outline(pixels, sides, observed, x, y):
         if suffix is None or suffix[0]==0:
             return None
         first,group = suffix
-        border = _straight_border_aperture(active[first-1],x,y,web=index==0,dpr=1.5,partial=True)
+        border = _border_aperture(active[first-1],x,y,web=index==0,dpr=1.5,partial=True)
         if border is None or border[-1]!=(22,119,255):
             return None
         prefixes.append(dict(active=active[:first]))
@@ -1841,12 +1847,13 @@ def _encoded_d3d12_shadow_over_outline(pixels, sides, observed, x, y):
     return verified_blend(pixels,x,y,1.5,prefixes,observed,encode=encode)
 
 
-def _encoded_shadow_over_straight_border(sides, observed, x, y, *, dpr=1):
+def _encoded_shadow_over_border(sides, observed, x, y, *, dpr=1):
     if observed[0]==observed[1]:
         return None
     backdrops = []
     groups = []
     web_ordered = None
+    rounded_core = False
     key = 'd3d12_shadow_backdrop' if dpr==1.5 else 'bound_shadow_pair'
     count_index = 0 if dpr==1.5 else 1
     for index,side in enumerate(sides):
@@ -1860,12 +1867,15 @@ def _encoded_shadow_over_straight_border(sides, observed, x, y, *, dpr=1):
         if first==0 or len(active)-first>group[count_index]:
             return None
         border = active[first-1]
-        backdrops.append(_straight_border_aperture(border,x,y,web=index==0,dpr=dpr))
-        if index==0 and dpr==1.5 and (outlines := active[-1].get('d3d12_shadow_outline_prefix')):
-            if border['source'].get('backend_node_id') in outlines:
-                web_ordered = active[-1].get('d3d12_ordered_shadow_sources')
+        if index==0 and dpr==1.5:
+            shadow = active[-1]
+            outlines = shadow.get('d3d12_shadow_outline_prefix',())
+            if outlines and border['source'].get('backend_node_id') in outlines:
+                web_ordered = shadow.get('d3d12_ordered_shadow_sources')
                 if web_ordered is None:
                     return None
+            rounded_core = web_ordered is not None or _d3d12_shadow_prefix_is_clear(shadow,x,y)
+        backdrops.append(_border_aperture(border,x,y,web=index==0,dpr=dpr,rounded_core=rounded_core))
         groups.append(group)
     if groups[0] is not groups[1] or not all(backdrops) or backdrops[0]!=backdrops[1]:
         return None
@@ -3936,7 +3946,10 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         a,b=[tuple(data[index*4:index*4+3]) for data in crops]
         corner = (_encoded_d3d12_popup_corner(sides,(a,b),x,y)
                   if flat_black_rgb8 and dpr==1.5 and a!=b else None)
-        failed_model = local_material_failures or (corner is None and (flat_color_failures or soft_shadow_failures))
+        border_shadow = (_encoded_shadow_over_border(sides,(a,b),x,y,dpr=dpr)
+                         if corner is None and soft_shadow_failures and flat_black_rgb8 and dpr==1.5 else None)
+        failed_model = (local_material_failures or
+                        (corner is None and (flat_color_failures or soft_shadow_failures and border_shadow is None)))
         replayed_material = (verified_blend(blend_pixels,x,y,dpr,sides,(a,b))
                              if failed_model and blend_pixels else None)
         if replayed_material is None:
@@ -3950,8 +3963,9 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             # shadow composition that the continuous paint model cannot.
             for side,error in flat_color_failures:
                 fail('visual','independent flat/material/guard color differs',side=side,pixel=point,actual=error)
-            for side in soft_shadow_failures:
-                fail('visual','independent soft-shadow profile/tail differs',side=side,pixel=point)
+            if border_shadow is None:
+                for side in soft_shadow_failures:
+                    fail('visual','independent soft-shadow profile/tail differs',side=side,pixel=point)
         web_paints=sides[0]['active']
         if web_paints and web_paints[-1]['kind']=='border-side':
             if (core:=_observed_opaque_border_core(sides,(a,b))) is not None:
@@ -4017,7 +4031,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 b=a
         # The same source stack can have two exact RGB8 encodings. Both actual
         # pixels must independently match their encoding before pairing them.
-        encoded=corner
+        encoded=corner if corner is not None else border_shadow
         if encoded is not None:
             verified_shadow_encoding_pixels+=1
         elif blend_pixels:
@@ -4083,7 +4097,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                     fail('visual','visible contributions violate actual source-over order/opacity domain',side=side,pixel=point)
         same_shadow = _encoded_shadow_pair(sides,(a,b),x,y,dpr=dpr)
         if same_shadow is None and (dpr==1 or flat_black_rgb8 and dpr==1.5):
-            same_shadow = _encoded_shadow_over_straight_border(sides,(a,b),x,y,dpr=dpr)
+            same_shadow = _encoded_shadow_over_border(sides,(a,b),x,y,dpr=dpr)
         if same_shadow is not None:
             a=b=same_shadow
             verified_shadow_encoding_pixels+=1
