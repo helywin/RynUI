@@ -1099,6 +1099,15 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         self.assertEqual(verified_blend(pixels,*point,1.5,sides,expected),expected[0])
         self.assertIsNone(verified_blend(pixels,*point,1.5,sides,((255,)*3,expected[1])))
         self.assertIsNone(verified_blend(pixels,*point,1.5,sides,(expected[0],(255,)*3)))
+        earlier = dict(kind='glyph',color=(0,)*3)
+        covered = [dict(active=[earlier,*side['active']],coverages=[.65,*side['coverages']]) for side in sides]
+        self.assertEqual(verified_blend(pixels,*point,1.5,covered,expected),expected[0])
+        covered[0]['active'][:2] = base,earlier
+        self.assertIsNone(verified_blend(pixels,*point,1.5,covered,expected))
+        covered[0]['active'][:2] = earlier,base
+        base['alpha'] = .99
+        self.assertIsNone(verified_blend(pixels,*point,1.5,covered,expected))
+        base['alpha'] = 1
         base['source']['backend_node_id'] = 32
         self.assertIsNone(verified_blend(pixels,*point,1.5,sides,expected))
         packet['layer_origin'] = [-4,124]

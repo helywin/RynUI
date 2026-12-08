@@ -1204,7 +1204,20 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
     if not entries:
         return None
     px, py = (x + .5) / dpr, (y + .5) / dpr
-    def admissible(allowed, side, rounded_core, popup, white_outline, full_clip):
+    def opaque_backdrop_index(allowed, side, rounded_core):
+        coverage = side.get('coverages')
+        if coverage is None:
+            return None
+        backing = None
+        for index, row in enumerate(side['active']):
+            if any(row is member for member in allowed):
+                break
+            if (row.get('color')==(1,)*3 and opaque_pixel_fill(row,coverage[index],x,y,dpr,rounded_core=rounded_core)
+                    and all(member['groups']==row['groups'] for member in allowed)):
+                backing = index
+        return backing
+
+    def admissible(allowed, side, backing, popup, white_outline, full_clip):
         active = side['active']
         group_key = 'bound_shadow_pair' if dpr==1 else 'd3d12_shadow_backdrop'
         group = allowed[-1].get(group_key)
@@ -1212,15 +1225,11 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
                 all(row.get(group_key) is group for row in active) or
                 dpr != 1 and not d3d12_shadow_domain_contains(allowed[-1], x, y)):
             return False
-        if ((dpr == 1 or popup is not None or white_outline) and len(active) > 1 and
-                not any(active[0] is row for row in allowed) and
-                (coverage := side.get('coverages')) is not None and
-                opaque_pixel_fill(active[0],coverage[0],x,y,dpr,rounded_core=rounded_core) and
-                active[0]['color'] == (1,)*3 and
-                (popup is None or (active[0]['bounds'],_radius(active[0]))==popup) and
-                all(row['groups'] == active[0]['groups'] for row in allowed)):
-            # The independent control uses this same opaque white backing.
-            active = active[1:]
+        if (backing is not None and (dpr == 1 or popup is not None or white_outline) and
+                (popup is None or (active[backing]['bounds'],_radius(active[backing]))==popup)):
+            # Earlier paint cannot contribute through the verified opaque
+            # backing. Keep every subsequent write for the order check.
+            active = active[backing+1:]
         observed_order = [item for item in allowed if any(item is row for row in active)]
         return (active and len(observed_order) == len(active) and
                 all(a is b for a, b in zip(observed_order, active, strict=True)) and
@@ -1241,33 +1250,34 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
         white_outline = dpr==1.5 and (clear_outline or
             geometry.get('shadow') is True and (layout_offset is not None or geometry.get('color')==list(_GRAY_OUTLINE)))
         shared = outline.get('shared_backdrop') or (outline.get('popup_backdrop') if layout_offset is not None else None)
-        if (shared is not None and (not sides[0]['active'] or
-                sides[0]['active'][0]['source'].get('backend_node_id')!=shared.get('node'))):
+        focus = (source.get('focus_halo') or {}).get('focus_prefix') or {}
+        enclosed = bool(source.get('actual',{}).get('clips') and
+                        (outline.get('popup_backdrop') is not None or focus.get('popup_backdrop') is not None))
+        backings = [opaque_backdrop_index(allowed,side,enclosed) for allowed,side in zip(layers,sides,strict=True)]
+        active = sides[0]['active']
+        base = active[backings[0] or 0] if active else None
+        base_source = base.get('source',{}) if base else {}
+        if shared is not None and base_source.get('backend_node_id')!=shared.get('node'):
             continue
         if clip := geometry.get('layout_clip'):
             if shared is None:
                 continue
-            base = sides[0]['active'][0]
             bounds = web_fill['bounds']
             outer = base['bounds']
             if any(outer[name] != clip[name] + (bounds[name] if name in ('x','y') else 0) for name in outer) or (
                     _radius(base) != clip['radius']):
                 continue
-        focus = (source.get('focus_halo') or {}).get('focus_prefix') or {}
-        enclosed = bool(source.get('actual',{}).get('clips') and
-                        (outline.get('popup_backdrop') is not None or focus.get('popup_backdrop') is not None))
         popup = None
         if dpr==1.5 and focus.get('source')=='independent Chromium clipped focus control':
-            if not sides[0]['active']:
+            if backings[0] is None:
                 continue
-            base = sides[0]['active'][0]
             clip = focus['popup_clip']
-            if (base['source'].get('backend_node_id')!=focus['popup_backdrop'] or
-                    base['source'].get('actual',{}).get('bounds')!=clip['bounds'] or _radius(base)!=clip['radius']):
+            if (base_source.get('backend_node_id')!=focus['popup_backdrop'] or
+                    base_source.get('actual',{}).get('bounds')!=clip['bounds'] or _radius(base)!=clip['radius']):
                 continue
             popup = base['bounds'],clip['radius']
-        if (all(admissible(rows,side,enclosed,popup,white_outline,layout_offset is not None or clear_outline)
-                for rows,side in zip(layers,sides,strict=True)) and
+        if (all(admissible(rows,side,backing,popup,white_outline,layout_offset is not None or clear_outline)
+                for rows,side,backing in zip(layers,sides,backings,strict=True)) and
                 (expected if encode is None else encode(expected))==observed):
             matches += 1
     return observed[0] if matches == 1 else None
