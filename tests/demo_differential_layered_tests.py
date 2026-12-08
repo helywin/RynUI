@@ -1505,10 +1505,10 @@ class LayeredTests(unittest.TestCase):
         shadow = dict(d3d12_shadow_backdrop=group,d3d12_ordered_shadow_sources=ordered,
                       d3d12_shadow_domain=(bytes([1]),1,1,(0,0)),
                       d3d12_clear_shadow_prefix_bottom=-1,d3d12_shadow_prefix_clips=((-20,-1,-1,5),))
-        fill = dict(kind='fill',color=(1,)*3,alpha=1,opacity=1,groups=[])
+        fill = dict(kind='fill',color=(1,)*3,alpha=1,opacity=1,groups=[],clips=[],bounds=box(0,0,2,2),radii=0)
         support = (GlyphWitness(0,0,21,21,bytes([34])*441),0,0)
-        glyph = dict(kind='glyph',color=(0,)*3,alpha=.88,opacity=1,groups=[])
-        web = dict(glyph,formal_svg=True,web_svg_support=support)
+        glyph = dict(kind='glyph',color=(0,)*3,alpha=.88,opacity=1,groups=[],clips=[])
+        web = dict(glyph,formal_svg=True,web_svg_support=support,web_svg_outline=support)
         native = dict(glyph,identity='verified-ink',native_glyph_mask=support,
                       glyph_source=({},dict(atlas_source=dict(phase=0,phase_y=0,glyph_id=5,svg_layout_snap=False))))
         priors = dict(inline_search_control=({(0,0):(5,bytes([95])*441)},{34:38}))
@@ -1517,6 +1517,8 @@ class LayeredTests(unittest.TestCase):
         observed = (92,)*3,(37,)*3
         witness = _witnessed_d3d12_ordered_shadows
         self.assertEqual(witness(sides,observed,0,0,1.5,priors),(observed[0],'verified-ink'))
+        self.assertEqual(witness(sides, observed, 0, 0, 1.5, priors, svg_palette=lambda opacity: {34: 38}),
+                         (observed[0], 'verified-ink'))
         self.assertIsNone(witness(sides,((91,)*3,observed[1]),0,0,1.5,priors))
         self.assertIsNone(witness(sides,(observed[0],(38,)*3),0,0,1.5,priors))
         self.assertIsNone(witness(sides,observed,0,0,1.5,None))
@@ -1561,6 +1563,45 @@ class LayeredTests(unittest.TestCase):
                 self.assertIsNone(witness(sides,observed,0,0,1.5,None))
         with self.assertRaisesRegex(ProtocolError,'shadow prefix text command'):
             _shadow_prefix_text_members({'prefix_text_members':[dict(member,command=9)]},(clip,))
+
+    def test_d3d12_shadow_over_svg_uses_the_observed_surface_and_checks_each_pixel(self):
+        from demo_differential.comparison import _witnessed_d3d12_ordered_shadows as witness
+
+        transmission = bytes((247, 247, 247, 255))
+        group = (3, (bytes((8,)), 1, 1, (0, 0)), lambda backdrop: (transmission, 1, 1, (0, 0)))
+        ordered = (lambda: (bytes((7,)), bytes((0,)), bytes((2,))), lambda: (transmission,), 1, 1, (0, 0))
+        shadow = dict(d3d12_shadow_backdrop=group, d3d12_ordered_shadow_sources=ordered,
+                      d3d12_shadow_domain=(bytes((1,)), 1, 1, (0, 0)))
+        fill = dict(kind='fill', color=(1,)*3, alpha=1, opacity=1, groups=[], clips=[],
+                    bounds=box(0, 0, 2, 2), radii=0, source={'backend_node_id': 5})
+        mask = (GlyphWitness(0, 0, 1, 1, bytes((128,))), 0, 0)
+        glyph = dict(kind='glyph', color=(0,)*3, alpha=.3, opacity=1, groups=[], clips=[])
+        web = dict(glyph, formal_svg=True, web_svg_outline=mask, web_svg_support=mask, source={'backend_node_id': 7})
+        native = dict(glyph, identity='actual-svg', native_glyph_mask=mask)
+        sides = [dict(active=[fill, ink, shadow, shadow, shadow], variable=[1, 2, 3, 4],
+                      coverages=[1, .5, .5, .5, .5]) for ink in (web, native)]
+
+        def palette(opacity):
+            self.assertEqual(opacity, .3)
+            return {128: 218}
+
+        separate = (210,)*3, (211,)*3
+        same_layer = (209,)*3, (211,)*3
+        shadow['d3d12_clear_shadow_prefix_bottom'] = 2
+        self.assertEqual(witness(sides, separate, 0, 0, 1.5, None, svg_palette=palette), (separate[0], 'actual-svg'))
+        self.assertIsNone(witness(sides, same_layer, 0, 0, 1.5, None, svg_palette=palette))
+        del shadow['d3d12_clear_shadow_prefix_bottom']
+        self.assertIsNone(witness(sides, same_layer, 0, 0, 1.5, None, svg_palette=palette))
+        for member in ((6, 77, box(0, 0, 2, 2)), (5, 76, box(0, 0, 2, 2)), (5, 77, box(.2, 0, 2, 2))):
+            shadow['d3d12_shadow_svg_prefix'] = {7: member}
+            self.assertIsNone(witness(sides, same_layer, 0, 0, 1.5, None, svg_palette=palette))
+        shadow['d3d12_shadow_svg_prefix'] = {7: (5, 77, box(0, 0, 2, 2))}
+        self.assertEqual(witness(sides, same_layer, 0, 0, 1.5, None, svg_palette=palette),
+                         (same_layer[0], 'actual-svg'))
+        for erased in (((247,)*3, same_layer[1]), (same_layer[0], (247,)*3)):
+            self.assertIsNone(witness(sides, erased, 0, 0, 1.5, None, svg_palette=palette))
+        native['clips'] = [box(.2, 0, 2, 2)]
+        self.assertIsNone(witness(sides, same_layer, 0, 0, 1.5, None, svg_palette=palette))
 
     def test_shadow_over_leading_text_requires_the_submitted_text_node_and_baseline(self):
         from demo_differential.comparison import _encoded_shadow_over_leading_text

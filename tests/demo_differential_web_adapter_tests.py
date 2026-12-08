@@ -935,6 +935,14 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
                     self.assertTrue(lower_outline)
                     for member in lower_outline:
                         self.assertLess(member['command'],group['clip_command'])
+                    svg, = (member for member in group['svg_prefix_members']
+                            if 'gallery.select.async' in nodes[member['node']]['owner_targets'])
+                    path = nodes[svg['node']]
+                    self.assertEqual(path['node_name'], 'path')
+                    self.assertEqual(svg['viewport'], nodes[path['ancestry'][1]]['actual']['bounds'])
+                    self.assertEqual(svg['alpha'], 64)
+                    self.assertIn(dict(node=svg['backing'], command=svg['command'] - 6), lower_outline)
+                    self.assertLess(svg['command'], group['clip_command'])
                 else:
                     bounds = group['bounds']
                     self.assertGreaterEqual(group['clear_prefix_bottom'], bounds['y']+bounds['height'])

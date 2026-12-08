@@ -1724,7 +1724,7 @@ def _web_opaque_shadow_codes(codes, alphas):
     return codes
 
 
-def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors):
+def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors, *, svg_palette=None):
     suffixes = [_d3d12_shadow_suffix(side['active'],side['variable'],x,y) for side in sides]
     if not all(suffixes) or suffixes[0][1] is not suffixes[1][1]:
         return None
@@ -1738,7 +1738,8 @@ def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors):
     prefixes = [dict(active=side['active'][:first],coverages=side['coverages'][:first],
                      variable=[index for index in side['variable'] if index<first])
                 for side,(first,_) in zip(sides,suffixes,strict=True)]
-    clear_prefix = _d3d12_shadow_prefix_is_clear(sides[0]['active'][-1],x,y)
+    shadow = sides[0]['active'][-1]
+    clear_prefix = _d3d12_shadow_prefix_is_clear(shadow,x,y)
     web_matte = native_matte = 255
     owner = None
     transparent_ink = None
@@ -1749,11 +1750,15 @@ def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors):
         if paint is not None:
             web_matte = native_matte = 255-paint[1]
             owner = prefixes[1]['active'][-1]['identity']
-            if _d3d12_shadow_prefix_text_shares_layer(sides[0]['active'][-1],prefixes[0]['active'][-1],x,y):
+            if _d3d12_shadow_prefix_text_shares_layer(shadow,prefixes[0]['active'][-1],x,y):
                 transparent_ink = paint[1]
         elif clear_prefix and (ink := _inline_search_codes(
                 prefixes, (priors or {}).get('inline_search_control'), x, y)) is not None:
+            # The measured Chromium source takes precedence when its clip and phase bind.
             web_matte,native_matte = (rgb[0] for rgb in ink)
+            owner = prefixes[1]['active'][-1]['identity']
+        elif (ink := _d3d12_svg_shadow_mattes(prefixes,shadow,x,y,dpr,svg_palette,clear_prefix=clear_prefix)) is not None:
+            web_matte,native_matte = ink
             owner = prefixes[1]['active'][-1]['identity']
         else:
             mattes = _d3d12_overlapping_glyph_mattes(prefixes,priors,x,y,dpr)
@@ -3045,6 +3050,8 @@ def _opaque_white_svg_backing(sides):
 
 
 def _white_backing_svg_codes(sides, x, y):
+    from .glyph_witness import black_a8_ink
+
     if not _opaque_white_svg_backing(sides):
         return None
     web, native = (side['active'][-1] for side in sides)
@@ -3052,8 +3059,33 @@ def _white_backing_svg_codes(sides, x, y):
     if coverage is None:
         return None
     web_alpha, native_alpha = (row['alpha'] * row['opacity'] for row in (web, native))
-    browser_source = math.floor(web_alpha * 255 + .5) * (coverage + 1) // 256
+    browser_source = black_a8_ink(coverage, web_alpha)
     return (255-browser_source,)*3, (255-_vulkan_svg_alpha_code(coverage,native_alpha),)*3
+
+
+def _d3d12_svg_shadow_mattes(sides, shadow, x, y, dpr, read_palette, *, clear_prefix):
+    from .glyph_witness import black_a8_ink
+
+    if read_palette is None or not _opaque_white_svg_backing(sides) or any(
+            not opaque_pixel_fill(side['active'][-2], side['coverages'][-2], x, y, dpr, rounded_core=True)
+            for side in sides):
+        return None
+    web, native = (side['active'][-1] for side in sides)
+    if not web.get('formal_svg') or any(row['opacity'] != 1 or
+            any(not _covers_pixel(clip, x, y, dpr) for clip in row['clips']) for row in (web, native)):
+        return None
+    coverage = _paired_svg_coverage(web, native, x, y)
+    if coverage is None:
+        return None
+    if not clear_prefix:
+        member = shadow.get('d3d12_shadow_svg_prefix', {}).get(web['source']['backend_node_id'])
+        if member is None:
+            return None
+        backing, alpha, viewport = member
+        if (backing != sides[0]['active'][-2]['source']['backend_node_id'] or
+                alpha != math.floor(web['alpha'] * 255 + .5) or not _covers_pixel(viewport, x, y, dpr)):
+            return None
+    return 255 - black_a8_ink(coverage, web['alpha']), read_palette(native['alpha'])[coverage]
 
 
 def _read_inline_search_control(row, image_module):
@@ -3704,8 +3736,9 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     split_shape_rgb8=getattr(shape_witnesses,'split_coverage',False)
     d3d12_opacity_ink = flat_black_rgb8 and dpr == 1.5 and (
         native.get('provenance',{}).get('shape_rasterizer') == 'skia-rounded-coverage')
+    svg_palette = shape_witnesses.d3d12_svg_palette if d3d12_opacity_ink else None
     if d3d12_opacity_ink and any(row.get('web_svg_support') and row['alpha']==.45 for row in web_layers):
-        chip_palette = shape_witnesses.d3d12_chip_palette()
+        chip_palette = svg_palette(.45, backdrop=240)
     if shape_witnesses is not None:
         shape_witnesses.bind([*web_layers,*native_layers],dpr)
         shape_witnesses.bind_shadow_groups(web_layers,dpr,native_layers=native_layers,
@@ -4050,7 +4083,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             if chip_group is not None and sides[1].get('chip_shadow_group') is chip_group:
                 encoded=a
             else:
-                layered = _witnessed_d3d12_ordered_shadows(sides,(a,b),x,y,dpr,glyph_priors)
+                layered = _witnessed_d3d12_ordered_shadows(sides,(a,b),x,y,dpr,glyph_priors,svg_palette=svg_palette)
                 if layered is not None:
                     encoded,owner = layered
                     if owner is not None:
@@ -4603,14 +4636,12 @@ def compare(case, native, web, directories, profile, image_module, *, profile_pr
     if (glyph_priors is not None and shape_witnesses and shape_witnesses.flat_black_rgb8 and
             fixture['viewport']['dpr']==1.5 and
             (controls := web['records'][-1]['resources'].get('inline_search_controls', []))):
-        from .native_shadow_witness import capture_svg_alpha_codes
-
         if not isinstance(controls, list) or len(controls)>2:
             raise ProtocolError('invalid independent inline SVG control set')
         web_ink = dict(_read_inline_search_control(control, image_module) for control in controls)
         if len(web_ink) != len(controls):
             raise ProtocolError('duplicate independent inline SVG control phase')
-        palette = capture_svg_alpha_codes(manifest, ROOT, shape_witnesses.binary)
+        palette = shape_witnesses.d3d12_svg_palette(.88)
         glyph_priors['inline_search_control'] = (web_ink, palette)
     failures, measurements = [], {}
     for checkpoint_index, declaration in enumerate(case['checkpoints']):

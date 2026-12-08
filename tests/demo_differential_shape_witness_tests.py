@@ -494,6 +494,21 @@ class RoundedBlendWitnessTests(unittest.TestCase):
             with self.subTest(members=members), self.assertRaisesRegex(ProtocolError,'order or identity'):
                 _shadow_outline_nodes({'clip_command':10,'outline_prefix_members':members})
 
+    def test_shadow_svg_prefix_requires_a_bound_earlier_outline_draw(self):
+        from demo_differential.shape_witness import _shadow_svg_prefix_members
+
+        viewport = dict(x=4, y=5, width=12, height=12)
+        member = dict(node=2, backing=1, command=16, alpha=64, viewport=viewport)
+        bounds = dict(x=2, y=3, width=40, height=30)
+        source = dict(bounds=bounds, clip_command=20, outline_prefix_members=[dict(node=1, command=10)],
+                      svg_prefix_members=[member])
+        translated = dict(bounds, y=253)
+        self.assertEqual(_shadow_svg_prefix_members(source, translated), {2: (1, 64, dict(viewport, y=255))})
+        for invalid in (dict(member, backing=3), dict(member, node=1), dict(member, command=15),
+                        dict(member, viewport=dict(viewport, width=13)), dict(member, alpha=255)):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ProtocolError, 'prefix SVG order'):
+                _shadow_svg_prefix_members(dict(source, svg_prefix_members=[invalid]), translated)
+
     def test_soft_shadow_replays_an_entire_straight_border_pixel(self):
         from demo_differential.comparison import _encoded_shadow_over_border
 

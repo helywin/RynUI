@@ -142,6 +142,33 @@ def _shadow_outline_nodes(source):
     return frozenset(nodes)
 
 
+def _shadow_svg_prefix_members(source, bounds):
+    members = source.get('svg_prefix_members')
+    if members is None:
+        return {}
+    outlines = {row['node']: row['command'] for row in (source.get('outline_prefix_members') or ())}
+    if not isinstance(members, list) or not 1 <= len(members) <= len(outlines):
+        raise ProtocolError('invalid Chromium shadow prefix SVG membership')
+    result = {}
+    dx = bounds['x'] - source['bounds']['x']
+    dy = bounds['y'] - source['bounds']['y']
+    for member in members:
+        if not isinstance(member, dict) or set(member) != {'node', 'backing', 'command', 'alpha', 'viewport'}:
+            raise ProtocolError('invalid Chromium shadow prefix SVG member')
+        node, backing, command, alpha, viewport = (member[field] for field in
+                                                    ('node', 'backing', 'command', 'alpha', 'viewport'))
+        if (type(node) is not int or node <= 0 or node in result or type(backing) is not int or
+                backing not in outlines or node in outlines or type(command) is not int or
+                command != outlines[backing] + 6 or command + 3 >= source['clip_command'] or
+                type(alpha) is not int or not 0 < alpha < 255 or not isinstance(viewport, dict) or
+                set(viewport) != {'x', 'y', 'width', 'height'} or
+                any(type(value) not in (int, float) or not math.isfinite(value) for value in viewport.values()) or
+                not 0 < viewport['width'] == viewport['height'] <= 128):
+            raise ProtocolError('invalid Chromium shadow prefix SVG order, bounds or identity')
+        result[node] = backing, alpha, dict(viewport, x=viewport['x'] + dx, y=viewport['y'] + dy)
+    return result
+
+
 def _common_paint_targets(rows):
     targets = set(rows[0]['source'].get('owner_targets', ()))
     for row in rows[1:]:
@@ -275,7 +302,7 @@ class ShapeWitnesses:
         self.native_button_outlines = {}
         self.native_outline_readbacks = {}
         self.d3d12_opacity_codes = {}
-        self.d3d12_chip_codes = None
+        self.d3d12_svg_codes = {}
         environment = manifest.get('environment', {})
         native = environment.get('native', {})
         capture = environment.get('native_capture', {})
@@ -390,13 +417,14 @@ class ShapeWitnesses:
                 self.manifest, self.root, self.binary, activation, transparent_ink=transparent_ink)
         return self.d3d12_opacity_codes[key]
 
-    def d3d12_chip_palette(self):
+    def d3d12_svg_palette(self, opacity, *, backdrop=255):
         from .native_shadow_witness import capture_svg_alpha_codes
 
-        if self.d3d12_chip_codes is None:
-            self.d3d12_chip_codes = capture_svg_alpha_codes(self.manifest,self.root,self.binary,
-                                                           backdrop=240,opacity=.45)
-        return self.d3d12_chip_codes
+        key = backdrop, struct.pack('<f', opacity)
+        if key not in self.d3d12_svg_codes:
+            self.d3d12_svg_codes[key] = capture_svg_alpha_codes(self.manifest, self.root, self.binary,
+                                                               backdrop=backdrop, opacity=opacity)
+        return self.d3d12_svg_codes[key]
 
     def bind_shadow_groups(self, layers, dpr, *, native_layers=(), native_rasterizer=None, native_origin=None,
                            native_overlap_limit=None, web_sample_root=None, sample=None, native_stack=None):
@@ -570,6 +598,9 @@ class ShapeWitnesses:
         if outlines := _shadow_outline_nodes(source):
             for row in web:
                 row['d3d12_shadow_outline_prefix'] = outlines
+        if svgs := _shadow_svg_prefix_members(source, bounds):
+            for row in web:
+                row['d3d12_shadow_svg_prefix'] = svgs
         # A nearby focus halo can underlie the popup shadow. Match the source
         # preceding that popup on both sides before preparing a joined readback.
         web_start = next(index for index,row in enumerate(web_layers) if row is web[0])

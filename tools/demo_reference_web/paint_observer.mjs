@@ -252,6 +252,15 @@ function isolatedShadowCommands(log, layer, bounds) {
   return matches.length===1 ? matches[0] : null;
 }
 
+function clippedTextRect(log, index) {
+  const [save,clip,draw,restore]=log.slice(index,index+4);
+  const rect=clip?.params?.rect;
+  return save?.method==='save' && clip?.method==='clipRect' && clip.params['SkRegion::Op']==='kIntersect_Op' &&
+    draw?.method==='drawTextBlob' && restore?.method==='restore' &&
+    [rect?.left,rect?.top,rect?.right,rect?.bottom].every(Number.isFinite) &&
+    rect.left<rect.right && rect.top<rect.bottom ? rect : null;
+}
+
 function clippedShadowPrefix(log, layer, clipCommand, popup, nodes) {
   const space=paintSpace(log,layer);
   const stop=clipCommand-1;
@@ -264,12 +273,8 @@ function clippedShadowPrefix(log, layer, clipCommand, popup, nodes) {
   const members=[];
   // Before the shadow, only clipped text may have painted onto this surface.
   for (let index=space.start;index<stop;index+=4) {
-    const [save,clip,draw,restore]=log.slice(index,index+4);
-    const rect=clip.params?.rect;
-    if (save.method!=='save' || clip.method!=='clipRect' || clip.params?.['SkRegion::Op']!=='kIntersect_Op' ||
-        draw.method!=='drawTextBlob' || restore.method!=='restore' ||
-        ![rect?.left,rect?.top,rect?.right,rect?.bottom].every(Number.isFinite) ||
-        rect.left>=rect.right || rect.top>=rect.bottom) return null;
+    const rect=clippedTextRect(log,index);
+    if (!rect) return null;
     clips.push({left:left+rect.left,top:top+rect.top,right:left+rect.right,bottom:top+rect.bottom});
     const owner=clippedBlackTextCommand(log,index+2,layer,space,nodes,
       {before:popup.paint_order,opacity:null,roundedClip:true});
@@ -540,6 +545,68 @@ function shadowOutlinePrefixMembers(log,layer,witness,nodes,dpr) {
   }
   // One actual paint command must identify one outline.
   return members.length<=32 && new Set(members.map(member=>member.command)).size===members.length?members:[];
+}
+
+function svgMatchesDraw(path, svg, viewport, matrix, draw, alpha) {
+  const attrs=svg?.actual.attributes;
+  const viewBox=attrs?.viewBox?.trim().split(/[\s,]+/).map(Number);
+  const bounds=svg?.actual.bounds;
+  if (svg?.node_name.toLowerCase()!=='svg' || !bounds || !viewBox || viewBox.length!==4 ||
+      !viewBox.every(Number.isFinite) || viewBox[2]<=0 || viewBox[2]!==viewBox[3] ||
+      Object.keys(viewport).some(key=>viewport[key]!==bounds[key]) ||
+      typeof path.actual.attributes?.d!=='string' || attrs.transform || path.actual.attributes.transform ||
+      path.style['stroke']!=='none') return false;
+  const scale=viewport.width/viewBox[2];
+  const expected=[scale,0,0,0,0,scale,0,0,0,0,1,0,-viewBox[0]*scale,-viewBox[1]*scale,0,1];
+  const fill=path.style.fill?.match(/^rgba\(0, 0, 0, (\d*\.?\d+)\)$/);
+  const effectiveAlpha=Number(fill?.[1])*Number(path.style['fill-opacity']);
+  const fillType=({'nonzero':'Winding','evenodd':'EvenOdd'})[path.style['fill-rule']];
+  // The display list serializes Skia's float coordinates as decimal values.
+  return fillType!==undefined && draw.path?.fillType===fillType &&
+    0<effectiveAlpha && effectiveAlpha<1 && Math.round(effectiveAlpha*255)===alpha &&
+    matrix?.length===16 && matrix.every((value,index)=>Math.fround(value)===Math.fround(expected[index]));
+}
+
+function shadowSvgPrefixMembers(log,layer,witness,nodes,outlines) {
+  const space=paintSpace(log,layer);
+  if (!space || !outlines.length) return [];
+  const byId=new Map(nodes.map(node=>[node.backend_node_id,node]));
+  const paths=nodes.filter(node=>node.node_name.toLowerCase()==='path');
+  const members=[];
+  const stop=witness.clip_command-1;
+  const methods=['save','translate','clipRect','save','concat44','drawPath','restore','restore'];
+  for (const {node:backing,command} of outlines) {
+    const start=command+1, end=start+methods.length;
+    const draws=log.slice(start,end);
+    if (end>stop || (stop-end)%4!==0 || !methods.every((method,index)=>draws[index]?.method===method)) continue;
+    const {dx,dy}=draws[1].params;
+    const {rect,softClipEdgeStyle}=draws[2].params;
+    const width=rect?.right, height=rect?.bottom;
+    const draw=draws[5].params;
+    const color=draw.paint?.color;
+    if (![dx,dy,width,height].every(Number.isFinite) || width!==height || width<=0 || width>128 ||
+        rect.left!==0 || rect.top!==0 || softClipEdgeStyle!==true ||
+        draws[2].params['SkRegion::Op']!=='kIntersect_Op' || !/^#[0-9A-F]{2}000000$/.test(color) ||
+        draw.paint.styleName!=='Fill' || draw.paint.flags!=='AntiAlias' || !normalSourceOver(draw.paint)) continue;
+    const fill=log[command-1].params.rrect;
+    if (dx<fill.left+1 || dy<fill.top+1 || dx+width>fill.right-1 || dy+height>fill.bottom-1) continue;
+    // Only disjoint clipped ink may follow the icon before the shadow.
+    let isolated=true;
+    for (let index=end;index<stop;index+=4) {
+      const clip=clippedTextRect(log,index);
+      if (!clip || !(clip.right+1<=dx || dx+width+1<=clip.left || clip.bottom+1<=dy || dy+height+1<=clip.top)) {
+        isolated=false;
+        break;
+      }
+    }
+    if (!isolated) continue;
+    const viewport={x:dx+space.dx+layer.transform[12],y:dy+space.dy+layer.transform[13],width,height};
+    const alpha=Number.parseInt(color.slice(1,3),16);
+    const matches=paths.filter(node=>svgMatchesDraw(node,byId.get(node.ancestry[1]),viewport,
+      draws[4].params.matrix44,draw,alpha));
+    if (matches.length===1) members.push({node:matches[0].backend_node_id,backing,command:start+5,alpha,viewport});
+  }
+  return members;
 }
 
 function outlineCompositorPlacement(log,layer,command,bounds,geometry,dpr) {
@@ -1167,11 +1234,13 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLaye
       const option=(dpr===1 || dpr===1.5)?opaquePopupOptionPaint(log,layer,node,witness,nodes,dpr):null;
       const prefix=dpr===1.5?clippedShadowPrefix(log,layer,witness.clip_command,node,nodes):null;
       const outlines=dpr===1.5 && !prefix?shadowOutlinePrefixMembers(log,layer,witness,nodes,dpr):[];
+      const svgs=shadowSvgPrefixMembers(log,layer,witness,nodes,outlines);
       matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,bounds,...witness,
         ...(text?{leading_text:text}:separate?{separate_text:separate,parent_layer_id:layer.parentLayerId}:{}),
         ...(opaqueText?{opaque_leading_text:opaqueText}:{}),
         ...(option?{opaque_option_ink:option}:{}),
         ...(outlines.length?{outline_prefix_members:outlines}:{}),
+        ...(svgs.length?{svg_prefix_members:svgs}:{}),
         ...(prefix??{})});
     }
   }
