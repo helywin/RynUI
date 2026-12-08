@@ -816,13 +816,16 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         white = bytes((255,))*(3*width*height)
         expected = ((133,186,255),(134,186,255))
         halo = bytes((234,245,255))+white[3:]
-        packet = dict(source='Chromium LayerTree.replaySnapshot',last_command=28,width=width,height=height,
+        layer = dict(x=bounds['x']-2,y=bounds['y']-2,width=bounds['width']+4,height=bounds['height']+4)
+        packet = dict(source='independent Chromium composited focus control',last_command=28,width=width,height=height,
                       transparent_backdrop=True,backdrop_command=24,
                       backdrop_sha256=hashlib.sha256(bytes(4*width*height)).hexdigest(),
-                      rgb=base64.b64encode(bytes(expected[0])+white[3:]).decode('ascii'))
+                      rgb=base64.b64encode(bytes(expected[0])+white[3:]).decode('ascii'),
+                      compositor_bounds=dict(layer))
         web[0]['source'].update(actual=dict(bounds=bounds),focus_halo=dict(
             source='Chromium LayerTree.replaySnapshot',layer_id='9',command=25,bounds=bounds,radius=6,
-            width=width,height=height,rgb=base64.b64encode(halo).decode('ascii'),focus_prefix=packet))
+            width=width,height=height,rgb=base64.b64encode(halo).decode('ascii'),focus_prefix=packet,
+            compositor_bounds=layer))
         root, mock = Path.cwd(), Path('out/mock')
 
         def readback(rows):
@@ -843,6 +846,9 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         with self.assertRaisesRegex(ProtocolError,'apertures differ'):
             bind_blends((web,native),1.5,root,mock,{},fractional_outline=True,
                         read_native_outline=lambda _: (white,width-1,height))
+        packet['compositor_bounds']['x'] -= 2
+        with self.assertRaisesRegex(ProtocolError,'differs from the observed compositing layer'):
+            bind_blends((web,native),1.5,root,mock,{},fractional_outline=True,read_native_outline=readback)
 
     def test_half_pixel_popup_focus_requires_the_actual_opaque_clipped_owner(self):
         web, native = [hard_shadow_stack(side) for side in ('web','native')]

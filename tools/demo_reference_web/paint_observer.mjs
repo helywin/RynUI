@@ -744,10 +744,18 @@ function focusHaloCommand(log,layer,bounds,popup) {
   return match;
 }
 
-async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale,popup=null,clippedFocusControl=null) {
+const focusPaintProperties=['background-color','background-clip','background-origin','box-shadow',
+  ...['top','right','bottom','left'].flatMap(side=>['width','style','color'].map(field=>`border-${side}-${field}`)),
+  ...['top-left','top-right','bottom-right','bottom-left'].map(corner=>`border-${corner}-radius`)];
+
+function focusControlPaint(node) {
+  return Object.fromEntries(focusPaintProperties.map(name=>[name,node.style[name]]));
+}
+
+async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale,popup=null,focusControl=null) {
   const bounds=node.actual.bounds;
   if (popup && !popupContainsRect(node,popup.isolated_shadow_group,bounds)) return null;
-  const fractionalPopup=popup && scale===1.5 && clippedFocusControl;
+  const fractionalPopup=popup && scale===1.5 && focusControl;
   const aperture={x:bounds.x-2,y:bounds.y-2,width:bounds.width+4,height:bounds.height+4};
   if (!Object.values(aperture).every(value=>Number.isInteger(value*scale)) ||
       aperture.width*scale>544 || aperture.height*scale>80) return null;
@@ -802,9 +810,9 @@ async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale,popup
       if (before?.length!==4*backing.width*backing.height || !before.every(value=>value===255)) return null;
       const {bounds:clipBounds,radius:clipRadius}=popup.isolated_shadow_group;
       const clip={bounds:clipBounds,radius:clipRadius};
-      const png=await clippedFocusControl({bounds,radius,popup:clip});
-      if (png===null) return null;
-      const rgb=await decode({png,width:crop.width,height:crop.height});
+      const control=await focusControl({bounds,paint:focusControlPaint(node),popup:clip});
+      if (!control) return null;
+      const rgb=await decode({png:control.png,width:crop.width,height:crop.height});
       return {source,layer_id:layer.layerId,command,bounds,radius,
         focus_prefix:{source:'independent Chromium clipped focus control',last_command:command+3,
           width:crop.width,height:crop.height,rgb,backdrop_command:command-1,
@@ -828,11 +836,28 @@ async function observeFocusHalo(cdp,node,compositorLayers,logByLayer,scale,popup
       const opaque=before?.length===4*backing.width*backing.height && before.every(value=>value===255);
       const transparent=scale===1.5 && !popup && !layer.rootSurface &&
         before?.length===4*backing.width*backing.height && before.every(value=>value===0);
-      if (opaque || transparent) {
+      const prefix={last_command:last,width:crop.width,height:crop.height,backdrop_command:first};
+      if (transparent && focusControl) {
+        // Snapshot playback does not reproduce device-space rasterization of
+        // a separately composited layer. Use its measured placement in a
+        // clean browser context and crop the resulting full device capture.
+        const compositorBounds={x:layer.transform[12],y:layer.transform[13],width:layer.width,height:layer.height};
+        const control=await focusControl({bounds,paint:focusControlPaint(node),compositorBounds});
+        if (control) {
+          const deviceAperture={x:aperture.x*scale,y:aperture.y*scale,width:crop.width,height:crop.height};
+          const body=await decode({png:control.png,width:control.width,height:control.height,crop:deviceAperture});
+          if (body!==null) {
+            result.compositor_bounds=compositorBounds;
+            result.focus_prefix={...prefix,source:'independent Chromium composited focus control',rgb:body,
+              backdrop_sha256:crypto.createHash('sha256').update(before).digest('hex'),
+              transparent_backdrop:true,compositor_bounds:control.compositorBounds};
+          }
+        }
+      } else if (opaque) {
         const body=await replay(last);
-        if (body!==null) result.focus_prefix={source,last_command:last,width:crop.width,height:crop.height,rgb:body,
-          backdrop_command:first,backdrop_sha256:crypto.createHash('sha256').update(before).digest('hex'),
-          ...(popup?{popup_backdrop:popup.backend_node_id}:transparent?{transparent_backdrop:true}:{})};
+        if (body!==null) result.focus_prefix={...prefix,source,rgb:body,
+          backdrop_sha256:crypto.createHash('sha256').update(before).digest('hex'),
+          ...(popup?{popup_backdrop:popup.backend_node_id}:{})};
       }
     }
     return result;
@@ -1250,7 +1275,7 @@ async function observeOpacitySurface(cdp, node, layers, compositorLayers, logByL
     ...(svg?{svg_paint:svg}:{}),...(body?{clipped_body:body}:{})};
 }
 
-export async function observePaintStack(cdp, identities, {nonce,step,revision,viewport,compositorLayers=[],clippedFocusControl}) {
+export async function observePaintStack(cdp, identities, {nonce,step,revision,viewport,compositorLayers=[],focusControl}) {
   const liveViewport=(await cdp.send('Runtime.evaluate',{expression:'({scroll_x:scrollX,scroll_y:scrollY,width:innerWidth,height:innerHeight,dpr:devicePixelRatio})',returnByValue:true})).result.value;
   const objectGroup = 'readonly-paint-roots';
   let roots;
@@ -1322,7 +1347,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
           layer.style.opacity==='1' && layer.style.transform==='none' && layer.style['mix-blend-mode']==='normal' &&
           layer.composition_group_path.every(group=>group.opacity==='1')) {
         if (liveViewport.dpr===1.5) {
-          const witness=await observeFocusHalo(cdp,layer,compositorLayers,layerLogs,1.5);
+          const witness=await observeFocusHalo(cdp,layer,compositorLayers,layerLogs,1.5,null,focusControl);
           if (witness) layer.focus_halo=witness;
         } else {
           const witness=await observeHardShadowBackdrop(cdp,layer,compositorLayers,layerLogs,liveViewport.dpr);
@@ -1356,7 +1381,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
     const witness=await observeIsolatedShadowGroup(cdp,layer,compositorLayers,layerLogs,layers,liveViewport.dpr);
     if (witness) layer.isolated_shadow_group=witness;
   }
-  if (liveViewport.dpr===1 || (liveViewport.dpr===1.5 && clippedFocusControl)) {
+  if (liveViewport.dpr===1 || (liveViewport.dpr===1.5 && focusControl)) {
     const popups=layers.filter(layer=>layer.isolated_shadow_group);
     for (const node of layers) {
       if (liveViewport.dpr===1 && !node.opaque_outline_surface && node.actual.clips?.length===0 &&
@@ -1386,7 +1411,7 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
           node.style['box-shadow']==='rgba(5, 145, 255, 0.1) 0px 0px 0px 2px' &&
           node.style.opacity==='1' && node.style.transform==='none' && node.style['mix-blend-mode']==='normal' &&
           node.composition_group_path.every(group=>group.opacity==='1')) {
-        const witness=await observeFocusHalo(cdp,node,compositorLayers,layerLogs,liveViewport.dpr,popup,clippedFocusControl);
+        const witness=await observeFocusHalo(cdp,node,compositorLayers,layerLogs,liveViewport.dpr,popup,focusControl);
         if (witness?.focus_prefix) node.focus_halo=witness;
       }
       if (liveViewport.dpr!==1 || node.opaque_outline_surface) continue;

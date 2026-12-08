@@ -624,6 +624,8 @@ def _observed_focus_prefix(spec, row, dpr):
     popup = prefix.get('popup_backdrop') if isinstance(prefix,dict) else None
     transparent = prefix.get('transparent_backdrop') if isinstance(prefix,dict) else None
     fractional = dpr==1.5 and popup is not None
+    composited_source = 'independent Chromium composited focus control'
+    composited = isinstance(prefix,dict) and prefix.get('source')==composited_source
     source = row['source']
     actual = source['actual']
     if popup is not None and (dpr not in (1,1.5) or kind!='Chromium LayerTree.replaySnapshot' or type(popup) is not int or
@@ -634,6 +636,16 @@ def _observed_focus_prefix(spec, row, dpr):
         raise ProtocolError('Chromium focus prefix lacks the actual clipped popup owner')
     if transparent is not None and (transparent is not True or dpr!=1.5 or popup is not None or row['clips']):
         raise ProtocolError('Chromium transparent focus backdrop is not a standalone layer')
+    if composited or 'compositor_bounds' in evidence or isinstance(prefix,dict) and 'compositor_bounds' in prefix:
+        layer = evidence.get('compositor_bounds')
+        bounds = actual['bounds']
+        if (not composited or transparent is not True or not isinstance(layer,dict) or
+                layer.keys()!={'x','y','width','height'} or prefix.get('compositor_bounds')!=layer or
+                any(type(value) not in (int,float) or not math.isfinite(value) or value*dpr!=round(value*dpr)
+                    for value in layer.values()) or
+                any(layer[axis]>bounds[axis]-2 or layer[axis]+layer[extent]<bounds[axis]+bounds[extent]+2
+                    for axis,extent in (('x','width'),('y','height')))):
+            raise ProtocolError('Chromium focus control differs from the observed compositing layer')
     phase = (0,0)
     if fractional:
         origin,clip = prefix.get('layer_origin'),prefix.get('popup_clip')
@@ -647,7 +659,11 @@ def _observed_focus_prefix(spec, row, dpr):
             raise ProtocolError('Chromium focus control requires the measured half-pixel origin')
     shared = kind=='Chromium LayerTree.replaySnapshot' and (popup is not None or observed_focus_halo(row,dpr) is not None)
     width,height = int(spec[2]+4*dpr),int(spec[3]+4*dpr)
-    prefix_source = 'independent Chromium clipped focus control' if fractional else 'Chromium LayerTree.replaySnapshot'
+    prefix_source = 'Chromium LayerTree.replaySnapshot'
+    if fractional:
+        prefix_source = 'independent Chromium clipped focus control'
+    elif composited:
+        prefix_source = composited_source
     if (not (direct or shared) or
             evidence.get('bounds')!=row['source']['actual']['bounds'] or type(radius) not in (int,float) or radius*dpr!=spec[4] or
             not isinstance(evidence.get('layer_id'),str) or not evidence['layer_id'].isdigit() or

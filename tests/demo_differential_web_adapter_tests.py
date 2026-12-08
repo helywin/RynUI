@@ -468,6 +468,22 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         inside = center+3*18*516
         self.assertEqual(tuple(rgb[center:center+3]),(230,244,255))
         self.assertEqual(tuple(rgb[inside:inside+3]),(255,255,255))
+        for step, identity in (('virtual-mounted','gallery.select.virtual'),('async-mounted','gallery.select.async')):
+            checkpoint = next(row for row in rows if row['type']=='checkpoint' and row['step']==step)
+            reference = checkpoint['resources']['context_tiles'][2]
+            tile = json.loads((output/reference['path']).read_bytes())
+            owner, = (row for row in tile['paint_stack']['layers'] if 'focus_halo' in row and
+                      identity in row['owner_targets'])
+            halo = owner['focus_halo']
+            prefix = halo['focus_prefix']
+            self.assertEqual(prefix['source'],'independent Chromium composited focus control')
+            self.assertEqual(prefix['compositor_bounds'],halo['compositor_bounds'])
+            self.assertEqual((prefix['backdrop_command'],prefix['last_command']),(halo['command']-1,halo['command']+3))
+            self.assertTrue(prefix['transparent_backdrop'])
+            width,height = prefix['width'],prefix['height']
+            self.assertEqual((width,height),(halo['width'],halo['height']))
+            self.assertEqual(prefix['backdrop_sha256'],hashlib.sha256(bytes(4*width*height)).hexdigest())
+            self.assertEqual(len(base64.b64decode(prefix['rgb'],validate=True)),width*height*3)
         rejected = next(row for row in rows if row['type']=='checkpoint' and row['step']=='rejected')
         reference = rejected['resources']['context_tiles'][0]
         tile = json.loads((output/reference['path']).read_bytes())
