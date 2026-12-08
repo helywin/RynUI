@@ -549,12 +549,16 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         native_border['clips'] = []
         web_border['source'] = {'backend_node_id':17}
         web_shadow = sides[0]['active'][-1]
-        web_shadow['d3d12_shadow_outline_prefix'] = frozenset({17}),(web_mask,)*3
+        web_shadow['d3d12_shadow_outline_prefix'] = frozenset({17})
+        web_shadow['d3d12_ordered_shadow_sources'] = (lambda: (web_mask[0],)*3),None,2,1,point
         ordered = (19,116,252),observed[1]
         self.assertEqual(compare(*point,colors=ordered),ordered[0])
         self.assertIsNone(compare(*point))
         web_border['source']['backend_node_id'] = 18
         self.assertIsNone(compare(*point,colors=ordered))
+        web_border['source']['backend_node_id'] = 17
+        web_shadow.pop('d3d12_ordered_shadow_sources')
+        self.assertIsNone(compare(*point))
 
     def test_d3d12_shadow_over_partial_focus_stroke_needs_a_verified_prefix(self):
         from demo_differential.comparison import _encoded_d3d12_shadow_over_outline

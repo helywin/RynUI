@@ -409,15 +409,7 @@ class ShapeWitnesses:
                 owned.setdefault(row['source']['source_material_id'], []).append(row)
         inputs = [(rows, request) for rows in owned.values()
                   if (request := shadow_group_request(rows, dpr)) is not None]
-        outlines = {}
-        if self.flat_black_rgb8 and dpr==1.5:
-            for rows,(spec,_) in inputs:
-                source = rows[0]['source']
-                if (nodes := _shadow_outline_nodes(source['isolated_shadow_group'])):
-                    outlines[source['source_material_id']] = (nodes,tuple((*spec[:-1],(shadow,)) for shadow in spec[-1]))
-        controls = [spec for _,(spec,_) in inputs]
-        controls.extend(spec for _,specs in outlines.values() for spec in specs)
-        needed = list(dict.fromkeys(spec for spec in controls if spec not in self.shadow_groups))
+        needed = list(dict.fromkeys(spec for _,(spec,_) in inputs if spec not in self.shadow_groups))
         for start in range(0, len(needed), 8):
             self._shadow_batch(needed[start:start+8])
         white_groups = []
@@ -435,11 +427,6 @@ class ShapeWitnesses:
             if (self.flat_black_rgb8 and dpr == 1.5 and native_origin is not None and native_overlap_limit is not None):
                 self._bind_native_shadow_aperture(rows,native,spec,shift,witness,native_origin,layers,native_layers,
                                                   native_overlap_limit,sample=sample,grouped=grouped)
-                if (outline := outlines.get(rows[0]['source']['source_material_id'])) is not None:
-                    nodes,specs = outline
-                    masks = tuple((self.shadow_groups[key],key[6],key[7],shift) for key in specs)
-                    for row in rows:
-                        row['d3d12_shadow_outline_prefix'] = nodes,masks
             if self.paired_shadow_rgb8 and (opaque := self.shadow_opaque.get(spec)) is not None:
                 if grouped:
                     opaque = self.shadow_grouped[spec]
@@ -580,6 +567,9 @@ class ShapeWitnesses:
         ordered = (web_sources,native_sources,width,height,shift)
         for row in (*web,*native):
             row['d3d12_ordered_shadow_sources'] = ordered
+        if outlines := _shadow_outline_nodes(source):
+            for row in web:
+                row['d3d12_shadow_outline_prefix'] = outlines
         # A nearby focus halo can underlie the popup shadow. Match the source
         # preceding that popup on both sides before preparing a joined readback.
         web_start = next(index for index,row in enumerate(web_layers) if row is web[0])
