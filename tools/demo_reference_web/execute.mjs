@@ -671,7 +671,8 @@ try {
           const input={...outline.geometry,
             ...(outline.composited_placement?{composited_placement:outline.composited_placement}:{}),
             ...(outline.root_surface?{root_surface:true}:{}),
-            ...(outline.popup_backdrop?{opaque_backdrop:true}:{})};
+            ...(outline.popup_backdrop?{opaque_backdrop:true}:{}),
+            ...(outline.clear_backdrop?{clear_surface:true}:{})};
           outlineSources.set(JSON.stringify(input),input);
         }
         expect(screenshot.readUInt32BE(16) === Math.round(fixture.viewport.width * fixture.viewport.dpr), 'capture width/DPR mismatch');

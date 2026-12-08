@@ -693,6 +693,45 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         web_shadow['d3d12_clear_shadow_prefix_bottom'] = 2
         self.assertIsNone(_encoded_d3d12_shadow_over_outline({},sides,separate,*point))
 
+    def test_same_layer_shadows_replay_premultiplied_outline_coverage(self):
+        from demo_differential.comparison import _encoded_d3d12_shadow_over_outline
+
+        point = (4,5)
+        readback = bytes((247,247,247,255))
+        group = (3,(bytes((8,)),1,1,point),lambda color:(readback,1,1,point))
+        draws = (lambda:(bytes((6,)),bytes((0,)),bytes((3,))),lambda:(readback,),1,1,point)
+        shadow = dict(kind='shadow',d3d12_shadow_backdrop=group,d3d12_ordered_shadow_sources=draws,
+                      d3d12_shadow_domain=(bytes((1,)),1,1,point))
+        bounds = dict(x=0,y=0,width=24,height=24)
+        source = dict(backend_node_id=9,opaque_outline_surface=dict(layer_id='4',command=8))
+        common = dict(alpha=1,opacity=1,groups=[],clips=[],bounds=bounds,radii=(4,)*4)
+        web_fill = dict(common,kind='fill',source=source)
+        native_fill = dict(common,kind='fill')
+        web_border = dict(common,kind='border',widths=(1,)*4,color=(217/255,)*3,source=source)
+        native_border = dict(common,kind='outline',width=1,offset_width=0,color=(217/255,)*3)
+        layers = (web_fill,web_border),(native_fill,native_border)
+        receipt = dict(layer_id='4',clip_command=12)
+        web_shadow = dict(shadow,d3d12_shadow_outline_prefix={9},source=dict(isolated_shadow_group=receipt))
+        sides = [dict(active=[*rows,overlay],variable=[0,1,2])
+                 for rows,overlay in zip(layers,(web_shadow,shadow),strict=True)]
+        aperture = layers,bytes((223,223,223,254)),bytes((224,)*3),1,1,point
+        web_fill['verified_clear_outline_aperture'] = web_border['verified_clear_outline_aperture'] = aperture
+        observed = (214,)*3,(217,)*3
+
+        def compare(actual=observed):
+            return _encoded_d3d12_shadow_over_outline({},sides,actual,*point)
+
+        self.assertEqual(compare(),observed[0])
+        self.assertIsNone(compare(((247,)*3,observed[1])))
+        self.assertIsNone(compare((observed[0],(247,)*3)))
+        native_border['clips'] = [dict(x=2.95,y=0,width=10,height=10)]
+        self.assertIsNone(compare())
+        native_border['clips'] = []
+        receipt['layer_id'] = '5'
+        self.assertIsNone(compare())
+        receipt.update(layer_id='4',clip_command=7)
+        self.assertIsNone(compare())
+
     def test_popup_shadow_replays_a_verified_colored_prefix_at_both_encodings(self):
         from demo_differential.comparison import _encoded_shadow_over_blend
 

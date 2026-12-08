@@ -562,7 +562,7 @@ async function shadowOutlinePrefixMembers(cdp,log,layer,witness,nodes,dpr) {
       if (!owner || owner===node.backend_node_id || !node.ancestry.includes(owner)) continue;
       if (!node.opaque_outline_surface) {
         const aperture={...bounds,height:bounds.height+2};
-        const backdrop=await replayOutlineOnWhite(cdp,layer,log,command,aperture);
+        const backdrop=await replayOutlineBackdrop(cdp,layer,log,command,aperture);
         if (!backdrop) continue;
         node.opaque_outline_surface={source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,
           command,bounds,geometry:opaqueOutlineControlGeometry(geometry,bounds,dpr),
@@ -570,6 +570,11 @@ async function shadowOutlinePrefixMembers(cdp,log,layer,witness,nodes,dpr) {
       }
       const outline=node.opaque_outline_surface;
       if (outline.layer_id!==layer.layerId || outline.command!==command || !outline.shared_backdrop) continue;
+    } else if (dpr===1.5 && !node.opaque_outline_surface &&
+               Object.values(bounds).every(value=>Number.isInteger(value*dpr))) {
+      const clear=await replayOutlineBackdrop(cdp,layer,log,command,bounds,command-2,0);
+      if (clear) node.opaque_outline_surface={source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,
+        command,bounds,geometry,clear_backdrop:clear};
     }
     members.push({node:node.backend_node_id,command});
   }
@@ -716,7 +721,7 @@ async function observeOpaqueOutline(cdp,node,compositorLayers,logByLayer,geometr
   }
   if (geometry.shadow && !layer.rootSurface && layer.backendNodeId && layer.backendNodeId!==node.backend_node_id &&
       node.ancestry.includes(layer.backendNodeId)) {
-    const backdrop=await replayOutlineOnWhite(cdp,layer,log,command,aperture);
+    const backdrop=await replayOutlineBackdrop(cdp,layer,log,command,aperture);
     if (backdrop) result.shared_backdrop={node:layer.backendNodeId,...backdrop};
   }
   if (phased) {
@@ -738,7 +743,7 @@ async function observeRootOutline(cdp,node,compositorLayers,logByLayer,geometry)
   }
   if (matches.length!==1) return null;
   const {layer,log,command}=matches[0];
-  const rootBackdrop=await replayOutlineOnWhite(cdp,layer,log,command,bounds,command-1);
+  const rootBackdrop=await replayOutlineBackdrop(cdp,layer,log,command,bounds,command-1);
   return rootBackdrop?{source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,
     command,bounds,geometry,root_backdrop:rootBackdrop}:null;
 }
@@ -786,7 +791,7 @@ function popupBodyStart(log,receipt) {
     JSON.stringify(body.params.rrect)===JSON.stringify(log[white].params.rrect) ? white+3 : null;
 }
 
-async function replayOutlineOnWhite(cdp,layer,log,command,aperture,last=command-9) {
+async function replayOutlineBackdrop(cdp,layer,log,command,aperture,last=command-9,backdrop=255) {
   if ((!layer.rootSurface && (layer.width>768 || layer.height>384)) || layer.transform?.length!==16) return null;
   const x=aperture.x-layer.transform[12],y=aperture.y-layer.transform[13];
   const crop={...aperture,x,y};
@@ -810,10 +815,12 @@ async function replayOutlineOnWhite(cdp,layer,log,command,aperture,last=command-
     const prior=await replay(last,false);
     if (prior===null) return null;
     const before=Buffer.from(prior,'base64');
-    if (before.length!==4*crop.width*crop.height || !before.every(value=>value===255)) return null;
+    if (before.length!==4*crop.width*crop.height || !before.every(value=>value===backdrop)) return null;
+    const prefix={last_command:last,sha256:crypto.createHash('sha256').update(before).digest('hex')};
+    if (backdrop===0) return prefix;
     const rgb=await replay(command,true);
     if (rgb===null) return null;
-    return {last_command:last,sha256:crypto.createHash('sha256').update(before).digest('hex'),rgb};
+    return {...prefix,rgb};
   } finally {
     await cdp.send('LayerTree.releaseSnapshot',{snapshotId});
   }
@@ -877,7 +884,7 @@ async function observePopupOutline(cdp,node,popup,layer,logByLayer,geometry,dpr)
   const log=await compositorCommands(cdp,layer,logByLayer);
   const command=outlineCommandInPaintSpace(log,layer,bounds,geometry,outlineDrawMatcher(geometry),receipt);
   if (command===null) return null;
-  const backdrop=await replayOutlineOnWhite(cdp,layer,log,command,aperture);
+  const backdrop=await replayOutlineBackdrop(cdp,layer,log,command,aperture);
   return backdrop?{source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,command,bounds,
     geometry:opaqueOutlineControlGeometry(geometry,bounds,dpr,receipt),
     popup_backdrop:{node:popup.backend_node_id,...backdrop}}:null;

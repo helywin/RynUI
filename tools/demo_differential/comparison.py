@@ -1865,12 +1865,14 @@ def _encoded_d3d12_halo_shadow(sides, observed, x, y):
 
 def _encoded_d3d12_shadow_over_outline(pixels, sides, observed, x, y):
     if observed[0]==observed[1] or ((x,y) not in pixels and
-            not any('verified_outline_aperture' in row for row in sides[0]['active'])):
+            not any('verified_outline_aperture' in row or 'verified_clear_outline_aperture' in row
+                    for row in sides[0]['active'])):
         return None
     prefixes,groups,borders = [],[],[]
     ordered = None
     aperture = None
     separate = False
+    transparent = False
     for index,side in enumerate(sides):
         active = side['active']
         suffix = _d3d12_shadow_suffix(active,side['variable'],x,y)
@@ -1880,10 +1882,19 @@ def _encoded_d3d12_shadow_over_outline(pixels, sides, observed, x, y):
         row = active[first-1]
         if index == 0:
             source = row.get('source', {})
-            if source.get('opaque_outline_surface',{}).get('geometry',{}).get('layout_offset') is not None:
-                overlay = active[-1]
+            receipt = source.get('opaque_outline_surface',{})
+            overlay = active[-1]
+            same_layer = source.get('backend_node_id') in overlay.get('d3d12_shadow_outline_prefix',())
+            shadow_receipt = overlay.get('source',{}).get('isolated_shadow_group',{})
+            if (same_layer and 'verified_clear_outline_aperture' in row and
+                    receipt.get('layer_id')==shadow_receipt.get('layer_id') and
+                    type(command:=receipt.get('command')) is int and
+                    type(clip_command:=shadow_receipt.get('clip_command')) is int and command<clip_command):
+                aperture = row['verified_clear_outline_aperture']
+                transparent = True
+                ordered = overlay.get('d3d12_ordered_shadow_sources')
+            elif receipt.get('geometry',{}).get('layout_offset') is not None:
                 aperture = row.get('verified_outline_aperture')
-                same_layer = source.get('backend_node_id') in overlay.get('d3d12_shadow_outline_prefix',())
                 separate = aperture is not None and not same_layer and _d3d12_shadow_prefix_is_clear(overlay,x,y)
                 if same_layer or separate:
                     ordered = overlay.get('d3d12_ordered_shadow_sources')
@@ -1916,7 +1927,15 @@ def _encoded_d3d12_shadow_over_outline(pixels, sides, observed, x, y):
 
         def encode_ordered(expected):
             web,native = expected
-            web = _web_opaque_shadow_codes(web,alphas)
+            if transparent:
+                alpha = web[3]
+                premultiplied = tuple((channel*alpha+127)//255 for channel in web[:3])
+                web = _web_opaque_shadow_codes(premultiplied,alphas)
+                for opacity in alphas:
+                    alpha = opacity+alpha*(256-opacity)//256
+                web = tuple(channel+255-alpha for channel in web)
+            else:
+                web = _web_opaque_shadow_codes(web,alphas)
             if web != observed[0]:
                 return None
             return web,_d3d12_ordered_shadow_codes(native,read_sources(),at)
@@ -1925,8 +1944,9 @@ def _encoded_d3d12_shadow_over_outline(pixels, sides, observed, x, y):
             layers,web,native,width,height,(left,top) = aperture
             if not (left<=x<left+width and top<=y<top+height):
                 return None
-            start = 3*((y-top)*width+x-left)
-            expected = tuple(web[start:start+3]),tuple(native[start:start+3])
+            i = (y-top)*width+x-left
+            channels = 4 if transparent else 3
+            expected = tuple(web[i*channels:(i+1)*channels]),tuple(native[i*3:i*3+3])
             pixels = {(x,y):[(layers,expected)]}
         return verified_blend(pixels,x,y,1.5,prefixes,observed,encode=encode_ordered)
     if borders[0]!=borders[1]:

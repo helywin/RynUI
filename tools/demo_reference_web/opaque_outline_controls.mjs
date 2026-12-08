@@ -191,7 +191,7 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
       await cdp.send('LayerTree.enable');
     }
     const controls=[];
-    for (const {root_surface,opaque_backdrop,...geometry} of sources.values()) {
+    for (const {root_surface,opaque_backdrop,clear_surface,...geometry} of sources.values()) {
       const {width:w,height:h,radius,stroke,color,shadow,composited_placement:placement,
         layout_offset:offset,layout_clip:parentClip}=geometry;
       const isolated=!root_surface && !opaque_backdrop && !placement && !offset;
@@ -210,7 +210,7 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
           height:${parentClip.height}px;border-radius:${parentClip.radius}px;background:white;overflow:hidden">`:'';
       const localX=placement?.x??(parentClip?-parentClip.x:left);
       const localY=placement?.y??(parentClip?-parentClip.y:top);
-      await page.setContent(`<style>html,body{margin:0;background:white}body{height:${height+scroll}px}
+      await page.setContent(`<style>html,body{margin:0;background:${clear_surface?'transparent':'white'}}body{height:${height+scroll}px}
         div{box-sizing:border-box;position:absolute}#outline{left:${localX}px;top:${localY}px;
         width:${w}px;height:${h}px;${edge}border-radius:${radius}px;
         ${isolated?'transform:translateZ(0);':''}box-shadow:${boxShadow};}</style>${layer}<div id="outline"></div>${layer?'</div>':''}`);
@@ -227,7 +227,7 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
       if (actual.boxShadow!==boxShadow || actual.hasTransform!==isolated) {
         throw new Error('independent opaque outline lost its shadow or compositor transform');
       }
-      const capture={scale:'device',animations:'disabled',caret:'hide',timeout:5000};
+      const capture={scale:'device',animations:'disabled',caret:'hide',timeout:5000,omitBackground:!!clear_surface};
       if (placement) {
         // Observe the full viewport layer before screenshot clipping changes its transform.
         await page.screenshot(capture);
@@ -241,12 +241,13 @@ export async function renderOpaqueOutlineControls(browser,viewport,sources) {
       // the complete independently rasterized frame for this physical crop.
       const png=await page.screenshot(offset?capture:{...capture,clip});
       const extent=offset?viewport:clip;
-      if (png[24]!==8 || png[25]!==2 || png.readUInt32BE(16)!==Math.ceil(extent.width*dpr) ||
+      if (png[24]!==8 || png[25]!==(clear_surface?6:2) || png.readUInt32BE(16)!==Math.ceil(extent.width*dpr) ||
           png.readUInt32BE(20)!==Math.ceil(extent.height*dpr) || png.length>65536) {
         throw new Error('independent opaque outline RGB8 aperture differs');
       }
       controls.push({geometry,dpr,source:'independent Chromium composited outline',png:png.toString('base64'),
         ...(root_surface?{root_surface}:{}),
+        ...(clear_surface?{clear_surface}:{}),
         ...(offset?{aperture:Object.fromEntries(Object.entries(clip).map(([key,value])=>[key,value*dpr]))}:{}),
         sha256:crypto.createHash('sha256').update(png).digest('hex')});
     }

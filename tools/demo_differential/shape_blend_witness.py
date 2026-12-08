@@ -106,19 +106,23 @@ def opaque_outline_controls(rows, dpr, image_module):
         placement = g.get('composited_placement')
         offset = g.get('layout_offset')
         clip = g.get('layout_clip')
+        clear = row.get('clear_surface',False)
+        root_surface = row.get('root_surface',False)
         fields = ({'width','height','radius','stroke','color'} | ({'shadow'} if shadow else set()) |
                   ({'composited_placement'} if placement is not None else set()) |
                   ({'layout_offset'} if offset is not None else set()) | ({'layout_clip'} if clip is not None else set()))
         colors = (_GRAY_OUTLINE,_BLUE_OUTLINE) if shadow else (_GRAY_OUTLINE,)
-        if (set(g) != fields or (shadow and dpr not in (1,1.5)) or
+        if (set(g) != fields or (shadow and dpr not in (1,1.5)) or type(clear) is not bool or
+                (clear and (dpr!=1.5 or shadow or root_surface or placement or offset or clip)) or
                 any(type(g[k]) is not int for k in ('width','height','radius','stroke')) or
                 not 1 < g['radius'] <= 16 or not 2*g['radius'] <= min(g['width'],g['height']) or
-                max(g['width'],g['height']) > (340 if dpr==1 else 332) or g['stroke'] != 1 or
+                max(g['width'],g['height']) > (340 if dpr==1 or clear else 332) or g['stroke'] != 1 or
                 not isinstance(g['color'],list) or tuple(g['color']) not in colors):
             raise ProtocolError('invalid independent Chromium outline geometry')
         geometry = (g['width'],g['height'],g['radius']) + ((True,) if shadow else ())
-        key = _outline_control_key(geometry,tuple(g['color']),dpr,placement,offset,clip,
-                                   root_surface=row.get('root_surface',False))
+        key = _outline_control_key(geometry,tuple(g['color']),dpr,placement,offset,clip,root_surface=root_surface)
+        if clear:
+            key = (*key,'clear')
         encoded = row.get('png')
         counts[shadow] += 1
         if not isinstance(encoded, str) or len(encoded) > 87384 or key in controls or counts[shadow] > 16:
@@ -141,7 +145,7 @@ def opaque_outline_controls(rows, dpr, image_module):
             if len(png) > 65536 or hashlib.sha256(png).hexdigest() != row.get('sha256'):
                 raise ValueError('outline PNG digest differs')
             with image_module.open(io.BytesIO(png)) as picture:
-                if picture.format != 'PNG' or picture.mode != 'RGB' or max(picture.size)>3072:
+                if picture.format != 'PNG' or picture.mode != ('RGBA' if clear else 'RGB') or max(picture.size)>3072:
                     raise ValueError('outline PNG dimensions, channels or profile differ')
                 if offset is None:
                     if picture.size!=size:
@@ -193,6 +197,12 @@ def _observed_outline(fill, geometry, color=(217,217,217)):
             receipt['root_surface'] is True and len(geometry)==4 and root is None and shared is None and
             not clips and not receipt.get('composited_placement') and 'layout_offset' not in rendered):
         return False
+    if clear := receipt.get('clear_backdrop'):
+        width,height = map(int,geometry[:2])
+        return (not clips and shared is None and root is None and len(geometry)==3 and
+                0<width<=340 and 0<height<=340 and isinstance(clear,dict) and
+                type(clear.get('last_command')) is int and clear['last_command']==receipt['command']-2>0 and
+                clear.get('sha256')==hashlib.sha256(bytes(4*width*height)).hexdigest())
     if root is not None:
         width,height = map(int,geometry[:2])
         return (not clips and shared is None and len(geometry)==3 and isinstance(root,dict) and
@@ -397,6 +407,66 @@ def _focus_mask_fits(width,height,spread):
     return max(width,height)+2*(math.ceil(spread)+1)<=512
 
 
+def _plain_outline_boxes(rows, side, *, allow_translucent=False):
+    for fill,border in zip(rows,rows[1:]):
+        layers = fill,border
+        if fill['kind']!='fill' or border['kind']!=('border' if side=='web' else 'outline'):
+            continue
+        translucent = (allow_translucent and fill['color']==(0,)*3 and
+                       struct.pack('<f',fill['alpha'])==_ACTIVE_BLACK)
+        if ((not translucent and (fill['color']!=(1,)*3 or fill['alpha']!=1)) or border['alpha']!=1 or
+                any(row['opacity']!=1 or any(opacity!=1 for _,opacity in row['groups']) for row in layers)):
+            continue
+        centerline = False
+        if side=='web':
+            if (border['source'] is not fill['source'] or len(set(border['widths']))!=1 or
+                    border['bounds']!=fill['bounds'] or _radius(border)!=_radius(fill)):
+                continue
+            bounds,radius,width = border['bounds'],_radius(border),border['widths'][0]
+        else:
+            width = border['width']
+            radius = _radius(border)+width
+            bounds = _inset(border['bounds'],-width)
+            centerline = translucent and fill['bounds']==_inset(bounds,width*.5)
+            inset = width*.5 if centerline or not translucent else 0
+            if border['offset_width']!=0 or fill['bounds']!=_inset(bounds,inset) or _radius(fill)!=radius-inset:
+                continue
+        yield layers,bounds,radius,width,translucent,centerline
+
+
+def bind_clear_outlines(inventories, controls, read_native):
+    if not any(key[-1]=='clear' for key in controls):
+        return
+    pairs = {}
+    for side,rows in zip(('web','native'),inventories,strict=True):
+        for layers,bounds,radius,stroke,_,_ in _plain_outline_boxes(rows,side):
+            geometry = bounds['width'],bounds['height'],radius
+            key = (*geometry,'clear')
+            x,y = bounds['x']*1.5,bounds['y']*1.5
+            color = _rgb8(layers[1]['color'])
+            if (key not in controls or stroke!=1 or color!=_GRAY_OUTLINE or
+                    not all(value==int(value) for value in (x,y))):
+                continue
+            if side=='web' and (not layers[0]['source'].get('opaque_outline_surface',{}).get('clear_backdrop') or
+                                not _observed_outline(layers[0],geometry,color)):
+                continue
+            pairs.setdefault((key,x,y),{}).setdefault(side,[]).append(layers)
+    for (key,x,y),matches in pairs.items():
+        if len(matches)!=2 or any(len(rows)!=1 for rows in matches.values()):
+            continue
+        layers = matches['web'][0],matches['native'][0]
+        native = read_native(layers[1])
+        if native is None:
+            continue
+        rgba,width,height = controls[key]
+        rgb,span,lines = native
+        if ((width,height)!=(span,lines) or len(rgba)!=4*width*height or len(rgb)!=3*width*height):
+            raise ProtocolError('independent clear outline apertures differ')
+        aperture = layers,rgba,rgb,width,height,(int(x),int(y))
+        for row in layers[0]:
+            row['verified_clear_outline_aperture'] = aperture
+
+
 def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False, outline_controls=(), *, wide_focus=False):
     translated_borders = set()
     for shadow, fill, border in zip(rows, rows[1:], rows[2:]):
@@ -531,35 +601,11 @@ def _stacks(rows, side, dpr, split_coverage=False, fractional_outline=False, out
                 fill_color, ox, oy, gap, split_focus, split_focus)
         layers = (shadow, fill, outline) if side == 'web' else (shadow, outline, fill)
         yield (spec, dx, dy), layers
-    for fill, border in zip(rows, rows[1:]):
-        layers = (fill, border)
-        if fill['kind'] != 'fill' or border['kind'] != ('border' if side == 'web' else 'outline'):
-            continue
-        split_stroke = split_coverage and dpr == 1
-        fractional_stroke = fractional_outline and dpr == 1.5
-        translucent_fill = ((split_stroke or fractional_stroke) and fill['color'] == (0., 0., 0.)
-                            and struct.pack('<f', fill['alpha']) == _ACTIVE_BLACK)
-        if ((not translucent_fill and (fill['color'] != (1., 1., 1.) or fill['alpha'] != 1))
-                or border['alpha'] != 1 or any(row['opacity'] != 1 or
-                       any(opacity != 1 for _, opacity in row['groups']) for row in layers)):
-            continue
-        centerline_fill = False
-        if side == 'web':
-            if (border['source'] is not fill['source'] or len(set(border['widths'])) != 1
-                    or border['bounds'] != fill['bounds'] or _radius(border) != _radius(fill)):
-                continue
-            bounds, radius, width = border['bounds'], _radius(border), border['widths'][0]
-        else:
-            width = border['width']
-            radius = _radius(border) + width
-            bounds = _inset(border['bounds'], -width)
-            # Select can submit the stroke-centerline shape while Button
-            # submits the outer box. The submitted fill selects the witness.
-            centerline_fill = translucent_fill and fill['bounds'] == _inset(bounds, width * .5)
-            fill_inset = width * .5 if centerline_fill or not translucent_fill else 0
-            if (border['offset_width'] != 0 or fill['bounds'] != _inset(bounds, fill_inset)
-                    or _radius(fill) != radius - fill_inset):
-                continue
+    split_stroke = split_coverage and dpr == 1
+    fractional_stroke = fractional_outline and dpr == 1.5
+    for layers,bounds,radius,width,translucent_fill,centerline_fill in _plain_outline_boxes(
+            rows,side,allow_translucent=split_stroke or fractional_stroke):
+        fill,border = layers
         color = _rgb8(border['color'])
         x, y, w, h, radius, width = (value * dpr for value in (
             bounds['x'], bounds['y'], bounds['width'], bounds['height'], radius, width))
@@ -1125,7 +1171,7 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
     if not entries:
         return None
     px, py = (x + .5) / dpr, (y + .5) / dpr
-    def admissible(allowed, side, rounded_core, popup, button_outline, layout_offset):
+    def admissible(allowed, side, rounded_core, popup, white_outline, full_clip):
         active = side['active']
         group_key = 'bound_shadow_pair' if dpr==1 else 'd3d12_shadow_backdrop'
         group = allowed[-1].get(group_key)
@@ -1133,7 +1179,7 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
                 all(row.get(group_key) is group for row in active) or
                 dpr != 1 and not d3d12_shadow_domain_contains(allowed[-1], x, y)):
             return False
-        if ((dpr == 1 or popup is not None or button_outline) and len(active) > 1 and
+        if ((dpr == 1 or popup is not None or white_outline) and len(active) > 1 and
                 not any(active[0] is row for row in allowed) and
                 (coverage := side.get('coverages')) is not None and
                 opaque_pixel_fill(active[0],coverage[0],x,y,dpr,rounded_core=rounded_core) and
@@ -1147,19 +1193,20 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
                 all(a is b for a, b in zip(observed_order, active, strict=True)) and
                 all(clip['x'] <= px < clip['x'] + clip['width'] and clip['y'] <= py < clip['y'] + clip['height']
                     for row in allowed for clip in row.get('clips', ())) and
-                (layout_offset is None or all(clip['x'] <= x/dpr and (x+1)/dpr <= clip['x']+clip['width'] and
+                (not full_clip or all(clip['x'] <= x/dpr and (x+1)/dpr <= clip['x']+clip['width'] and
                     clip['y'] <= y/dpr and (y+1)/dpr <= clip['y']+clip['height']
                     for row in allowed for clip in row.get('clips', ()))))
 
     matches = 0
     for layers, expected in entries:
-        web_fill = layers[0][-2] if len(layers[0])==3 else {}
+        clear_outline = len(layers[0])==2 and 'verified_clear_outline_aperture' in layers[0][0]
+        web_fill = layers[0][-2] if len(layers[0])==3 or clear_outline else {}
         source = web_fill.get('source',{})
         outline = source.get('opaque_outline_surface') or {}
         geometry = outline.get('geometry',{})
         layout_offset = geometry.get('layout_offset')
-        button_outline = dpr==1.5 and geometry.get('shadow') is True and (
-            layout_offset is not None or geometry.get('color')==list(_GRAY_OUTLINE))
+        white_outline = dpr==1.5 and (clear_outline or
+            geometry.get('shadow') is True and (layout_offset is not None or geometry.get('color')==list(_GRAY_OUTLINE)))
         shared = outline.get('shared_backdrop') or (outline.get('popup_backdrop') if layout_offset is not None else None)
         if (shared is not None and (not sides[0]['active'] or
                 sides[0]['active'][0]['source'].get('backend_node_id')!=shared.get('node'))):
@@ -1186,7 +1233,7 @@ def verified_blend(pixels, x, y, dpr, sides, observed, *, encode=None):
                     base['source'].get('actual',{}).get('bounds')!=clip['bounds'] or _radius(base)!=clip['radius']):
                 continue
             popup = base['bounds'],clip['radius']
-        if (all(admissible(rows,side,enclosed,popup,button_outline,layout_offset)
+        if (all(admissible(rows,side,enclosed,popup,white_outline,layout_offset is not None or clear_outline)
                 for rows,side in zip(layers,sides,strict=True)) and
                 (expected if encode is None else encode(expected))==observed):
             matches += 1

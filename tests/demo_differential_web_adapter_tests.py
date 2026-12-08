@@ -979,6 +979,23 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
             geometry = dict(outline['geometry'],composited_placement=placement)
             self.assertEqual(sum(control['geometry']==geometry
                                  for control in rows[-1]['resources']['opaque_outline_controls']),1)
+            ref = delivered['resources']['context_tiles'][2]
+            delivery_layers = json.loads((output/ref['path']).read_bytes())['paint_stack']['layers']
+            shadow = next(layer['isolated_shadow_group'] for layer in delivery_layers
+                          if 'gallery.select.async.popup' in layer['owner_targets'] and layer.get('isolated_shadow_group'))
+            clear_outlines = [outline for layer in delivery_layers
+                              if (outline:=layer.get('opaque_outline_surface')) and outline.get('clear_backdrop')]
+            self.assertEqual(len(clear_outlines),2)
+            for outline in clear_outlines:
+                geometry = outline['geometry']
+                backdrop = outline['clear_backdrop']
+                self.assertEqual(outline['layer_id'],shadow['layer_id'])
+                self.assertLess(outline['command'],shadow['clip_command'])
+                self.assertEqual(backdrop['last_command'],outline['command']-2)
+                self.assertEqual(backdrop['sha256'],hashlib.sha256(bytes(4*geometry['width']*geometry['height'])).hexdigest())
+                control, = (record for record in rows[-1]['resources']['opaque_outline_controls']
+                            if record.get('clear_surface') and record['geometry']==geometry)
+                self.assertEqual(base64.b64decode(control['png'],validate=True)[25],6)
             for step, identity in (('virtual-mounted', 'virtual'), ('virtual-drafted', 'virtual'), ('async-mounted', 'async'),
                                    ('async-delivered', 'async')):
                 checkpoint = next(row for row in rows if row['type']=='checkpoint' and row['step']==step)

@@ -10,8 +10,8 @@ from .adapters import process
 from .protocol import ProtocolError, read, relative_path
 from .regions import _is_window_paint
 from .reporting import write_json
-from .shape_blend_witness import (_hard_backdrop_source, bind_blends, bind_button_outlines, bind_hard_shadow_backdrops,
-                                  neutral_shadow_contribution_matches, observed_focus_halo)
+from .shape_blend_witness import (_hard_backdrop_source, bind_blends, bind_button_outlines, bind_clear_outlines,
+                                  bind_hard_shadow_backdrops, neutral_shadow_contribution_matches, observed_focus_halo)
 
 
 def shape_request(row, dpr):
@@ -333,6 +333,7 @@ class ShapeWitnesses:
                              outline_controls=self.outline_controls, read_native_outline=read_native_outline)
         if dpr==1.5 and self.fractional_translucent_outline and self.outline_controls:
             bind_button_outlines(pixels,inventories,self.outline_controls,self._native_button_outline)
+            bind_clear_outlines(inventories,self.outline_controls,self._native_outline)
         return pixels
 
     def _native_outline(self, rows, *, popup=()):
