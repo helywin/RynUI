@@ -2,6 +2,7 @@
 
 #include "runtime/geometry.hpp"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -38,9 +39,13 @@ struct LockedShapeCoverage final {
     std::vector<std::uint8_t> pixels;
 };
 
-// Inputs and outputs are physical pixels. Ancestor clipping belongs to the
-// consuming draw and does not trim the geometry that casts an exterior shadow.
+// Inputs and outputs are physical pixels. The clip bounds the samples stored
+// by the mask without trimming the shape that casts an exterior shadow.
 [[nodiscard]] std::optional<LockedShapeCoverage>
 rasterize_locked_shape(const LockedShapeGeometry& shape, std::uint32_t viewport_width, std::uint32_t viewport_height);
+[[nodiscard]] std::optional<LockedShapeCoverage> rasterize_locked_shape(const LockedShapeGeometry& shape,
+                                                                        std::uint32_t viewport_width,
+                                                                        std::uint32_t viewport_height,
+                                                                        const std::array<float, 4>& clip);
 
 } // namespace ryn::detail

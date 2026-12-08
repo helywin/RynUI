@@ -98,7 +98,8 @@ bool SdlSceneRenderer::update_coverage(Resource& owner, std::uint32_t index,
     if (geometry) {
         geometry->dark_ink = color[0] * 0.2126F + color[1] * 0.7152F + color[2] * 0.0722F < 0.5F;
     }
-    auto mask = geometry ? rasterize_locked_shape(*geometry, metrics.pixel_width, metrics.pixel_height) : std::nullopt;
+    const auto mask =
+        geometry ? rasterize_locked_shape(*geometry, metrics.pixel_width, metrics.pixel_height, clip) : std::nullopt;
     if (!mask) {
         if (owner.coverage) {
             const auto old = owner.coverage->find(index);
@@ -112,13 +113,19 @@ bool SdlSceneRenderer::update_coverage(Resource& owner, std::uint32_t index,
         }
         return true;
     }
+    if (mask->width > capabilities_.maximum_texture_width || mask->height > capabilities_.maximum_texture_height) {
+        last_error_ = "Visible rounded coverage exceeds device texture extent";
+        return false;
+    }
     if (!owner.coverage) {
         owner.coverage = std::make_unique<std::unordered_map<std::uint32_t, CoverageDraw>>();
     }
     auto& draw = (*owner.coverage)[index];
     if (draw.width < mask->width || draw.height < mask->height) {
-        const auto width = std::max(draw.width, std::bit_ceil(mask->width));
-        const auto height = std::max(draw.height, std::bit_ceil(mask->height));
+        const auto width =
+            std::max(draw.width, std::min(std::bit_ceil(mask->width), capabilities_.maximum_texture_width));
+        const auto height =
+            std::max(draw.height, std::min(std::bit_ceil(mask->height), capabilities_.maximum_texture_height));
         release_glyph_texture(draw.texture);
         draw.texture = create_glyph_texture(width, height);
         draw.width = width;
@@ -131,15 +138,6 @@ bool SdlSceneRenderer::update_coverage(Resource& owner, std::uint32_t index,
         release_coverage(draw);
         owner.coverage->erase(index);
         return false;
-    }
-    for (std::uint32_t y = 0; y < mask->height; ++y) {
-        for (std::uint32_t x = 0; x < mask->width; ++x) {
-            const auto px = float(mask->left + x) + 0.5F;
-            const auto py = float(mask->top + y) + 0.5F;
-            if (px < clip[0] || px >= clip[2] || py < clip[1] || py >= clip[3]) {
-                mask->pixels[std::size_t(y) * mask->width + x] = 0;
-            }
-        }
     }
     if (geometry->kind == LockedShapeKind::exterior_shadow || geometry->kind == LockedShapeKind::hard_shadow) {
         color[3] = 1;

@@ -16,8 +16,6 @@
 namespace ryn::detail {
 namespace {
 
-constexpr std::uint32_t maximum_mask_extent = 512;
-
 [[nodiscard]] SkRRect rounded_rect(SkRect rect, float radius) {
     return SkRRect::MakeRectXY(rect, std::max(0.0F, radius), std::max(0.0F, radius));
 }
@@ -26,6 +24,13 @@ constexpr std::uint32_t maximum_mask_extent = 512;
 
 std::optional<LockedShapeCoverage> rasterize_locked_shape(const LockedShapeGeometry& shape,
                                                           std::uint32_t viewport_width, std::uint32_t viewport_height) {
+    return rasterize_locked_shape(shape, viewport_width, viewport_height,
+                                  {0, 0, float(viewport_width), float(viewport_height)});
+}
+
+std::optional<LockedShapeCoverage> rasterize_locked_shape(const LockedShapeGeometry& shape,
+                                                          std::uint32_t viewport_width, std::uint32_t viewport_height,
+                                                          const std::array<float, 4>& clip) {
     const auto box = shape.bounds;
     if (box.width <= 0 || box.height <= 0 || !viewport_width || !viewport_height) {
         return {};
@@ -40,24 +45,39 @@ std::optional<LockedShapeCoverage> rasterize_locked_shape(const LockedShapeGeome
         const auto outset = shape.shadow_spread + shape.shadow_blur * 2;
         draw_bounds.outset(outset, outset);
     }
-    const auto left = std::clamp(std::floor(draw_bounds.left() - 1), 0.0F, float(viewport_width));
-    const auto top = std::clamp(std::floor(draw_bounds.top() - 1), 0.0F, float(viewport_height));
-    const auto right = std::clamp(std::ceil(draw_bounds.right() + 1), 0.0F, float(viewport_width));
-    const auto bottom = std::clamp(std::ceil(draw_bounds.bottom() + 1), 0.0F, float(viewport_height));
-    if (!(right > left && bottom > top) || right - left > maximum_mask_extent || bottom - top > maximum_mask_extent) {
+    const auto draw_left = std::max(std::floor(draw_bounds.left() - 1), 0.0F);
+    const auto draw_top = std::max(std::floor(draw_bounds.top() - 1), 0.0F);
+    const auto draw_right = std::min(std::ceil(draw_bounds.right() + 1), float(viewport_width));
+    const auto draw_bottom = std::min(std::ceil(draw_bounds.bottom() + 1), float(viewport_height));
+    // The half-open clip tests the center of each stored pixel.
+    const auto left = std::max(draw_left, std::ceil(clip[0] - .5F));
+    const auto top = std::max(draw_top, std::ceil(clip[1] - .5F));
+    const auto right = std::min(draw_right, std::ceil(clip[2] - .5F));
+    const auto bottom = std::min(draw_bottom, std::ceil(clip[3] - .5F));
+    if (!(right > left && bottom > top)) {
         return {};
     }
     const auto width = static_cast<std::uint32_t>(right - left);
     const auto height = static_cast<std::uint32_t>(bottom - top);
     const bool shadow = shape.kind == LockedShapeKind::exterior_shadow || shape.kind == LockedShapeKind::hard_shadow;
     const bool dark = shadow || shape.dark_ink;
+    // Rasterize the filter neighborhood before cropping the uploaded mask.
+    // Clipping the Skia destination at the paint edge can change its blur.
+    const auto filter_guard = std::ceil(2 * shape.shadow_blur) + 1;
+    const auto raster_left = std::max(draw_left, left - filter_guard);
+    const auto raster_top = std::max(draw_top, top - filter_guard);
+    const auto raster_right = std::min(draw_right, right + filter_guard);
+    const auto raster_bottom = std::min(draw_bottom, bottom + filter_guard);
+    const auto offset_x = static_cast<int>(left - raster_left);
+    const auto offset_y = static_cast<int>(top - raster_top);
     SkBitmap bitmap;
-    if (!bitmap.tryAllocPixels(SkImageInfo::MakeN32Premul(static_cast<int>(width), static_cast<int>(height)))) {
+    if (!bitmap.tryAllocPixels(SkImageInfo::MakeN32Premul(static_cast<int>(raster_right - raster_left),
+                                                          static_cast<int>(raster_bottom - raster_top)))) {
         throw std::bad_alloc();
     }
     SkCanvas canvas(bitmap);
     canvas.clear(dark ? SK_ColorWHITE : SK_ColorBLACK);
-    canvas.translate(-left, -top);
+    canvas.translate(-raster_left, -raster_top);
     SkPaint paint;
     paint.setAntiAlias(true);
     paint.setColor(dark ? SK_ColorBLACK : SK_ColorWHITE);
@@ -80,9 +100,9 @@ std::optional<LockedShapeCoverage> rasterize_locked_shape(const LockedShapeGeome
         canvas.drawDRRect(rounded_rect(outer, shape.radius + shape.outline_width), rounded_rect(rect, shape.radius),
                           paint);
     } else {
-        auto clip = rounded_rect(rect, shape.radius);
-        clip.inset(shape.shadow_caster_inset, shape.shadow_caster_inset);
-        canvas.clipRRect(clip, SkClipOp::kDifference, true);
+        auto caster_clip = rounded_rect(rect, shape.radius);
+        caster_clip.inset(shape.shadow_caster_inset, shape.shadow_caster_inset);
+        canvas.clipRRect(caster_clip, SkClipOp::kDifference, true);
         canvas.translate(shape.shadow_offset.x, shape.shadow_offset.y);
         auto caster = rect;
         caster.outset(shape.shadow_spread, shape.shadow_spread);
@@ -93,7 +113,8 @@ std::optional<LockedShapeCoverage> rasterize_locked_shape(const LockedShapeGeome
     result.pixels.resize(static_cast<std::size_t>(width) * height);
     for (std::uint32_t y = 0; y < height; ++y) {
         for (std::uint32_t x = 0; x < width; ++x) {
-            const auto color = SkColorGetR(bitmap.getColor(static_cast<int>(x), static_cast<int>(y)));
+            const auto color =
+                SkColorGetR(bitmap.getColor(offset_x + static_cast<int>(x), offset_y + static_cast<int>(y)));
             result.pixels[static_cast<std::size_t>(y) * width + x] =
                 static_cast<std::uint8_t>(dark ? 255 - color : color);
         }

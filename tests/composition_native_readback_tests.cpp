@@ -23,6 +23,7 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -308,6 +309,55 @@ void locked_coverage_in_composition(const std::string& driver) {
     }
     // For self coverage the rounded group still owns the outer mask once.
     masks(renderer, *platform.state);
+}
+
+void locked_shadow_uses_the_same_raster_at_visible_extents(const std::string& driver) {
+    PlatformConfig config;
+    config.title = "RynUI hidden wide shadow readback";
+    config.width = 800;
+    config.height = 360;
+    config.hidden = true;
+    config.high_pixel_density = false;
+    auto platform = PlatformState::create(config);
+    require(bool(platform), "hidden wide shadow platform");
+    SdlSceneRenderer renderer(*platform.state, default_sdl_gpu_debug, true);
+    require(renderer.locked_coverage() && std::string(renderer.gpu_driver()) == driver, "actual wide shadow GPU");
+    renderer.set_clear_color(Color{1, 1, 1, 1});
+
+    constexpr float scale = 1.5F;
+    const auto read = [&](float width, std::optional<EffectClip> clip = {}) {
+        RawScene scene(renderer, *platform.state, scale);
+        (void)scene.effects.add(make_exterior_shadow_effect({{132 / scale, 120 / scale, width, 80}, 8},
+                                                            {ShadowKind::outer, {0, 9}, 28, 8, Color{0, 0, 0, .18F}},
+                                                            {}, clip, true, RoundedShadowFilter::device_box));
+        scene.order.append_command({SceneDrawKind::rounded_effect, 0, 1});
+        const auto before = renderer.counters().locked_coverage_draws;
+        auto frame = scene.read();
+        require(renderer.counters().locked_coverage_draws - before == 1,
+                "wide visible shadow switched away from locked coverage");
+        return frame;
+    };
+    const auto narrow = read(210);
+    const auto wide = read(340);
+    const auto clip = read(340, EffectClip{1, {92.5F / scale, 112.5F / scale, 49.F / scale, 36.F / scale}});
+    bool visible_shadow = false;
+    for (unsigned y = 100; y < 164; ++y) {
+        for (unsigned x = 78; x < 156; ++x) {
+            const auto at = std::size_t(y) * narrow.row_pitch + x * 4;
+            std::array<int, 4> rgba{};
+            for (std::size_t channel = 0; channel < rgba.size(); ++channel) {
+                rgba[channel] = std::to_integer<unsigned char>(narrow.pixels[at + channel]);
+            }
+            pixel(wide, x, y, rgba, 0);
+            if (92 <= x && x < 141 && 112 <= y && y < 148) {
+                visible_shadow |= rgba[0] < 255;
+                pixel(clip, x, y, rgba, 0);
+            } else {
+                pixel(clip, x, y, {255, 255, 255, 255}, 0);
+            }
+        }
+    }
+    require(visible_shadow, "wide shadow control has no ink in the clipped aperture");
 }
 #endif
 
@@ -896,6 +946,7 @@ int main(int argc, char** argv) {
         opacity_group(renderer, *platform.state);
 #if defined(RYNUI_TEST_LOCKED_SHAPE_COVERAGE)
         locked_coverage_in_composition(argv[1]);
+        locked_shadow_uses_the_same_raster_at_visible_extents(argv[1]);
 #endif
         for (const float scale : {.75F, 1.0F, 1.25F, 1.5F, 2.0F}) {
             real_card(renderer, scale);
