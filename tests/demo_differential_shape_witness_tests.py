@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from demo_differential import comparison
 from demo_differential.adapters import RunError
 from demo_differential.comparison import _layer_coverage
+from demo_differential.native_shadow_witness import read_shadow_plane
 from demo_differential.protocol import ProtocolError
 from demo_differential.shape_blend_witness import (
     _bind_focus_outline_readback, _bind_focus_popup_shadow, _bind_shadowed_outline, _isolated_opacity_stacks, _observed_outline,
@@ -28,6 +29,26 @@ def native_outline():
 
 
 class RoundedWitnessTests(unittest.TestCase):
+    def test_isolated_group_keeps_actual_samples_inside_the_caster_rectangle(self):
+        caster = dict(x=2, y=2, width=4, height=4)
+        raw = bytes((240, 240, 240, 255)) * 64
+        draw_start = [{'kind': 'quad', 'instance_count': 1}, {'kind': 'rounded_effect', 'instance_count': 2}]
+        controls = [{'source': {'packed_index': index}} for index in range(2)]
+        capture = {'width': 8, 'height': 8, 'dpr': 1}
+        with patch('demo_differential.native_shadow_witness._verify_shadow_control'):
+            for has_fill in (False, True):
+                with self.subTest(has_fill=has_fill):
+                    cells = [{'rect': caster, 'omit_caster_fill': True},
+                             {'rect': caster, 'omit_caster_fill': not has_fill}]
+                    commands = draw_start + ([{'kind': 'quad', 'instance_count': 1}] if has_fill else [])
+                    receipt = dict(capture=capture, submitted_commands=commands, controls=controls)
+                    with patch('demo_differential.native_shadow_witness.read_opaque_control',
+                               return_value=(receipt, raw)):
+                        result = read_shadow_plane(None, None, {'cells': cells}, None, None, None, (0, 0, 8, 8), caster)
+                    corner = (2 * 8 + 2) * 4
+                    self.assertEqual(result[:4], raw[:4])
+                    self.assertEqual(result[corner:corner+4], bytes(4) if has_fill else raw[corner:corner+4])
+
     def test_mask_limit_counts_the_physical_mask_and_its_guard(self):
         native = native_outline()
         native['bounds'] = dict(native['bounds'],width=338)
