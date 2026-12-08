@@ -190,6 +190,21 @@ def _shadow_prefix_clips(source, bounds, dpr):
     return tuple(physical)
 
 
+def _shadow_prefix_text_members(source, clips):
+    if 'prefix_text_members' not in source:
+        return None
+    members = source['prefix_text_members']
+    if not isinstance(members,list) or clips is None or len(members)!=len(clips) or all(m is None for m in members):
+        raise ProtocolError('invalid Chromium shadow prefix text membership')
+    for index,member in enumerate(members):
+        if member is not None and (
+                not isinstance(member,dict) or member.keys()!={'node','command','alpha'} or
+                type(member['node']) is not int or member['node']<=0 or type(member['command']) is not int or
+                member['command']!=5+4*index or type(member['alpha']) is not int or not 0<member['alpha']<=255):
+            raise ProtocolError('invalid Chromium shadow prefix text command')
+    return tuple(zip(clips,members,strict=True))
+
+
 def _white_popup_fill(shadows, layers, *, web, sample=None):
     source = shadows[0]['source']
     owners = _common_paint_targets(shadows) - {sample}
@@ -476,6 +491,7 @@ class ShapeWitnesses:
                 raise ProtocolError('invalid Chromium shadow prefix boundary')
             clear_bottom = (bounds['y'] + clear_bottom - source['bounds']['y'])*dpr
         prefix_clips = _shadow_prefix_clips(source,bounds,dpr)
+        prefix_text = _shadow_prefix_text_members(source,prefix_clips)
         for row in (*web,*native):
             row['zero_shadow_pair'] = (witness,plane)
             row['d3d12_shadow_backdrop'] = backdrop
@@ -484,6 +500,9 @@ class ShapeWitnesses:
                 row['d3d12_clear_shadow_prefix_bottom'] = clear_bottom
             if prefix_clips is not None:
                 row['d3d12_shadow_prefix_clips'] = prefix_clips
+        if prefix_text is not None:
+            for row in web:
+                row['d3d12_shadow_prefix_text'] = prefix_text
         if (clear_bottom is not None and (web_fill := _white_popup_fill(web,web_layers,web=True,sample=sample)) is not None
                 and (native_fill := _white_popup_fill(native,native_layers,web=False,sample=sample)) is not None):
             filled = (*spec,True)

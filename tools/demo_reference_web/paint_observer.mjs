@@ -252,7 +252,7 @@ function isolatedShadowCommands(log, layer, bounds) {
   return matches.length===1 ? matches[0] : null;
 }
 
-function clippedShadowPrefix(log, layer, clipCommand) {
+function clippedShadowPrefix(log, layer, clipCommand, popup, nodes) {
   const space=paintSpace(log,layer);
   const stop=clipCommand-1;
   if (!space || layer.rootSurface || stop<space.start || log[stop]?.method!=='save' ||
@@ -261,6 +261,7 @@ function clippedShadowPrefix(log, layer, clipCommand) {
   const left=layerLeft+space.dx, top=layerTop+space.dy;
   let bottom=layerTop+layer.height;
   const clips=[];
+  const members=[];
   // Before the shadow, only clipped text may have painted onto this surface.
   for (let index=space.start;index<stop;index+=4) {
     const [save,clip,draw,restore]=log.slice(index,index+4);
@@ -270,9 +271,12 @@ function clippedShadowPrefix(log, layer, clipCommand) {
         ![rect?.left,rect?.top,rect?.right,rect?.bottom].every(Number.isFinite) ||
         rect.left>=rect.right || rect.top>=rect.bottom) return null;
     clips.push({left:left+rect.left,top:top+rect.top,right:left+rect.right,bottom:top+rect.bottom});
+    const owner=shadowTextCommand(log,index+2,layer,space,popup,nodes,{opacity:null,roundedClip:true});
+    members.push(owner ? {node:owner.node,command:owner.command,alpha:owner.alpha} : null);
     bottom=Math.min(bottom,top+rect.top);
   }
-  return Number.isFinite(bottom)?{clear_prefix_bottom:bottom,prefix_text_clips:clips}:null;
+  return Number.isFinite(bottom)?{clear_prefix_bottom:bottom,prefix_text_clips:clips,
+    ...(members.some(Boolean)?{prefix_text_members:members}:{})}:null;
 }
 
 async function compositorCommands(cdp, layer, logByLayer) {
@@ -920,26 +924,34 @@ async function observeHardShadowBackdrop(cdp,node,compositorLayers,logByLayer,dp
   }
 }
 
-function shadowTextCommand(log,index,layer,space,popup,nodes,opacity=.25) {
+function shadowTextCommand(log,index,layer,space,popup,nodes,{opacity=.25,roundedClip=false}={}) {
   const [save,clip,draw,restore]=log.slice(index-2,index+2);
   const rect=clip.params?.rect;
   const paint=draw.params?.paint;
-  const color=`rgba(0, 0, 0, ${opacity})`;
+  const channel=/^#([0-9A-F]{2})000000$/.exec(paint?.color);
+  const alpha=channel ? Number.parseInt(channel[1],16) : 0;
   if (save.method!=='save' || clip.method!=='clipRect' || clip.params['SkRegion::Op']!=='kIntersect_Op' ||
       clip.params.softClipEdgeStyle!==true || draw.method!=='drawTextBlob' ||
-      paint?.color!==(opacity===.25?'#40000000':'#E0000000') ||
-      paint.styleName!=='Fill' || paint.flags!=='AntiAlias' || !normalSourceOver(paint) ||
-      restore.method!=='restore' || !rect || draw.params.x!==rect.left) return null;
+      alpha===0 || paint.styleName!=='Fill' || paint.flags!=='AntiAlias' || !normalSourceOver(paint) ||
+      restore.method!=='restore' || !rect || (!roundedClip && draw.params.x!==rect.left)) return null;
   const dx=layer.transform[12]+space.dx,dy=layer.transform[13]+space.dy;
   const bounds={x:rect.left+dx,y:rect.top+dy,width:rect.right-rect.left,height:rect.bottom-rect.top};
   const baseline=draw.params.y+dy;
   if (![...Object.values(bounds),baseline].every(Number.isInteger) || bounds.width<=0 || bounds.height<=0) return null;
   const matches=nodes.filter(node=>{
     const actual=node.actual?.bounds,text=node.actual?.text;
-    if (node.node_type!==3 || !actual || !Object.keys(bounds).every(key=>bounds[key]===actual[key]) ||
-        node.paint_order>=popup.paint_order || node.style.color!==color ||
+    if (node.node_type!==3 || !actual || node.paint_order>=popup.paint_order ||
         !node.composition_group_path.every(group=>group.opacity==='1') ||
         typeof text?.content!=='string' || !text.semantic_groups?.length) return false;
+    const sameClip=roundedClip
+      ? actual.x===draw.params.x+dx && Math.round(actual.x)===bounds.x && actual.y===bounds.y &&
+        Math.round(actual.x+actual.width)===bounds.x+bounds.width && actual.height===bounds.height
+      : Object.keys(bounds).every(key=>bounds[key]===actual[key]);
+    if (!sameClip) return false;
+    const color=node.style.color;
+    const opacityMatch=/^rgba\(0, 0, 0, (\d*\.?\d+)\)$/.exec(color);
+    const actualOpacity=color==='rgb(0, 0, 0)' ? 1 : Number(opacityMatch?.[1]);
+    if ((opacity!==null && actualOpacity!==opacity) || Math.round(actualOpacity*255)!==alpha) return false;
     const bytes=new TextEncoder().encode(text.content);
     // A real space has an advance but no outline or baseline receipt.
     return text.semantic_groups.some(group=>group.inline_ink?.baseline===baseline) &&
@@ -948,7 +960,8 @@ function shadowTextCommand(log,index,layer,space,popup,nodes,opacity=.25) {
           Number.isInteger(group.byte_begin) && group.byte_end===group.byte_begin+1 &&
           bytes[group.byte_begin]===0x20)));
   });
-  return matches.length===1 ? {node:matches[0].backend_node_id,command:index,bounds,baseline} : null;
+  return matches.length===1 ? {node:matches[0].backend_node_id,command:index,bounds,baseline,
+    ...(roundedClip?{alpha}:{})} : null;
 }
 
 function leadingShadowText(log,layer,popup,nodes,witness) {
@@ -962,7 +975,7 @@ async function opaqueLeadingShadowText(cdp,log,layer,popup,nodes,witness) {
   if (command<9 || log[clip-1]?.method!=='save') return null;
   const space=paintSpace(log,layer);
   if (!space) return null;
-  const text=shadowTextCommand(log,command,layer,space,popup,nodes,.88);
+  const text=shadowTextCommand(log,command,layer,space,popup,nodes,{opacity:.88});
   if (!text) return null;
   const ink=nodes.find(node=>node.backend_node_id===text.node);
   const trigger=nodes.find(node=>node.backend_node_id===layer.backendNodeId &&
@@ -1108,7 +1121,7 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLaye
         ?await separateShadowText(cdp,compositorLayers,layer,node,witness,nodes,logByLayer):null;
       const opaqueText=dpr===1 && !text && !separate?await opaqueLeadingShadowText(cdp,log,layer,node,nodes,witness):null;
       const option=(dpr===1 || dpr===1.5)?opaquePopupOptionPaint(log,layer,node,witness,nodes,dpr):null;
-      const prefix=dpr===1.5?clippedShadowPrefix(log,layer,witness.clip_command):null;
+      const prefix=dpr===1.5?clippedShadowPrefix(log,layer,witness.clip_command,node,nodes):null;
       matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,bounds,...witness,
         ...(text?{leading_text:text}:separate?{separate_text:separate,parent_layer_id:layer.parentLayerId}:{}),
         ...(opaqueText?{opaque_leading_text:opaqueText}:{}),

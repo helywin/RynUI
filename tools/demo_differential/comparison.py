@@ -1644,6 +1644,17 @@ def _d3d12_shadow_prefix_is_clear(row, x, y):
                                      for left,top,right,clip_bottom in clips)
 
 
+def _d3d12_shadow_prefix_text_shares_layer(shadow, glyph, x, y):
+    matches = [(clip,member) for clip,member in shadow.get('d3d12_shadow_prefix_text',())
+               if clip[0]<x+1 and clip[1]<y+1 and clip[2]>x and clip[3]>y]
+    if len(matches)!=1:
+        return False
+    (left,top,right,bottom),member = matches[0]
+    return (member is not None and left<=x and top<=y and right>=x+1 and bottom>=y+1 and
+            glyph['source'].get('backend_node_id')==member['node'] and
+            math.floor(glyph['alpha']*glyph['opacity']*255+.5)==member['alpha'])
+
+
 def _d3d12_chip_shadow(active, coverages, variable, x, y, *, web):
     suffix = _d3d12_shadow_suffix(active,variable,x,y)
     if suffix is None:
@@ -1700,6 +1711,7 @@ def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors):
     clear_prefix = _d3d12_shadow_prefix_is_clear(sides[0]['active'][-1],x,y)
     web_matte = native_matte = 255
     owner = None
+    transparent_ink = None
     if not all(_white_backdrop_prefix(prefix['active'],prefix['coverages'],prefix['variable'],
                                      len(prefix['active']),x,y,dpr) for prefix in prefixes):
         paint = _paired_black_glyph_alpha(prefixes,priors,((x+.5)/dpr,(y+.5)/dpr),dpr,
@@ -1707,6 +1719,8 @@ def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors):
         if paint is not None:
             web_matte = native_matte = 255-paint[1]
             owner = prefixes[1]['active'][-1]['identity']
+            if _d3d12_shadow_prefix_text_shares_layer(sides[0]['active'][-1],prefixes[0]['active'][-1],x,y):
+                transparent_ink = paint[1]
         elif clear_prefix and (ink := _inline_search_codes(
                 prefixes, (priors or {}).get('inline_search_control'), x, y)) is not None:
             web_matte,native_matte = (rgb[0] for rgb in ink)
@@ -1726,6 +1740,18 @@ def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors):
             return None
         web = web_matte*(256-alpha)//256
         web_clear = 255-alpha
+    elif transparent_ink is not None:
+        # Quantize each write in the transparent layer before the compositor
+        # presents its black ink and shadow over the white backing.
+        clear_alpha = 0
+        for plane in read_web():
+            alpha = plane[at]
+            transparent_ink = alpha+transparent_ink*(256-alpha)//256
+            clear_alpha = alpha+clear_alpha*(256-alpha)//256
+        if clear_alpha != _shadow_alpha_at(suffixes[0][1][1],x,y):
+            return None
+        web = 255-transparent_ink
+        web_clear = 255-clear_alpha
     else:
         # Each black shadow writes to the shared N32 surface in paint order.
         for plane in read_web():

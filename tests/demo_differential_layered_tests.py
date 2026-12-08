@@ -1451,6 +1451,40 @@ class LayeredTests(unittest.TestCase):
         del shadow['d3d12_shadow_prefix_clips']
         self.assertIsNone(witness(sides,observed,0,0,1.5,priors))
 
+    def test_d3d12_shadow_composites_only_submitted_transparent_prefix_ink(self):
+        from demo_differential.comparison import _witnessed_d3d12_ordered_shadows as witness
+        from demo_differential.shape_witness import _shadow_prefix_text_members
+
+        transmission = bytes([247,247,247,255])
+        combined = (3,(bytes([8]),1,1,(0,0)),lambda backdrop:(transmission,1,1,(0,0)))
+        sources = (lambda:(bytes([7]),bytes([0]),bytes([2])),lambda:(transmission,),1,1,(0,0))
+        shadow = dict(d3d12_shadow_backdrop=combined,d3d12_ordered_shadow_sources=sources,
+                      d3d12_shadow_domain=(bytes([1]),1,1,(0,0)))
+        fill = dict(kind='fill',color=(1,)*3,alpha=1,opacity=1,groups=[])
+        glyph = dict(kind='glyph',color=(0,)*3,alpha=.25,opacity=1,groups=[])
+        web = dict(glyph,source={'backend_node_id':42})
+        native = dict(glyph,identity='verified-ink')
+        sides = [dict(active=[fill,ink,shadow,shadow,shadow],variable=[1,2,3,4],coverages=[1,.25,.5,.5,.5])
+                 for ink in (web,native)]
+        observed = (238,)*3,(237,)*3
+        clip = (0,0,2,2)
+        member = dict(node=42,command=5,alpha=64)
+        with patch('demo_differential.comparison._paired_black_glyph_alpha',return_value=((255,)*3,10)):
+            self.assertIsNone(witness(sides,observed,0,0,1.5,None))
+            shadow['d3d12_shadow_prefix_text'] = _shadow_prefix_text_members({'prefix_text_members':[member]},(clip,))
+            self.assertEqual(witness(sides,observed,0,0,1.5,None),(observed[0],'verified-ink'))
+            for changed in (((239,)*3,observed[1]),(observed[0],(238,)*3)):
+                self.assertIsNone(witness(sides,changed,0,0,1.5,None))
+            shadow['d3d12_shadow_backdrop'] = (3,(bytes([7]),1,1,(0,0)),combined[2])
+            self.assertIsNone(witness(sides,observed,0,0,1.5,None))
+            shadow['d3d12_shadow_backdrop'] = combined
+            for clips in (((clip,dict(member,node=43)),),((clip,dict(member,alpha=63)),),
+                          (((.5,0,2,2),member),),((clip,member),(clip,None))):
+                shadow['d3d12_shadow_prefix_text'] = clips
+                self.assertIsNone(witness(sides,observed,0,0,1.5,None))
+        with self.assertRaisesRegex(ProtocolError,'shadow prefix text command'):
+            _shadow_prefix_text_members({'prefix_text_members':[dict(member,command=9)]},(clip,))
+
     def test_shadow_over_leading_text_requires_the_submitted_text_node_and_baseline(self):
         from demo_differential.comparison import _encoded_shadow_over_leading_text
         from demo_differential.glyph_witness import encoded_coverage

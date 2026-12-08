@@ -484,6 +484,20 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
             self.assertEqual((width,height),(halo['width'],halo['height']))
             self.assertEqual(prefix['backdrop_sha256'],hashlib.sha256(bytes(4*width*height)).hexdigest())
             self.assertEqual(len(base64.b64decode(prefix['rgb'],validate=True)),width*height*3)
+            nodes = {row['backend_node_id']:row for row in tile['paint_stack']['layers']}
+            popup, = (row for row in nodes.values() if identity+'.popup' in row['owner_targets'] and
+                      'isolated_shadow_group' in row)
+            shadow = popup['isolated_shadow_group']
+            members = shadow['prefix_text_members']
+            clips = shadow['prefix_text_clips']
+            self.assertEqual(len(members),len(clips))
+            own_text, = ((index,member) for index,member in enumerate(members) if member and
+                         identity in nodes[member['node']]['owner_targets'])
+            index,member = own_text
+            text = nodes[member['node']]
+            self.assertEqual(text['node_type'],3)
+            self.assertLess(text['paint_order'],popup['paint_order'])
+            self.assertEqual((member['command'],member['alpha']),(5+4*index,64))
         rejected = next(row for row in rows if row['type']=='checkpoint' and row['step']=='rejected')
         reference = rejected['resources']['context_tiles'][0]
         tile = json.loads((output/reference['path']).read_bytes())
