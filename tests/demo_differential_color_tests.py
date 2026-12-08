@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from demo_differential.color_metrics import (srgb_to_linear, srgb_to_lab, delta_e00, rgb8_delta_e00,
-                                            source_over, dual_background, unmix_coverage)
+                                            rgb8_between_source_endpoints, source_over, dual_background, unmix_coverage)
 from demo_differential.protocol import ProtocolError
 
 
@@ -69,6 +69,15 @@ class ColorTests(unittest.TestCase):
         for value in ((math.nan,0,0),(-.1,0,0),(1.1,0,0)):
             with self.assertRaises(ProtocolError):
                 srgb_to_lab(value)
+
+    def test_weak_source_requires_one_rgb8_coverage(self):
+        lower=tuple(code/255 for code in (248,249,200))
+        upper=tuple(code/255 for code in (250,251,200))
+        self.assertTrue(rgb8_between_source_endpoints((249,250,200),lower,upper))
+        self.assertTrue(rgb8_between_source_endpoints((249,250,200),upper,lower))
+        self.assertFalse(rgb8_between_source_endpoints((248,251,200),lower,upper))
+        self.assertFalse(rgb8_between_source_endpoints((249,250,201),lower,upper))
+        self.assertFalse(rgb8_between_source_endpoints((251,251,200),lower,upper))
 
 
 if __name__ == '__main__':

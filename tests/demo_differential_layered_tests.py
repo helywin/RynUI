@@ -360,7 +360,7 @@ class LayeredTests(unittest.TestCase):
         native_rows = [backdrop, edge, dict(face, locked_edge_witness=({(5,5):254/255},(0,0)))]
         web_rows = [dict(backdrop),dict(edge),face]
         witness = ShapeWitnesses({'tools':{'control_binary':'unused'}},ROOT)
-        web_pixel, native_pixel = (0,128,0), (1,127,0)
+        web_pixel, native_pixel = (0,128,0), (1,128,0)
         blends = {(5,5):[((web_rows,native_rows),(web_pixel,native_pixel))]}
 
         def failures(actual, replay):
@@ -373,7 +373,8 @@ class LayeredTests(unittest.TestCase):
                                         physical_region=(5,5,6,6),shape_witnesses=witness)[0]
 
         self.assertEqual(failures(native_pixel,blends),[])
-        for actual,replay in ((native_pixel,{}),((0,127,0),blends),((255,255,255),blends)):
+        self.assertEqual(failures((1,127,0),{}),[])
+        for actual,replay in ((native_pixel,{}),((0,127,2),blends),((255,255,255),blends)):
             self.assertTrue(any(report['message']=='known local material pixel differs'
                                 for report in failures(actual,replay)))
 

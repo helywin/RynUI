@@ -11,6 +11,10 @@ import math
 from .protocol import ProtocolError
 
 
+class CoverageNotIdentifiable(ProtocolError):
+    """The source color excursion is too small to recover coverage."""
+
+
 def vector(value, length=3, *, unit=False):
     if (len(value) != length or any(type(x) not in (int, float) or not math.isfinite(x) for x in value)
             or unit and any(not 0 <= x <= 1 for x in value)):
@@ -87,6 +91,25 @@ def source_over(foreground, background, alpha):
     return tuple(alpha*f+(1-alpha)*b for f, b in zip(foreground, background))
 
 
+def rgb8_between_source_endpoints(observed, lower, upper):
+    """Require one coverage value that can encode all three observed bytes."""
+    minimum, maximum = 0., 1.
+    for code, start, end in zip(observed, lower, upper, strict=True):
+        first = (code-.5)/255
+        last = (code+.5)/255
+        span = end-start
+        if span == 0:
+            if not first <= start <= last:
+                return False
+            continue
+        a, b = (first-start)/span, (last-start)/span
+        minimum = max(minimum, min(a,b))
+        maximum = min(maximum, max(a,b))
+        if minimum > maximum:
+            return False
+    return True
+
+
 def dual_background(observed0, observed1, background0, background1, *, tolerance=1/255):
     """Solve in the predeclared composition domain. Alpha zero cannot identify F."""
     o0, o1, b0, b1 = [vector(v, unit=True) for v in (observed0, observed1, background0, background1)]
@@ -116,7 +139,7 @@ def unmix_coverage(observed, foreground, background, alpha, *, byte_error=.5/255
     direction = tuple(x-y for x,y in zip(f,b))
     norm = sum(x*x for x in direction)
     if alpha == 0 or alpha*math.sqrt(norm) <= 4*byte_error:
-        raise ProtocolError('material/background/alpha cannot identify coverage')
+        raise CoverageNotIdentifiable('material/background/alpha cannot identify coverage')
     k = sum((x-y)*d for x,y,d in zip(o,b,direction))/(alpha*norm)
     error = max(abs(x-y-alpha*k*d) for x,y,d in zip(o,b,direction))
     uncertainty = math.sqrt(3)*byte_error/(alpha*math.sqrt(norm))

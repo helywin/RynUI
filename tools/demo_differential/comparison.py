@@ -3481,7 +3481,8 @@ def _observed_opaque_border_core(sides,observed):
 
 def _layered_context(case,declaration,native,web,images,thresholds,origins,*,glyph_priors=None,physical_region=None,
                      shape_witnesses=None):
-    from .color_metrics import rgb8_delta_e00,solve_visible_contributions,unmix_coverage,contribution_domain,in_contribution_domain,visible_segment
+    from .color_metrics import (CoverageNotIdentifiable,rgb8_delta_e00,rgb8_between_source_endpoints,solve_visible_contributions,
+                                unmix_coverage,contribution_domain,in_contribution_domain,visible_segment)
     from .regions import coverage_metrics,shadow_profile_metrics
     dpr=case['fixture']['viewport']['dpr'];sample=case['native']['sample_id']
     native_layers,native_stack=_native_paint_inventory(native,origins[1],dpr)
@@ -3738,8 +3739,12 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                         unmixed=unmix_sample(tuple(v/255 for v in observed),upper,lower,1.,byte_error=1/255)
                         value=unmixed['coverage']
                         uncertainty=unmixed['quantization_bound']
-                except ProtocolError:
-                    local_material_failures.append((side,'typography' if row['kind'] in ('glyph','caret') else 'visual'))
+                except ProtocolError as error:
+                    # Below the RGB8 identifiability bound, retain any proof
+                    # of the visible material without inferring coverage.
+                    if (not isinstance(error,CoverageNotIdentifiable) or
+                            not rgb8_between_source_endpoints(observed,lower,upper)):
+                        local_material_failures.append((side,'typography' if row['kind'] in ('glyph','caret') else 'visual'))
                     value=None
                 if value is not None:
                     # Quantization-safe integration only; invalid model pixels
