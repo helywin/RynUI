@@ -1172,17 +1172,18 @@ struct Board final {
             bind_source(std::get<Json::Object>(fields.at("source").value));
         }
         if (request.contains("opacity_palette")) {
-            require(request.at("opacity_palette").boolean() && metrics.display_scale == 1.5F &&
-                        request.at("panels").array().empty() && order.commands().size() == 1 &&
-                        order.commands().front().kind == SceneDrawKind::quad &&
-                        order.commands().front().first_instance == 0 && order.commands().front().instance_count == 256,
-                    "invalid fixed opacity palette");
+            const auto activation = static_cast<float>(request.at("opacity_palette").number());
+            require(activation > 0.0F && activation < 1.0F && request.at("panels").array().empty() &&
+                        order.commands().size() == 1 && order.commands().front().kind == SceneDrawKind::quad &&
+                        order.commands().front().first_instance == 0 &&
+                        order.commands().front().instance_count == request.at("cells").array().size(),
+                    "invalid opacity palette");
             auto program = std::make_shared<SceneCompositionProgram>();
             program->scene_revision = order.revision();
-            program->requests.push_back({.owner = nodes.create_root(),
-                                         .hard_clip = {0, 0, 1280, 900},
-                                         .activation = .65F,
-                                         .opacity_group = true});
+            const runtime::Rect viewport{0, 0, metrics.pixel_width / metrics.display_scale,
+                                         metrics.pixel_height / metrics.display_scale};
+            program->requests.push_back(
+                {.owner = nodes.create_root(), .hard_clip = viewport, .activation = activation, .opacity_group = true});
             program->operations = {{SceneCompositionOpKind::BeginMaskedGroup, 0, 0, 0},
                                    {SceneCompositionOpKind::DrawRange, 0, 1, 0},
                                    {SceneCompositionOpKind::EndMaskedGroup, 0, 0, 0}};

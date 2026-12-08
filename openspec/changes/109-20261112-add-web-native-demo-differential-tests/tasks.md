@@ -54,6 +54,7 @@
 - [ ] 6.3 完成平坦颜色/边框/圆角/gradient/阴影/alpha 分层指标及显式 SDR/channel/color profile；用双背景透明校准、错通道/色域/硬断点/重复 alpha 负例验证，不能用 SSIM 或全图均值单独通过。
   - 已实测的宽阴影共享路径见 [实际视口与硬裁剪](evidence/294-visible-rounded-shadow-aperture.md)。
   - 渐变测试作用域的双背景、硬停点与重复 alpha 对照见 [实际能力边界](evidence/296-gradient-control-capability-boundary.md)。
+  - D3D12 的透明组独立校验见 [实际透明度与 RGB8](evidence/300-observed-opacity-group-palette.md)。
 - [ ] 6.4 实现 pinned-font 与 system-font profile、font hash/face/fallback 检查；测试缺字/意外 fallback/系统字体错配失败，保留旧 page acceptance 的 system_fonts 合同与普通 Gallery 默认字体行为。
 - [x] 6.5 实现重复正控制、留出 corpus、最小负控制与 hard cap 的自动校准；通过 1/1.25/1.5/2 的数学输入、噪声过大不可分离、阈值自动放宽和过量 mask 负例，校准失败不能出 pass。见 [发布时逐试验重算](evidence/298-calibration-single-publication-pass.md)。
 - [ ] 6.6 补齐真实 fault corpus：颜色、圆角、裁切、正式图标缺失、错字体/字号、clip/alpha，连同第 4 阶段故障明确所需检出层；通过单元/meta 协议测试，实际 GPU 红绿留在对应平台项验收。

@@ -147,7 +147,15 @@ def capture_shadow_plane(manifest, root, binary, caster, radius, shadows, apertu
                              include_caster=include_caster)
 
 
-def capture_opacity_palette(manifest, root, binary):
+def _opacity_palette_cells():
+    colors = [(level,)*3 for level in range(256)]
+    colors += [(0, 128, 255), (238, 19, 139), (93, 203, 17)]
+    return [dict(identity=f'opacity-{index}',kind='fill',rgb=list(rgb),alpha=1,
+                 rect=dict(x=8+8*(index%16),y=8+8*(index//16),width=8,height=8))
+            for index,rgb in enumerate(colors)]
+
+
+def capture_opacity_palette(manifest, root, binary, activation):
     from .calibration import KIND, request_bytes
 
     launch_id = uuid.uuid4().hex
@@ -156,11 +164,10 @@ def capture_opacity_palette(manifest, root, binary):
     request_path,output = work/'request.json',work/'output'
     environment = manifest['environment']
     capture = environment['native_capture']
-    cells = [dict(identity=f'opacity-{level}',kind='fill',rgb=[level]*3,alpha=1,
-                  rect=dict(x=8+8*(level%16),y=8+8*(level//16),width=8,height=8)) for level in range(256)]
     request = dict(schema_version=1,calibration_kind=KIND,nonce=uuid.uuid4().hex,process_launch_id=launch_id,
                    side='native',partition='train',board='train',fault='none',restart=False,repetitions=1,
-                   actual_dpr=1.5,font_files=[],binding=manifest['binding'],cells=cells,panels=[],opacity_palette=True,
+                   actual_dpr=environment['metrics']['dpr'],font_files=[],binding=manifest['binding'],
+                   cells=_opacity_palette_cells(),panels=[],opacity_palette=activation,
                    clear_rgba=[1]*4,raster_policy=capture['font_raster_policies'][0],shape_rasterizer='skia-rounded-coverage')
     request_path.write_bytes(request_bytes(request))
     process([binary,'--request',request_path,'--output',output],work/'process',60,launch_id=launch_id)
@@ -361,20 +368,23 @@ def capture_rounded_outline(manifest, root, binary, bounds, radius, *, focus, po
 def opacity_codes(request, record, raw):
     capture = record['capture']
     comp = record.get('opacity_palette',{})
-    width = capture['width']
+    width,height = capture['width'],capture['height']
     dpr = capture['dpr']
     commands = record['submitted_commands']
-    if (dpr!=1.5 or comp.get('opacity_group') is not True or
-            struct.pack('<f',comp.get('activation',0))!=struct.pack('<f',.65) or
+    activation = request['opacity_palette']
+    cells = _opacity_palette_cells()
+    if (type(activation) not in (int,float) or not 0 < activation < 1 or
+            dpr!=request['actual_dpr'] or comp.get('opacity_group') is not True or
+            struct.pack('<f',comp.get('activation',0))!=struct.pack('<f',activation) or
             comp.get('scene_revision')!=capture['native_receipt']['scene_revision'] or
-            comp.get('clip')!=dict(x=0,y=0,width=1280,height=900) or
+            comp.get('clip')!=dict(x=0,y=0,width=width/dpr,height=height/dpr) or
             comp.get('operations')!=[[1,0,0,0],[0,0,1,0],[2,0,0,0]] or len(commands)!=1 or
             commands[0].get('kind')!='quad' or commands[0].get('first_instance')!=0 or
-            commands[0].get('instance_count')!=256 or len(request['cells'])!=256 or
-            len(record['controls'])!=256 or raw[:4]!=b'\xff'*4):
+            commands[0].get('instance_count')!=len(cells) or request['cells']!=cells or
+            len(record['controls'])!=len(cells) or raw[:4]!=b'\xff'*4):
         raise ProtocolError('native opacity palette was not drawn in one admitted composition group')
     result = []
-    for index,(cell,row) in enumerate(zip(request['cells'],record['controls'],strict=True)):
+    for index,(cell,row) in enumerate(zip(cells,record['controls'],strict=True)):
         source = row['source']
         if (row.get('kind')!='fill' or row.get('identity')!=cell['identity'] or row.get('rect')!=cell['rect']
                 or source.get('foreground')!=cell['rgb'] or source.get('primitive_index')!=index or
@@ -385,10 +395,15 @@ def opacity_codes(request, record, raw):
         x,y = (round((cell['rect'][axis]+4)*dpr) for axis in ('x','y'))
         at = 4*(y*width+x)
         pixel = raw[at:at+4]
-        if len(pixel)!=4 or pixel[3]!=255 or raw[at+4:at+8]!=pixel:
+        if not (0<=x<width-1 and 0<=y<height) or len(pixel)!=4 or pixel[3]!=255 or raw[at+4:at+8]!=pixel:
             raise ProtocolError('native opacity palette does not contain its opaque uniform sample')
         result.append(tuple(pixel[:3]))
-    if (len(result)!=256 or result[0]!=(89,)*3 or result[-1]!=(255,)*3 or
-            any(a>b or b-a>1 for first,second in zip(result,result[1:]) for a,b in zip(first,second,strict=True))):
+    grayscale = tuple(result[:256])
+    if (any(abs(code-255*(1-activation))>.5+2**-12 for code in grayscale[0]) or
+            grayscale[-1]!=(255,)*3 or any(not 0<=b-a<=1 for first,second in zip(grayscale,grayscale[1:])
+                                           for a,b in zip(first,second,strict=True))):
         raise ProtocolError('native opacity palette does not match its bounded SDR endpoints')
-    return tuple(result)
+    if any(pixel!=tuple(grayscale[value][channel] for channel,value in enumerate(cell['rgb']))
+           for cell,pixel in zip(cells[256:],result[256:],strict=True)):
+        raise ProtocolError('native opacity palette does not reconstruct independent mixed RGB controls')
+    return grayscale
