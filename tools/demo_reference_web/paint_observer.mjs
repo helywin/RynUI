@@ -421,7 +421,7 @@ const sides=['top','right','bottom','left'];
 const corners=['top-left','top-right','bottom-right','bottom-left'];
 const skCorners=['upperLeftRadius','upperRightRadius','lowerRightRadius','lowerLeftRadius'];
 
-function opaqueOutlineGeometry(node, dpr, enclosed=false) {
+function opaqueOutlineGeometry(node, dpr, enclosed=false, maxExtent=dpr===1?340:332) {
   const style=node.style;
   const bounds=node.actual.bounds;
   if (!bounds) return null;
@@ -446,7 +446,7 @@ function opaqueOutlineGeometry(node, dpr, enclosed=false) {
   if (!/^\d+px$/.test(radiusText) || !corners.every(corner=>style['border-'+corner+'-radius']===radiusText)) return null;
   const radius=Number.parseInt(radiusText,10);
   if (!Number.isInteger(radius) || radius<=1 || radius>16 || ![bounds.x,bounds.y,width,bounds.height].every(Number.isInteger) ||
-      radius*2>Math.min(width,bounds.height) || Math.max(width,bounds.height)>(dpr===1?340:332)) return null;
+      radius*2>Math.min(width,bounds.height) || Math.max(width,bounds.height)>maxExtent) return null;
   return {width,height:bounds.height,radius,stroke:1,color:blue?[64,150,255]:[217,217,217],...(shadow?{shadow}:{})};
 }
 
@@ -524,6 +524,21 @@ function outlineDrawMatcher(geometry) {
     return equalRoundRect(log[index],'#FFFFFFFF','Fill',0) &&
       equalRoundRect(log[index+1],blue?'#FF4096FF':'#FFD9D9D9','Stroke',1) ? index+1 : null;
   };
+}
+
+function shadowOutlinePrefixMembers(log,layer,witness,nodes,dpr) {
+  if (!paintSpace(log,layer)) return [];
+  const members=[];
+  const maxExtent=Math.max(layer.width,layer.height);
+  for (const node of nodes) {
+    const geometry=opaqueOutlineGeometry(node,dpr,false,maxExtent);
+    if (!geometry || geometry.shadow || !Number.isSafeInteger(node.backend_node_id) ||
+        compositingLayersForBounds([layer],node.actual.bounds).length!==1) continue;
+    const command=outlineCommandInPaintSpace(log,layer,node.actual.bounds,geometry,outlineDrawMatcher(geometry));
+    if (command!==null && command<witness.clip_command) members.push({node:node.backend_node_id,command});
+  }
+  // One actual paint command must identify one outline.
+  return members.length<=32 && new Set(members.map(member=>member.command)).size===members.length?members:[];
 }
 
 function outlineCompositorPlacement(log,layer,command,bounds,geometry,dpr) {
@@ -1146,10 +1161,12 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLaye
       const opaqueText=dpr===1 && !text && !separate?await opaqueLeadingShadowText(cdp,log,layer,node,nodes,witness):null;
       const option=(dpr===1 || dpr===1.5)?opaquePopupOptionPaint(log,layer,node,witness,nodes,dpr):null;
       const prefix=dpr===1.5?clippedShadowPrefix(log,layer,witness.clip_command,node,nodes):null;
+      const outlines=dpr===1.5 && !prefix?shadowOutlinePrefixMembers(log,layer,witness,nodes,dpr):[];
       matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,bounds,...witness,
         ...(text?{leading_text:text}:separate?{separate_text:separate,parent_layer_id:layer.parentLayerId}:{}),
         ...(opaqueText?{opaque_leading_text:opaqueText}:{}),
         ...(option?{opaque_option_ink:option}:{}),
+        ...(outlines.length?{outline_prefix_members:outlines}:{}),
         ...(prefix??{})});
     }
   }

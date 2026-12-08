@@ -476,6 +476,17 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         mask.clear()
         self.assertIsNone(_encoded_white_popup(sides,expected,*point,pixels))
 
+    def test_ordered_shadow_prefix_requires_unique_outline_draws_before_the_shadow(self):
+        from demo_differential.shape_witness import _shadow_outline_nodes
+
+        outline = {'node':17,'command':8}
+        self.assertEqual(_shadow_outline_nodes({'clip_command':10,'outline_prefix_members':[outline]}),
+                         frozenset({17}))
+        for members in ([outline,dict(outline,node=18)], [outline,dict(outline,command=9)],
+                        [dict(outline,command=10)], [dict(outline,node=False)]):
+            with self.subTest(members=members), self.assertRaisesRegex(ProtocolError,'order or identity'):
+                _shadow_outline_nodes({'clip_command':10,'outline_prefix_members':members})
+
     def test_soft_shadow_replays_an_entire_straight_border_pixel(self):
         from demo_differential.comparison import _encoded_shadow_over_straight_border
 
@@ -534,6 +545,16 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         native_shadow['d3d12_shadow_domain'] = valid_domain
         native_border['clips'] = [dict(x=.2,y=80,width=260,height=20)]
         self.assertIsNone(compare(*point))
+
+        native_border['clips'] = []
+        web_border['source'] = {'backend_node_id':17}
+        web_shadow = sides[0]['active'][-1]
+        web_shadow['d3d12_shadow_outline_prefix'] = frozenset({17}),(web_mask,)*3
+        ordered = (19,116,252),observed[1]
+        self.assertEqual(compare(*point,colors=ordered),ordered[0])
+        self.assertIsNone(compare(*point))
+        web_border['source']['backend_node_id'] = 18
+        self.assertIsNone(compare(*point,colors=ordered))
 
     def test_d3d12_shadow_over_partial_focus_stroke_needs_a_verified_prefix(self):
         from demo_differential.comparison import _encoded_d3d12_shadow_over_outline

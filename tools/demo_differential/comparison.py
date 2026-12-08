@@ -1825,6 +1825,7 @@ def _encoded_shadow_over_straight_border(sides, observed, x, y, *, dpr=1):
         return None
     backdrops = []
     groups = []
+    web_outline = None
     key = 'd3d12_shadow_backdrop' if dpr==1.5 else 'bound_shadow_pair'
     count_index = 0 if dpr==1.5 else 1
     for index,side in enumerate(sides):
@@ -1837,15 +1838,27 @@ def _encoded_shadow_over_straight_border(sides, observed, x, y, *, dpr=1):
             first -= 1
         if first==0 or len(active)-first>group[count_index]:
             return None
-        backdrops.append(_straight_border_aperture(active[first-1],x,y,web=index==0,dpr=dpr))
+        border = active[first-1]
+        backdrops.append(_straight_border_aperture(border,x,y,web=index==0,dpr=dpr))
+        if index==0 and dpr==1.5 and (prefix := active[-1].get('d3d12_shadow_outline_prefix')) is not None:
+            nodes,masks = prefix
+            if border['source'].get('backend_node_id') in nodes:
+                web_outline = masks
         groups.append(group)
     if groups[0] is not groups[1] or not all(backdrops) or backdrops[0]!=backdrops[1]:
         return None
     backdrop = backdrops[0][-1]
     if dpr==1.5:
         _,web_mask,read_native = groups[0]
-        web_alpha = _shadow_alpha_at(web_mask,x,y)
-        if web_alpha is None or tuple(channel*(256-web_alpha)//256 for channel in backdrop)!=observed[0]:
+        # Chromium rounds each draw over an opaque outline on the same layer.
+        # A separately composited surface uses the complete transparent mask.
+        web_codes = backdrop
+        for mask in web_outline or (web_mask,):
+            alpha = _shadow_alpha_at(mask,x,y)
+            if alpha is None:
+                return None
+            web_codes = tuple(channel*(256-alpha)//256 for channel in web_codes)
+        if web_codes!=observed[0]:
             return None
         return observed[0] if _opaque_shadow_pixel(read_native(backdrop),x,y)==observed[1] else None
     web_alpha = _shadow_alpha_at(groups[0][2],x,y)

@@ -928,6 +928,13 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
                 if step == 'async-delivered':
                     self.assertNotIn('clear_prefix_bottom', group)
                     self.assertNotIn('prefix_text_clips', group)
+                    nodes = {row['backend_node_id']: row for row in tile['paint_stack']['layers']}
+                    lower_outline = [member for member in group['outline_prefix_members']
+                                     if nodes[member['node']]['actual']['bounds']['y'] >=
+                                     group['bounds']['y'] + group['bounds']['height']]
+                    self.assertTrue(lower_outline)
+                    for member in lower_outline:
+                        self.assertLess(member['command'],group['clip_command'])
                 else:
                     bounds = group['bounds']
                     self.assertGreaterEqual(group['clear_prefix_bottom'], bounds['y']+bounds['height'])
