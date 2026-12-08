@@ -372,8 +372,9 @@ void locked_shadow_uses_the_same_raster_at_visible_extents(const std::string& dr
     const auto group_read = [&](std::uint64_t expected_draws) {
         const auto before = renderer.counters().locked_coverage_draws;
         auto frame = group.read();
-        require(renderer.counters().locked_coverage_draws - before == expected_draws,
-                "ordered shadow group selected the wrong coverage span");
+        const auto draws = renderer.counters().locked_coverage_draws - before;
+        require(draws == expected_draws, "ordered shadow group selected " + std::to_string(draws) +
+                                             " coverage draws, expected " + std::to_string(expected_draws));
         return frame;
     };
     const auto initial = group_read(1);
@@ -408,6 +409,37 @@ void locked_shadow_uses_the_same_raster_at_visible_extents(const std::string& dr
     group.order.barrier();
     group.order.append_command({SceneDrawKind::rounded_effect, 0, 2});
     require(group_read(2).pixels == reused.pixels, "shared instances used a stale mask for another draw range");
+
+    const runtime::Rect marker{728 / scale, 12 / scale, 32 / scale, 32 / scale};
+    const runtime::Rect masked{728 / scale, 80 / scale, 32 / scale, 32 / scale};
+    (void)group.effects.add(make_shadow_effect({marker, 0}, {ShadowKind::outer, {}, 0, 0, Color{0, 1, 0}}));
+    (void)group.effects.add(make_shadow_effect({masked, 0}, {ShadowKind::outer, {}, 0, 0, Color{0, 0, 1}}));
+    group.order.clear();
+    group.order.append_command({SceneDrawKind::rounded_effect, 0, 3});
+    group.order.barrier();
+    group.order.append_command({SceneDrawKind::rounded_effect, 3, 1});
+    group.order.barrier();
+    group.order.append_command({SceneDrawKind::rounded_effect, 4, 1});
+    auto program = std::make_shared<SceneCompositionProgram>();
+    program->scene_revision = group.order.revision();
+    const runtime::Rect viewport{0, 0, float(group.metrics.pixel_width) / scale,
+                                 float(group.metrics.pixel_height) / scale};
+    program->requests = {{{1, 1}, {masked, 8 / scale}, viewport}};
+    program->operations = {{SceneCompositionOpKind::DrawRange, 0, 2},
+                           {SceneCompositionOpKind::BeginMaskedGroup, 0, 0, 0},
+                           {SceneCompositionOpKind::DrawRange, 2, 1},
+                           {SceneCompositionOpKind::EndMaskedGroup, 0, 0, 0}};
+    group.order.set_composition(program);
+    const auto composed = group_read(1);
+    for (unsigned y = 0; y < composed.height; ++y) {
+        const auto at = std::size_t(y) * composed.row_pitch;
+        require(std::ranges::equal(std::span{initial.pixels}.subspan(at, 728 * 4),
+                                   std::span{composed.pixels}.subspan(at, 728 * 4)),
+                "unrelated masked group changed the root shadow pixels");
+    }
+    pixel(composed, 744, 28, {0, 255, 0, 255}, 0);
+    pixel(composed, 744, 96, {0, 0, 255, 255}, 0);
+    pixel(composed, 728, 80, {255, 255, 255, 255}, 0);
 }
 #endif
 

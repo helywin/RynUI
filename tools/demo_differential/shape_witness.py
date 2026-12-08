@@ -172,10 +172,8 @@ def _native_shadow_group(web_rows, native_layers, web_sample_root, sample):
 
 
 def _single_native_shadow_draw(rows, native_stack):
-    if native_stack.get('composition_requests') != []:
-        return False
     members = [row['source'].get('submitted_membership', ()) for row in rows]
-    if any(len(items) != 1 for items in members):
+    if any(len(items) != 1 or items[0].get('coverage_role', 0) != 0 for items in members):
         return False
     command = members[0][0]['command']
     commands = native_stack['commands']
@@ -523,7 +521,8 @@ class ShapeWitnesses:
         if prefix_text is not None:
             for row in web:
                 row['d3d12_shadow_prefix_text'] = prefix_text
-        if (clear_bottom is not None and (web_fill := _white_popup_fill(web,web_layers,web=True,sample=sample)) is not None
+        # The filled readback writes the complete shadow group, then the caster.
+        if (grouped and clear_bottom is not None and (web_fill := _white_popup_fill(web,web_layers,web=True,sample=sample)) is not None
                 and (native_fill := _white_popup_fill(native,native_layers,web=False,sample=sample)) is not None):
             filled = (*spec,True)
 

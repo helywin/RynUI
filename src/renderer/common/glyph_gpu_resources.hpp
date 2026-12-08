@@ -113,5 +113,6 @@ public:
 };
 
 void draw_ordered_scene(const graphics::OrderedScene& scene, SceneDrawApi& api);
+void draw_scene_commands(std::span<const graphics::SceneDrawCommand> commands, SceneDrawApi& api);
 
 } // namespace ryn::detail

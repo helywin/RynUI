@@ -227,7 +227,11 @@ void draw_ordered_scene(const graphics::OrderedScene& scene, SceneDrawApi& api) 
     if (scene.composition()) {
         throw std::invalid_argument("Legacy draw interpreter cannot consume composition");
     }
-    for (const graphics::SceneDrawCommand command : scene.commands()) {
+    draw_scene_commands(scene.commands(), api);
+}
+
+void draw_scene_commands(std::span<const graphics::SceneDrawCommand> commands, SceneDrawApi& api) {
+    for (const graphics::SceneDrawCommand command : commands) {
         switch (command.kind) {
         case graphics::SceneDrawKind::image:
             api.draw_image(command.first_instance, command.atlas_page);

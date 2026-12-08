@@ -197,7 +197,7 @@ bool SdlSceneRenderer::upload_coverage_draw(CoverageDraw& draw, const LockedShap
 
 bool SdlSceneRenderer::prepare_shadow_group_coverage() {
 #if defined(RYNUI_HAS_PINNED_SHAPE_COVERAGE)
-    if (!locked_coverage_ || attachment().composition() || !effect_resources_) {
+    if (!locked_coverage_ || !effect_resources_) {
         return true;
     }
     auto* owner = resource(effect_resources_->buffer(), ResourceKind::effect);
@@ -207,9 +207,22 @@ bool SdlSceneRenderer::prepare_shadow_group_coverage() {
     try {
         const auto packed = effect_resources_->instances();
         const auto metrics = attachment().metrics();
+        const auto commands = scene_->commands();
+        std::vector<bool> delegated_coverage;
+        if (const auto& frame = attachment().composition()) {
+            delegated_coverage.resize(commands.size());
+            for (const auto& op : frame->plan.program.operations) {
+                if (op.kind == graphics::SceneCompositionOpKind::DrawRange &&
+                    op.coverage == graphics::DrawCoverageRole::GroupOwnsOuterCoverage) {
+                    std::fill_n(delegated_coverage.begin() + op.first, op.count, true);
+                }
+            }
+        }
         std::unordered_set<std::uint64_t> visible;
-        for (const auto& command : scene_->commands()) {
-            if (command.kind != graphics::SceneDrawKind::rounded_effect || command.instance_count < 2 ||
+        for (std::size_t index = 0; index < commands.size(); ++index) {
+            const auto& command = commands[index];
+            if ((!delegated_coverage.empty() && delegated_coverage[index]) ||
+                command.kind != graphics::SceneDrawKind::rounded_effect || command.instance_count < 2 ||
                 std::uint64_t(command.first_instance) + command.instance_count > packed.size() ||
                 effect_resources_->draw_binding(command.first_instance, command.instance_count).link) {
                 continue;

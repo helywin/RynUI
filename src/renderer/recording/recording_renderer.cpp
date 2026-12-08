@@ -520,14 +520,9 @@ runtime::FrameSubmissionResult RecordingRenderer::submit_frame(animation::Animat
             for (const auto op : plan.program.operations) {
                 CompositionRecord record{op, frame->targets[stack.back()]};
                 switch (op.kind) {
-                case graphics::SceneCompositionOpKind::DrawRange: {
-                    graphics::OrderedScene range;
-                    for (std::uint32_t i = op.first; i < op.first + op.count; ++i) {
-                        range.append_command(attachment().scene()->commands()[i]);
-                    }
-                    draw_ordered_scene(range, *this);
+                case graphics::SceneCompositionOpKind::DrawRange:
+                    draw_scene_commands(attachment().scene()->commands().subspan(op.first, op.count), *this);
                     break;
-                }
                 case graphics::SceneCompositionOpKind::BeginMaskedGroup:
                     stack.push_back(plan.requests[op.request].target);
                     record.target = frame->targets[stack.back()];

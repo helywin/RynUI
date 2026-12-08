@@ -169,12 +169,19 @@ class RoundedWitnessTests(unittest.TestCase):
     def test_grouped_shadow_requires_the_complete_observed_draw(self):
         from demo_differential.shape_witness import _single_native_shadow_draw
 
-        rows = [dict(source=dict(packed_index=8+i,submitted_membership=[dict(command=0,instance=i)])) for i in range(3)]
+        rows = [dict(source=dict(packed_index=8+i,submitted_membership=[dict(command=0,instance=i,coverage_role=0)]))
+                for i in range(3)]
         stack = dict(composition_requests=[],commands=[dict(kind=2,first=8,count=3)])
         self.assertTrue(_single_native_shadow_draw(rows,stack))
         self.assertFalse(_single_native_shadow_draw(rows[:2],stack))
         self.assertFalse(_single_native_shadow_draw(rows[::-1],stack))
-        self.assertFalse(_single_native_shadow_draw(rows,dict(stack,composition_requests=[{}])))
+        composed = dict(stack,composition_requests=[{}])
+        self.assertTrue(_single_native_shadow_draw(rows,composed))
+        for row in rows:
+            row['source']['submitted_membership'][0]['coverage_role'] = 1
+        self.assertFalse(_single_native_shadow_draw(rows,composed))
+        for row in rows:
+            row['source']['submitted_membership'][0]['coverage_role'] = 0
         rows[1]['source']['packed_index'] = 12
         self.assertFalse(_single_native_shadow_draw(rows,stack))
 

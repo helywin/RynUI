@@ -869,17 +869,16 @@ void SdlSceneRenderer::draw_rounded_effect(std::uint32_t first, std::uint32_t co
         throw std::logic_error("Rounded effect draw resources are not attached");
     }
     const auto* owned = resource(effect_resources_->buffer(), ResourceKind::effect);
-    if (owned && !attachment().composition()) {
+    if (owned && !(composition_active_ && composition_owns_outer_coverage_)) {
         const auto group = owned->shadow_groups.find(shadow_group_key(first, count));
         if (group != owned->shadow_groups.end()) {
             draw_coverage(group->second.draw);
             return;
         }
-    }
-    if (owned && owned->coverage && !(composition_active_ && composition_owns_outer_coverage_) &&
-        !effect_resources_->draw_binding(first, count).link) {
-        draw_coverage_ranges(*owned, first, count, &SdlSceneRenderer::draw_effect_range);
-        return;
+        if (owned->coverage && !effect_resources_->draw_binding(first, count).link) {
+            draw_coverage_ranges(*owned, first, count, &SdlSceneRenderer::draw_effect_range);
+            return;
+        }
     }
     draw_effect_range(first, count);
 }
@@ -1020,10 +1019,15 @@ bool SdlSceneRenderer::read_frame_rgba(SceneRgbaReadback& output) {
     const auto metrics = platform_->window_metrics();
     const auto width = static_cast<Uint32>(metrics.pixel_width);
     const auto height = static_cast<Uint32>(metrics.pixel_height);
-    if (attachment().composition() && (attachment().composition()->plan.metrics.pixel_width != width ||
-                                       attachment().composition()->plan.metrics.pixel_height != height)) {
-        last_error_ = "Composition readback requires matching window metrics";
-        return false;
+    if (const auto& frame = attachment().composition()) {
+        if (frame->plan.metrics.pixel_width != width || frame->plan.metrics.pixel_height != height) {
+            last_error_ = "Composition readback requires matching window metrics";
+            return false;
+        }
+        if (frame->fence && !composition_fence_complete(frame->fence)) {
+            last_error_ = "Composition readback awaits prior frame fence";
+            return false;
+        }
     }
     const auto format = SDL_GetGPUSwapchainTextureFormat(device, static_cast<SDL_Window*>(platform_->window()));
     if (width == 0 || height == 0 || width > 16384 || height > 16384 ||
@@ -1095,13 +1099,9 @@ bool SdlSceneRenderer::read_frame_rgba(SceneRgbaReadback& output) {
             return false;
         }
         if (attachment().composition()) {
-            auto& frame = *attachment().composition();
-            if (frame.fence && !composition_fence_complete(frame.fence)) {
-                throw std::runtime_error("Composition readback awaits prior frame fence");
-            }
             execute_composition(scope.command);
             // Match presentation, including the final target's channel order.
-            blit_composition(scope.command, frame, scope.texture, width, height);
+            blit_composition(scope.command, *attachment().composition(), scope.texture, width, height);
         } else {
             const auto viewport = quad_viewport_uniform(width, height);
             SDL_PushGPUVertexUniformData(scope.command, 0, &viewport, sizeof(viewport));
@@ -1972,11 +1972,7 @@ void SdlSceneRenderer::execute_composition(void* command_handle) {
                     owner = found->clip;
                 }
                 SDL_PushGPUFragmentUniformData(command, 2, &owner, sizeof(owner));
-                graphics::OrderedScene range;
-                for (std::uint32_t i = op.first; i < op.first + op.count; ++i) {
-                    range.append_command(scene_->commands()[i]);
-                }
-                draw_ordered_scene(range, *this);
+                draw_scene_commands(scene_->commands().subspan(op.first, op.count), *this);
             } else {
                 end();
                 execute_backdrop(command, frame, op.request);
@@ -2007,6 +2003,9 @@ runtime::FrameSubmissionResult SdlSceneRenderer::submit_composition() {
     auto& frame = *attachment().composition();
     if (frame.fence && !composition_fence_complete(frame.fence)) {
         return runtime::FrameSubmissionResult::deferred;
+    }
+    if (!prepare_shadow_group_coverage()) {
+        return runtime::FrameSubmissionResult::failed;
     }
     auto* device = static_cast<SDL_GPUDevice*>(binding_.device());
     auto* command = SDL_AcquireGPUCommandBuffer(device);
