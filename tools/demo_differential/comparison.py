@@ -1626,13 +1626,22 @@ def _encoded_d3d12_white_shadow(sides, observed, x, y):
     return observed[0] if _opaque_shadow_pixel(read_native((255,)*3),x,y)==observed[1] else None
 
 
+def _d3d12_shadow_prefix_is_clear(row, x, y):
+    bottom = row.get('d3d12_clear_shadow_prefix_bottom')
+    if bottom is not None and y+2<=bottom:
+        return True
+    clips = row.get('d3d12_shadow_prefix_clips')
+    # Stay one device pixel beyond all possible paint on the shadow surface.
+    return clips is not None and all(x+2<=left or right<=x-1 or y+2<=top or clip_bottom<=y-1
+                                     for left,top,right,clip_bottom in clips)
+
+
 def _d3d12_chip_shadow(active, coverages, variable, x, y, *, web):
     suffix = _d3d12_shadow_suffix(active,variable,x,y)
     if suffix is None:
         return None
     first,group = suffix
-    clear_bottom = active[-1].get('d3d12_clear_shadow_prefix_bottom')
-    if first==0 or variable[0]<first or clear_bottom is None or y+2>clear_bottom:
+    if first==0 or variable[0]<first or not _d3d12_shadow_prefix_is_clear(active[-1],x,y):
         return None
     prefix = active[:first]
     if (prefix[-1]['kind']!='fill' or not pixel_inside_fill(prefix[-1],x,y,1.5,rounded_core=True) or
@@ -1680,6 +1689,7 @@ def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors):
     prefixes = [dict(active=side['active'][:first],coverages=side['coverages'][:first],
                      variable=[index for index in side['variable'] if index<first])
                 for side,(first,_) in zip(sides,suffixes,strict=True)]
+    clear_prefix = _d3d12_shadow_prefix_is_clear(sides[0]['active'][-1],x,y)
     web_matte = native_matte = 255
     owner = None
     if not all(not prefix['variable'] and _white_backdrop_rows(prefix['active']) for prefix in prefixes):
@@ -1687,6 +1697,10 @@ def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors):
                                          white_backing=True,rasterizer='directwrite-3x1')
         if paint is not None:
             web_matte = native_matte = 255-paint[1]
+            owner = prefixes[1]['active'][-1]['identity']
+        elif clear_prefix and (ink := _inline_search_codes(
+                prefixes, (priors or {}).get('inline_search_control'), x, y)) is not None:
+            web_matte,native_matte = (rgb[0] for rgb in ink)
             owner = prefixes[1]['active'][-1]['identity']
         else:
             mattes = _d3d12_overlapping_glyph_mattes(prefixes,priors,x,y,dpr)
@@ -1696,9 +1710,8 @@ def _witnessed_d3d12_ordered_shadows(sides, observed, x, y, dpr, priors):
     at = py*width+px
     web = web_matte
     web_clear = 255
-    clear_bottom = sides[0]['active'][-1].get('d3d12_clear_shadow_prefix_bottom')
-    if clear_bottom is not None and y+2<=clear_bottom:
-        # Apply the separately composited shadow surface to the text below it.
+    if clear_prefix:
+        # Apply the separately composited shadow surface to the paint below it.
         alpha = _shadow_alpha_at(suffixes[0][1][1],x,y)
         if alpha is None:
             return None
@@ -2943,7 +2956,8 @@ def _inline_search_codes(sides, control, x, y):
     shape = native.get('native_glyph_mask')
     if (not shape or not web.get('formal_svg') or web.get('web_svg_support') is not shape or
             any(row['kind']!='glyph' or row['groups'] or row['color']!=(0,)*3 or
-                struct.pack('<f',row['alpha']*row['opacity'])!=struct.pack('<f',.88) for row in (web,native))):
+                struct.pack('<f',row['alpha']*row['opacity'])!=struct.pack('<f',.88) or
+                any(not _covers_pixel(clip,x,y,1.5) for clip in row.get('clips',())) for row in (web,native))):
         return None
     _, ink = native['glyph_source']
     source = ink['atlas_source']

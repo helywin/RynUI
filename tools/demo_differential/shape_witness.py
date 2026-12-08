@@ -168,6 +168,28 @@ def _single_native_shadow_draw(rows, native_stack):
                 for index,(row,items) in enumerate(zip(rows,members,strict=True))))
 
 
+def _shadow_prefix_clips(source, bounds, dpr):
+    if 'prefix_text_clips' not in source:
+        return None
+    clips = source['prefix_text_clips']
+    command = source.get('clip_command')
+    if (not isinstance(clips, list) or type(command) is not int or 4+4*len(clips)!=command or
+            'clear_prefix_bottom' not in source):
+        raise ProtocolError('invalid Chromium shadow prefix clip sequence')
+    dx = bounds['x'] - source['bounds']['x']
+    dy = bounds['y'] - source['bounds']['y']
+    edges = 'left','top','right','bottom'
+    physical = []
+    for clip in clips:
+        if (not isinstance(clip,dict) or clip.keys()!=set(edges) or
+                any(type(clip[key]) not in (float,int) or not math.isfinite(clip[key]) for key in edges) or
+                clip['left']>=clip['right'] or clip['top']>=clip['bottom'] or
+                clip['top']<source['clear_prefix_bottom']):
+            raise ProtocolError('invalid Chromium shadow prefix clip')
+        physical.append(tuple((clip[key]+offset)*dpr for key,offset in zip(edges,(dx,dy,dx,dy),strict=True)))
+    return tuple(physical)
+
+
 def _white_popup_fill(shadows, layers, *, web, sample=None):
     source = shadows[0]['source']
     owners = _common_paint_targets(shadows) - {sample}
@@ -453,12 +475,15 @@ class ShapeWitnesses:
             if type(clear_bottom) not in (int,float) or not math.isfinite(clear_bottom):
                 raise ProtocolError('invalid Chromium shadow prefix boundary')
             clear_bottom = (bounds['y'] + clear_bottom - source['bounds']['y'])*dpr
+        prefix_clips = _shadow_prefix_clips(source,bounds,dpr)
         for row in (*web,*native):
             row['zero_shadow_pair'] = (witness,plane)
             row['d3d12_shadow_backdrop'] = backdrop
             row['d3d12_shadow_domain'] = domain
             if clear_bottom is not None:
                 row['d3d12_clear_shadow_prefix_bottom'] = clear_bottom
+            if prefix_clips is not None:
+                row['d3d12_shadow_prefix_clips'] = prefix_clips
         if (clear_bottom is not None and (web_fill := _white_popup_fill(web,web_layers,web=True,sample=sample)) is not None
                 and (native_fill := _white_popup_fill(native,native_layers,web=False,sample=sample)) is not None):
             filled = (*spec,True)

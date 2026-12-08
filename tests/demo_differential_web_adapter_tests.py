@@ -876,9 +876,16 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
                           f'gallery.select.{identity}.popup' in row['owner_targets'])
                 if step == 'async-delivered':
                     self.assertNotIn('clear_prefix_bottom', group)
+                    self.assertNotIn('prefix_text_clips', group)
                 else:
                     bounds = group['bounds']
                     self.assertGreaterEqual(group['clear_prefix_bottom'], bounds['y']+bounds['height'])
+                    clips = group['prefix_text_clips']
+                    self.assertEqual(4+4*len(clips), group['clip_command'])
+                    for clip in clips:
+                        self.assertGreaterEqual(clip['top'], group['clear_prefix_bottom'])
+                        self.assertLess(clip['left'], clip['right'])
+                        self.assertLess(clip['top'], clip['bottom'])
                 if step == 'virtual-drafted':
                     option = group['opaque_option_ink']
                     white = group['white_fill_command']

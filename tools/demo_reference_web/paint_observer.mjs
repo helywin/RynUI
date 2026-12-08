@@ -252,13 +252,15 @@ function isolatedShadowCommands(log, layer, bounds) {
   return matches.length===1 ? matches[0] : null;
 }
 
-function clearShadowPrefixBottom(log, layer, clipCommand) {
+function clippedShadowPrefix(log, layer, clipCommand) {
   const space=paintSpace(log,layer);
   const stop=clipCommand-1;
   if (!space || layer.rootSurface || stop<space.start || log[stop]?.method!=='save' ||
       (stop-space.start)%4!==0) return null;
-  const layerTop=layer.transform[13];
+  const [layerLeft,layerTop]=layer.transform.slice(12,14);
+  const left=layerLeft+space.dx, top=layerTop+space.dy;
   let bottom=layerTop+layer.height;
+  const clips=[];
   // Before the shadow, only clipped text may have painted onto this surface.
   for (let index=space.start;index<stop;index+=4) {
     const [save,clip,draw,restore]=log.slice(index,index+4);
@@ -267,9 +269,10 @@ function clearShadowPrefixBottom(log, layer, clipCommand) {
         draw.method!=='drawTextBlob' || restore.method!=='restore' ||
         ![rect?.left,rect?.top,rect?.right,rect?.bottom].every(Number.isFinite) ||
         rect.left>=rect.right || rect.top>=rect.bottom) return null;
-    bottom=Math.min(bottom,layerTop+space.dy+rect.top);
+    clips.push({left:left+rect.left,top:top+rect.top,right:left+rect.right,bottom:top+rect.bottom});
+    bottom=Math.min(bottom,top+rect.top);
   }
-  return Number.isFinite(bottom)?bottom:null;
+  return Number.isFinite(bottom)?{clear_prefix_bottom:bottom,prefix_text_clips:clips}:null;
 }
 
 async function compositorCommands(cdp, layer, logByLayer) {
@@ -1080,12 +1083,12 @@ async function observeIsolatedShadowGroup(cdp, node, compositorLayers, logByLaye
         ?await separateShadowText(cdp,compositorLayers,layer,node,witness,nodes,logByLayer):null;
       const opaqueText=dpr===1 && !text && !separate?await opaqueLeadingShadowText(cdp,log,layer,node,nodes,witness):null;
       const option=(dpr===1 || dpr===1.5)?opaquePopupOptionPaint(log,layer,node,witness,nodes,dpr):null;
-      const clearBottom=dpr===1.5?clearShadowPrefixBottom(log,layer,witness.clip_command):null;
+      const prefix=dpr===1.5?clippedShadowPrefix(log,layer,witness.clip_command):null;
       matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,bounds,...witness,
         ...(text?{leading_text:text}:separate?{separate_text:separate,parent_layer_id:layer.parentLayerId}:{}),
         ...(opaqueText?{opaque_leading_text:opaqueText}:{}),
         ...(option?{opaque_option_ink:option}:{}),
-        ...(clearBottom===null?{}:{clear_prefix_bottom:clearBottom})});
+        ...(prefix??{})});
     }
   }
   return matches.length===1 ? matches[0] : null;
