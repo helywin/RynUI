@@ -317,8 +317,9 @@ function firstPaintOnClearSurface(log, viewportBounds, layer, matches) {
   for (let index=3;index<log.length;++index) {
     const {method,params}=log[index];
     const clip=method==='clipRect' || method==='clipRRect';
+    const op=clip?params['SkRegion::Op']:null;
     if (!['save','restore','translate','concat44','clipRect','clipRRect','drawRect','drawRRect',
-      'drawTextBlob','drawPath'].includes(method) || (clip && params['SkRegion::Op']!=='kIntersect_Op')) return false;
+      'drawTextBlob','drawPath'].includes(method) || (clip && !['kIntersect_Op','kDifference_Op'].includes(op))) return false;
     if (!state.clipped && state.x===0 && state.y===0) {
       const command=matches(log,index,bounds);
       if (command!==null) return command;
@@ -335,12 +336,15 @@ function firstPaintOnClearSurface(log, viewportBounds, layer, matches) {
         state.y+=params.dy;
       } else if (clip) {
         const rect=params.rect??params.rrect;
-        state.disjoint=outside(rect,state,1);
+        // Both operations can only reduce paint. A disjoint subtraction
+        // leaves the current clip in place, so verify subsequent draw bounds.
+        if (op==='kIntersect_Op') state.disjoint=outside(rect,state,1);
         state.clipped=true;
       } else {
         const rect=params?.rect??params?.rrect;
         const stroke=params?.paint?.styleName==='Stroke' ? params.paint.strokeWidth : 0;
-        if (!['drawRect','drawRRect'].includes(method) || !outside(rect,state,stroke+1)) return false;
+        if (!['drawRect','drawRRect'].includes(method) || !params.paint ||
+            !normalSourceOver(params.paint) || !outside(rect,state,stroke+1)) return false;
       }
     }
   }

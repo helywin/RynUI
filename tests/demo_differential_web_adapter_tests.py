@@ -858,6 +858,10 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         validate_timeline(definition, {'records': rows}, 'web')
         initial = next(row for row in rows if row['type'] == 'checkpoint' and row['step'] == 'initial')
         self.assert_select_tint_surface(initial, output)
+        if sys.platform == 'win32':
+            for step in ('rejected','closed'):
+                checkpoint = next(row for row in rows if row['type'] == 'checkpoint' and row['step'] == step)
+                self.assert_select_tint_surface(checkpoint, output)
         self.assert_select_opaque_outline_controls(initial, rows[-1], output)
         controls = rows[-1]['resources']['inline_svg_controls']
         placements = {(row['label'], row['size'], row['opacity'], tuple(row['offset'])) for row in controls}
