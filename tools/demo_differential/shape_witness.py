@@ -380,14 +380,15 @@ class ShapeWitnesses:
             self.native_button_outlines[key] = capture_button_outline(self.manifest,self.root,self.binary,*key)
         return self.native_button_outlines[key]
 
-    def d3d12_opacity_palette(self, activation_key):
+    def d3d12_opacity_palette(self, activation_key, *, transparent_ink=False):
         from .native_shadow_witness import capture_opacity_palette
 
-        if activation_key not in self.d3d12_opacity_codes:
+        key = activation_key,transparent_ink
+        if key not in self.d3d12_opacity_codes:
             activation, = struct.unpack('<f', activation_key)
-            self.d3d12_opacity_codes[activation_key] = capture_opacity_palette(
-                self.manifest, self.root, self.binary, activation)
-        return self.d3d12_opacity_codes[activation_key]
+            self.d3d12_opacity_codes[key] = capture_opacity_palette(
+                self.manifest, self.root, self.binary, activation, transparent_ink=transparent_ink)
+        return self.d3d12_opacity_codes[key]
 
     def d3d12_chip_palette(self):
         from .native_shadow_witness import capture_svg_alpha_codes

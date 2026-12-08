@@ -917,6 +917,22 @@ def _rtl_editor_caret(node,owner,viewport):
     return geometry,rgba
 
 
+def _web_isolated_opacity_ink(node, groups, origin):
+    receipt = node.get('isolated_opacity_ink')
+    if receipt is None:
+        return None
+    if (not isinstance(receipt,dict) or set(receipt)!={'source','owner','layer_id','command','alpha','bounds'} or
+            receipt['source']!='Chromium LayerTree.snapshotCommandLog' or
+            not isinstance(receipt['layer_id'],str) or not receipt['layer_id'].isdigit() or
+            type(receipt['owner']) is not int or receipt['owner'] not in node['ancestry'] or
+            [name for name,opacity in groups if opacity!=1]!=[str(receipt['owner'])] or
+            type(receipt['command']) is not int or receipt['command']!=5 or
+            type(receipt['alpha']) is not int or not 0<receipt['alpha']<=255 or
+            receipt['bounds']!=node['actual'].get('bounds')):
+        raise ProtocolError('isolated Chromium text layer does not bind its actual opacity owner and clip')
+    return relative(rect(receipt['bounds']),origin),receipt['alpha']
+
+
 def _web_paint_inventory(checkpoint,origin,dpr):
     stack=checkpoint['resources'].get('paint_stack')
     if not isinstance(stack,dict) or stack.get('status')!='published':raise RunError(3,'calibration','actual Chromium paint order inventory unavailable')
@@ -977,6 +993,8 @@ def _web_paint_inventory(checkpoint,origin,dpr):
         if node['node_type']==3:
             text=a.get('text')
             if not text or text['content']!=node['layout_text']:raise RunError(3,'calibration','actual DOM/UA Text paint source unavailable')
+            if (ink_surface:=_web_isolated_opacity_ink(node,groups,origin)) is not None:
+                base['isolated_opacity_ink']=ink_surface
             line_top=text.get('block_line_top')
             line_shift=0
             if line_top is not None:
@@ -2496,7 +2514,7 @@ def _tinted_raster_ink_codes(sides,priors,point,dpr,rasterizer):
 
 
 def _paired_black_glyph_alpha(sides, priors, point, dpr, *, white_backing=False, rasterizer='fontations-skia-a8'):
-    from .glyph_witness import encoded_coverage
+    from .glyph_witness import black_a8_ink, encoded_coverage
 
     if not priors or (priors.get('scenario_masks') or (None,))[0]!=rasterizer:
         return None
@@ -2542,9 +2560,8 @@ def _paired_black_glyph_alpha(sides, priors, point, dpr, *, white_backing=False,
     if directwrite and sides[1]['active'][-1]['source'].get('actual',{}).get('coverage_transfer')!=1:
         return None
     backdrop,opacity,_,_,mask_byte,_=sources[0]
-    material=math.floor(255*struct.unpack('<f',opacity)[0]+.5)
     coverage=round(255*encoded_coverage(mask_byte,(0,0,0),rasterizer))
-    return backdrop, material*(coverage+1)//256
+    return backdrop, black_a8_ink(coverage,struct.unpack('<f',opacity)[0])
 
 
 def _d3d12_overlapping_glyph_mattes(sides,priors,x,y,dpr):
@@ -2752,6 +2769,47 @@ def _white_ink_opacity_rgb8(sides, x, y, rasterizer=None, *, opacity_palettes=No
         return _opacity_rgb8(web_group,opacity[0],web=True),_opacity_palette_rgb8(native_group,palette)
     return (_opacity_rgb8(web_group,opacity[0],web=True),
             _opacity_rgb8(native_group,opacity[1],web=False,split_coverage=True))
+
+
+def _encoded_d3d12_opacity_ink(sides, observed, x, y, read_palette, *, dpr):
+    from .glyph_witness import black_a8_ink
+
+    if observed[0]==observed[1]:
+        return None
+    glyphs,activations = [],[]
+    for side in sides:
+        active,coverages,variable = (side[key] for key in ('active','coverages','variable'))
+        if not active or variable!=[len(active)-1]:
+            return None
+        glyph = active[-1]
+        if (glyph['kind']!='glyph' or glyph.get('formal_svg') or glyph['color']!=(0,)*3 or
+                glyph['opacity']!=1 or not 0<glyph['alpha']<=1 or
+                any(not _covers_pixel(clip,x,y,dpr) for clip in glyph['clips']) or
+                not _white_backdrop_prefix(active,coverages,variable,len(active)-1,x,y,dpr)):
+            return None
+        activation = [opacity for _,opacity in glyph['groups'] if opacity!=1]
+        if len(activation)!=1 or not 0<activation[0]<1:
+            return None
+        glyphs.append(glyph)
+        activations.append(activation[0])
+    web,native = glyphs
+    surface = web.get('isolated_opacity_ink')
+    if (surface is None or not _covers_pixel(surface[0],x,y,dpr) or
+            surface[1]!=math.floor(web['alpha']*255+.5) or
+            struct.pack('<2f',web['alpha'],activations[0])!=struct.pack('<2f',native['alpha'],activations[1]) or
+            native['source']['actual'].get('coverage_transfer')!=1):
+        return None
+    coverage = _paired_ink_coverage(web,native,x,y,'directwrite-3x1')
+    if not coverage:
+        return None
+    # The common A8 ink is written into a transparent surface before either
+    # compositor applies its group opacity over the verified white backing.
+    ink = black_a8_ink(coverage,web['alpha'])
+    web_code = 255-ink*(math.floor(activations[0]*255)+1)//256
+    if (web_code,)*3!=observed[0]:
+        return None
+    palette = read_palette(struct.pack('<f',activations[1]),transparent_ink=True)
+    return observed[0] if palette[255-ink]==observed[1] else None
 
 
 def _quarter_opacity_black_ink(sides,x,y):
@@ -3966,6 +4024,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             encoded=verified_blend(blend_pixels,x,y,dpr,sides,(a,b))
         if encoded is None and inline_search is not None and a!=b and _inline_search_codes(sides,inline_search,x,y)==(a,b):
             encoded=a
+        if encoded is None and d3d12_opacity_ink:
+            encoded=_encoded_d3d12_opacity_ink(sides,(a,b),x,y,shape_witnesses.d3d12_opacity_palette,dpr=dpr)
         if encoded is None:
             encoded=_encoded_white_popup(sides,(a,b),x,y,blend_pixels)
         if encoded is None and flat_black_rgb8 and dpr==1.5 and sides[0]['active']:

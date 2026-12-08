@@ -24,7 +24,7 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
                                           _witnessed_black_glyph_over_tint,_opaque_fill_encoding,_flat_opacity_fill,
                                           _opacity_fill_under_svg_guard,_white_ink_opacity_rgb8,_glyph_witness_endpoints,
                                           _possibly_solid_glyph_ink,_opaque_backdrop_glyph_codes,_observed_opaque_border_core,
-                                          _encoded_plain_tint_edge,_quarter_opacity_black_ink)
+                                          _encoded_plain_tint_edge,_quarter_opacity_black_ink,_encoded_d3d12_opacity_ink)
 from demo_differential.calibration import CAPS
 from demo_differential.adapters import RunError
 from demo_differential.color_metrics import in_contribution_domain
@@ -250,6 +250,64 @@ class LayeredTests(unittest.TestCase):
                          (249,251,255))
         native_fill['groups'] = [('native',.66)]
         self.assertIsNone(_white_ink_opacity_rgb8(sides,3,7,'directwrite-3x1',opacity_palettes=palette))
+
+    def test_transparent_ink_receipt_binds_the_owner_and_the_full_clip(self):
+        from demo_differential.comparison import _web_isolated_opacity_ink
+
+        bounds = box(10,20,14,12)
+        receipt = dict(source='Chromium LayerTree.snapshotCommandLog',owner=5,layer_id='7',command=5,alpha=224,
+                       bounds=bounds)
+        node = dict(actual=dict(bounds=bounds),ancestry=[6,5],isolated_opacity_ink=receipt)
+        origin = box(10,20)
+        groups = [('5',.25)]
+        self.assertEqual(_web_isolated_opacity_ink(node,groups,origin),(box(0,0,14,12),224))
+        for group_path in ([('6',.25)],[('5',.25),('4',.5)]):
+            with self.assertRaises(ProtocolError):
+                _web_isolated_opacity_ink(node,group_path,origin)
+        receipt['bounds'] = box(11,20,13,12)
+        with self.assertRaises(ProtocolError):
+            _web_isolated_opacity_ink(node,groups,origin)
+
+    def test_directwrite_transparent_ink_uses_the_actual_group_activation(self):
+        point = (3,7)
+        mask = (GlyphWitness(0,0,1,1,b'\x08'),*point)
+        white = dict(kind='fill',color=(1,)*3,alpha=1,opacity=1,radii=0,clips=[],groups=[],bounds=box(0,0,10,10))
+        ink = dict(kind='glyph',color=(0,)*3,alpha=.88,opacity=1,clips=[])
+        surface = (box(0,0,10,10),224)
+        web = dict(ink,web_glyph_mask=mask,outline_source=dict(actual_font_sha256='face',content='桌'),
+                   isolated_opacity_ink=surface)
+        native = dict(ink,native_glyph_mask=mask,source=dict(actual=dict(coverage_transfer=1)),
+                      glyph_source=(dict(content='桌'),dict(byte_begin=0,byte_end=3,
+                                                          atlas_source=dict(font=dict(sha256='face')))))
+        sides = [dict(active=[white,glyph],coverages=[1,1],variable=[1]) for glyph in (web,native)]
+
+        def palette(key, *, transparent_ink):
+            self.assertTrue(transparent_ink)
+            self.assertEqual(key,struct.pack('<f',activity))
+            return tuple((255-round((255-code)*activity),)*3 for code in range(256))
+
+        def encoded(pair):
+            return _encoded_d3d12_opacity_ink(sides,pair,*point,palette,dpr=1.5)
+
+        for activity,web_code,native_code in ((.25,254,253),(.65,251,250)):
+            with self.subTest(activity=activity):
+                web['groups'],native['groups'] = [('web',activity)],[('native',activity)]
+                pair = (web_code,)*3,(native_code,)*3
+                self.assertEqual(encoded(pair),pair[0])
+                self.assertIsNone(encoded(((255,)*3,pair[1])))
+                self.assertIsNone(encoded((pair[0],(255,)*3)))
+                web.pop('isolated_opacity_ink')
+                self.assertIsNone(encoded(pair))
+                web['isolated_opacity_ink'] = surface
+                native['clips'] = [box(2.25,0,8,12)]
+                self.assertIsNone(encoded(pair))
+                native['clips'] = []
+                native['groups'] = [('native',.5)]
+                self.assertIsNone(encoded(pair))
+                native['groups'] = [('native',activity)]
+                web['outline_source']['actual_font_sha256'] = 'different-face'
+                self.assertIsNone(encoded(pair))
+                web['outline_source']['actual_font_sha256'] = 'face'
 
     def test_fractional_svg_inline_clip_preserves_unrounded_web_contribution(self):
         from demo_differential.comparison import _web_svg_inline_clip_source
