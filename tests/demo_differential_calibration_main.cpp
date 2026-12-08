@@ -20,6 +20,8 @@
 #endif
 
 #include <SDL3/SDL.h>
+#include <hb-ot.h>
+#include <hb.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -112,6 +114,91 @@ void write_json(const std::filesystem::path& path, const Json& value) {
     write(path, std::as_bytes(std::span{bytes.data(), bytes.size()}));
 }
 
+struct WitnessFont {
+    std::shared_ptr<const std::vector<std::byte>> bytes;
+    long face_index{};
+};
+
+WitnessFont load_witness_font(const Json& resource) {
+    const auto path = owned_path(resource.at("path").string());
+    const auto length = std::filesystem::file_size(path);
+    require(length > 0 && length <= 32U * 1024U * 1024U, "glyph witness font extent");
+    std::ifstream input(path, std::ios::binary);
+    input.exceptions(std::ios::badbit | std::ios::failbit);
+    std::vector<std::byte> content(static_cast<std::size_t>(length));
+    input.read(reinterpret_cast<char*>(content.data()), static_cast<std::streamsize>(content.size()));
+    const auto bytes = std::span{reinterpret_cast<const unsigned char*>(content.data()), content.size()};
+    require(gallery_demo_sha256(bytes) == resource.at("sha256").string(), "glyph witness source hash differs");
+    const auto face_index = resource.at("face_index").integer();
+    require(face_index >= 0 && face_index <= LONG_MAX, "glyph witness face index range");
+    return {std::make_shared<const std::vector<std::byte>>(std::move(content)), static_cast<long>(face_index)};
+}
+
+void write_text_shaping_witnesses(const Json& request, const std::filesystem::path& output) {
+    // Shape the original run from locked SFNT bytes, independently of the
+    // FontRuntime, text layout, glyph atlas, and submitted renderer state.
+    const auto& files = request.at("fonts").array();
+    const auto& runs = request.at("runs").array();
+    require(!files.empty() && files.size() <= 16 && !runs.empty() && runs.size() <= 384,
+            "text shaping witness inputs exceed fixed control bounds");
+    using Blob = std::unique_ptr<hb_blob_t, decltype(&hb_blob_destroy)>;
+    using Face = std::unique_ptr<hb_face_t, decltype(&hb_face_destroy)>;
+    using Font = std::unique_ptr<hb_font_t, decltype(&hb_font_destroy)>;
+    using Buffer = std::unique_ptr<hb_buffer_t, decltype(&hb_buffer_destroy)>;
+    std::vector<WitnessFont> resources;
+    std::vector<Font> fonts;
+    for (const auto& file : files) {
+        const auto& source = resources.emplace_back(load_witness_font(file));
+        const Blob blob{hb_blob_create_or_fail(reinterpret_cast<const char*>(source.bytes->data()),
+                                               static_cast<unsigned int>(source.bytes->size()), HB_MEMORY_MODE_READONLY,
+                                               nullptr, nullptr),
+                        &hb_blob_destroy};
+        require(static_cast<bool>(blob), "text shaping witness could not open SFNT bytes");
+        require(static_cast<unsigned long>(source.face_index) < hb_face_count(blob.get()),
+                "text shaping witness face is absent");
+        const Face face{hb_face_create(blob.get(), static_cast<unsigned int>(source.face_index)), &hb_face_destroy};
+        require(hb_face_get_glyph_count(face.get()) > 0 && hb_face_get_upem(face.get()) > 0,
+                "text shaping witness face has invalid SFNT metrics");
+        Font font{hb_font_create(face.get()), &hb_font_destroy};
+        require(font.get() != hb_font_get_empty(), "text shaping witness could not create a font");
+        hb_ot_font_set_funcs(font.get());
+        fonts.push_back(std::move(font));
+    }
+    Json::Array shaped;
+    for (const auto& run : runs) {
+        const auto& text = run.at("text").string();
+        const auto font = run.at("font").integer();
+        const auto begin = run.at("byte_start").integer();
+        const auto end = run.at("byte_end").integer();
+        require(font >= 0 && static_cast<std::size_t>(font) < fonts.size() && text.size() <= 16384 && begin >= 0 &&
+                    begin < end && static_cast<std::size_t>(end) <= text.size(),
+                "text shaping witness run is outside the locked face or text range");
+        const auto is_boundary = [&](std::size_t byte) {
+            return byte == text.size() || (static_cast<unsigned char>(text[byte]) & 0xC0) != 0x80;
+        };
+        require(is_boundary(static_cast<std::size_t>(begin)) && is_boundary(static_cast<std::size_t>(end)),
+                "text shaping witness run divides a UTF-8 scalar");
+        const Buffer buffer{hb_buffer_create(), &hb_buffer_destroy};
+        require(hb_buffer_allocation_successful(buffer.get()), "text shaping witness buffer allocation failed");
+        hb_buffer_set_cluster_level(buffer.get(), HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS);
+        hb_buffer_add_utf8(buffer.get(), text.data(), static_cast<int>(text.size()), static_cast<unsigned int>(begin),
+                           static_cast<int>(end - begin));
+        hb_buffer_set_direction(buffer.get(), run.at("right_to_left").boolean() ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
+        hb_buffer_guess_segment_properties(buffer.get());
+        hb_shape(fonts[static_cast<std::size_t>(font)].get(), buffer.get(), nullptr, 0);
+        unsigned int count{};
+        const auto* glyphs = hb_buffer_get_glyph_infos(buffer.get(), &count);
+        require(hb_buffer_allocation_successful(buffer.get()) && count > 0 && count <= 16384 && glyphs,
+                "text shaping witness has no bounded glyph sequence");
+        Json::Array sequence;
+        for (unsigned int index = 0; index < count; ++index) {
+            sequence.emplace_back(Json::Array{integer(glyphs[index].cluster), integer(glyphs[index].codepoint)});
+        }
+        shaped.emplace_back(std::move(sequence));
+    }
+    write_json(output / "text-shaping-witnesses.json", Json::Object{{"runs", std::move(shaped)}});
+}
+
 std::shared_ptr<font::PlatformFontRasterizer> control_rasterizer(std::string_view identity) {
 #if defined(_WIN32)
     if (identity == "directwrite-3x1") {
@@ -194,19 +281,9 @@ void write_glyph_witnesses(const Json& request, const std::filesystem::path& out
             "glyph witness inputs exceed the fixed control bounds");
     std::vector<std::unique_ptr<font::PlatformFontFace>> faces;
     for (const auto& resource : files) {
-        const auto path = owned_path(resource.at("path").string());
-        const auto length = std::filesystem::file_size(path);
-        require(length > 0 && length <= 32U * 1024U * 1024U, "glyph witness font extent");
-        require(gallery_demo_file_sha256(path) == resource.at("sha256").string(), "glyph witness source hash differs");
-        std::ifstream input(path, std::ios::binary);
-        input.exceptions(std::ios::badbit | std::ios::failbit);
-        std::vector<std::byte> font_bytes(static_cast<std::size_t>(length));
-        input.read(reinterpret_cast<char*>(font_bytes.data()), static_cast<std::streamsize>(length));
-        const auto bytes = std::make_shared<const std::vector<std::byte>>(std::move(font_bytes));
-        const auto face_index = resource.at("face_index").integer();
-        require(face_index >= 0 && face_index <= LONG_MAX, "glyph witness face index range");
+        const auto source = load_witness_font(resource);
         font::FontError error;
-        auto face = backend->create_face(bytes, static_cast<long>(face_index), error);
+        auto face = backend->create_face(source.bytes, source.face_index, error);
         require(!error && bool(face), "glyph witness could not create the admitted face");
         faces.push_back(std::move(face));
     }
@@ -1123,11 +1200,12 @@ int main(int argc, char** argv) {
             },
             nullptr);
         const bool glyph_witness = argc == 5 && std::string_view{argv[1]} == "--glyph-witnesses";
+        const bool shaping_witness = argc == 5 && std::string_view{argv[1]} == "--text-shaping-witnesses";
         const bool shape_witness = argc == 5 && std::string_view{argv[1]} == "--shape-witnesses";
         const bool shape_blend = argc == 5 && std::string_view{argv[1]} == "--shape-blend-witnesses";
         const bool shadow_group = argc == 5 && std::string_view{argv[1]} == "--shadow-group-witnesses";
         require(argc == 5 &&
-                    (glyph_witness || shape_witness || shape_blend || shadow_group ||
+                    (glyph_witness || shaping_witness || shape_witness || shape_blend || shadow_group ||
                      std::string_view{argv[1]} == "--request") &&
                     std::string_view{argv[3]} == "--output",
                 "expected a calibration or witness mode <owned.json> --output <fresh-out>");
@@ -1137,6 +1215,10 @@ int main(int argc, char** argv) {
         std::filesystem::create_directories(output);
         if (glyph_witness) {
             write_glyph_witnesses(request, output);
+            return 0;
+        }
+        if (shaping_witness) {
+            write_text_shaping_witnesses(request, output);
             return 0;
         }
         if (shape_witness) {

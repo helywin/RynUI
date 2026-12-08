@@ -3433,7 +3433,8 @@ if(RYNUI_HAS_SDL_GPU)
     add_executable(rynui_demo_differential_calibration demo_differential_calibration_main.cpp)
     rynui_configure_cpp_target(rynui_demo_differential_calibration)
     target_link_libraries(rynui_demo_differential_calibration PRIVATE
-        rynui_token_gallery_definition rynui_components rynui_renderer_sdl rynui_renderer_common SDL3::SDL3)
+        rynui_token_gallery_definition rynui_components rynui_renderer_sdl rynui_renderer_common SDL3::SDL3
+        RynUI::HarfBuzz)
     if(WIN32 OR TARGET rynui_platform_font_raster)
         target_link_libraries(rynui_demo_differential_calibration PRIVATE rynui_default_fonts)
     endif()

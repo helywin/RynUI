@@ -1,4 +1,4 @@
-"""Generate finite CPU glyph witnesses from pinned SFNT bytes and independent cmap IDs."""
+"""Generate CPU glyph witnesses from independent cmap and OpenType shaping."""
 from __future__ import annotations
 
 import math
@@ -50,38 +50,92 @@ def build(manifest, root, cells):
     return identity, read_masks(manifest, root, identity, specs, policy=policy, fonts=admitted)
 
 
-def scenario_masks(manifest, root, texts, priors):
-    """Rasterize independently identified SFNT glyphs at submitted phases."""
+def _shaped_glyphs(manifest, root, fonts, font_indices, texts):
+    def font_index(font):
+        key = (font['sha256'], font['face_index'])
+        if key not in font_indices:
+            raise ProtocolError('text shaping witness uses an unlocked face')
+        return font_indices[key]
+
+    requests = {}
+    text_runs = []
+    for text in texts:
+        source = text['display_content']
+        encoded = source.encode()
+        runs = []
+        previous_end = 0
+        for run in text['font_runs']:
+            font = font_index(run['font'])
+            begin, end = run['byte_start'], run['byte_end']
+            rtl = run['right_to_left']
+            if (type(rtl) is not bool or type(begin) is not int or type(end) is not int
+                    or not previous_end <= begin < end <= len(encoded)
+                    or encoded[begin] & 0xC0 == 0x80 or end < len(encoded) and encoded[end] & 0xC0 == 0x80
+                    or any(encoded[previous_end:begin].decode().splitlines())):
+                raise ProtocolError('actual directional runs do not cover the UTF-8 text')
+            key = (font, source, begin, end, rtl)
+            requests[key] = dict(font=font, text=source, byte_start=begin, byte_end=end, right_to_left=rtl)
+            runs.append(key)
+            previous_end = end
+        if any(encoded[previous_end:].decode().splitlines()):
+            raise ProtocolError('actual directional runs do not cover the UTF-8 text')
+        text_runs.append(runs)
+
+    keys = list(requests)
+    witnesses = {}
+    for start in range(0, len(keys), 384):
+        batch = keys[start:start + 384]
+        result = _witness_receipt(manifest, root, 'text-shaping-witnesses',
+                                  dict(fonts=fonts, runs=[requests[key] for key in batch]))
+        if set(result) != {'runs'} or not isinstance(result['runs'], list) or len(result['runs']) != len(batch):
+            raise ProtocolError('CPU shaping witness set differs from the admitted runs')
+        for key, sequence in zip(batch, result['runs'], strict=True):
+            font, content, begin, end, _ = key
+            encoded = content.encode()
+            if (not isinstance(sequence, list) or not sequence or
+                    any(not isinstance(pair, list) or len(pair) != 2 or any(type(value) is not int for value in pair)
+                        or not begin <= pair[0] < end <= len(encoded) or encoded[pair[0]] & 0xC0 == 0x80
+                        or not 0 < pair[1] <= 0xFFFF for pair in sequence)):
+                raise ProtocolError('CPU shaping witness lacks a valid UTF-8 cluster or admitted glyph')
+            witnesses[key] = [(font, cluster, glyph) for cluster, glyph in sequence]
+
+    for text, runs in zip(texts, text_runs, strict=True):
+        expected = [glyph for key in runs for glyph in witnesses[key]]
+        observed = [(font_index(glyph['font']), glyph['cluster'], glyph['glyph_id']) for glyph in text['glyphs']]
+        if expected != observed or any(type(cluster) is not int or type(glyph) is not int for _, cluster, glyph in observed):
+            raise ProtocolError('actual shaped glyph IDs or UTF-8 clusters differ from the locked font runs')
+        yield set(expected)
+
+
+def scenario_masks(manifest, root, texts):
+    """Rasterize independently shaped SFNT glyphs at their submitted phases."""
     policy, = manifest['environment']['native_capture']['font_raster_policies']
     rasterizer = policy['rasterizer']
     if rasterizer not in ('directwrite-3x1', 'fontations-skia-a8'):
         return None
     fonts = [{**font, 'path': str(root / relative_path(font['path']))} for font in manifest['fonts']]
     font_indices = {(font['sha256'], font['face_index']): i for i, font in enumerate(fonts)}
+    ordinary = [text for text in texts if text.get('kind') != 'icon-font']
+    shaped = _shaped_glyphs(manifest, root, fonts, font_indices, ordinary)
     specs = {}
-    for text in texts:
-        if text.get('kind') == 'icon-font':
-            continue
-        content = text['content'].encode()
+    for text, expected in zip(ordinary, shaped, strict=True):
+        content = text['display_content'].encode()
         for ink in text.get('ink_instances', []):
             left, top, right, bottom = ink['clip']
             if left >= right or top >= bottom or ink['paint_opacity'] == 0 or ink['color'][3] == 0:
                 continue
-            scalar = content[ink['byte_begin']:ink['byte_end']].decode()
-            if scalar.isspace():
+            cluster = content[ink['byte_begin']:ink['byte_end']].decode()
+            if cluster.isspace():
                 continue
             source = ink['atlas_source']
             font = source['font']
-            key = mask_identity(scalar, source)
-            prior = priors.get(font['sha256'] + ':' + scalar)
+            glyph_id = source['glyph_id']
             index = font_indices.get((font['sha256'], font['face_index']))
-            if prior is None:
-                raise ProtocolError('no independent cmap witness for scenario cluster ' + repr(scalar))
-            if source['glyph_id'] != prior['glyph_id'] or index is None:
-                raise ProtocolError('scenario glyph differs from the independent face/cmap for ' + repr(scalar))
+            if (index, ink['byte_begin'], glyph_id) not in expected:
+                raise ProtocolError('submitted atlas glyph differs from the independently shaped UTF-8 cluster')
             if font['raster_policy'] != policy or source.get('phase_y', 0) != 0:
-                raise ProtocolError('scenario glyph raster policy differs for ' + repr(scalar))
-            specs[key] = dict(font=index, glyph_id=prior['glyph_id'], phase=source['phase'],
+                raise ProtocolError('scenario glyph raster policy differs for ' + repr(cluster))
+            specs[mask_identity(cluster, source)] = dict(font=index, glyph_id=glyph_id, phase=source['phase'],
                               physical_em=font['logical_pixel_size'] * source['display_scale'])
     if not specs:
         return rasterizer, {}
@@ -110,8 +164,13 @@ def browser_scenario_masks(manifest, root, glyphs):
 
 def mask_identity(scalar, source):
     font = source['font']
-    return (font['sha256'], font['face_index'], scalar, font['logical_pixel_size'],
+    return (font['sha256'], font['face_index'], scalar, source.get('glyph_id'), font['logical_pixel_size'],
             source['display_scale'], source['phase'])
+
+
+def glyph_content(text, ink):
+    content = text.get('display_content', text['content']).encode()
+    return content[ink['byte_begin']:ink['byte_end']].decode()
 
 
 def scenario_origin(mask, source, bounds, dpr):
@@ -178,17 +237,23 @@ def read_masks(manifest, root, identity, specs, **inputs):
     return result
 
 
-def _read_mask_batch(manifest, root, identity, specs, **inputs):
-    from .calibration import exact_fields
-
+def _witness_receipt(manifest, root, mode, inputs):
     work = root / 'out/demo-differential/control-witnesses' / uuid.uuid4().hex
     work.mkdir(parents=True)
     request = work / 'request.json'
-    write_json(request, dict(rasterizer=identity, glyphs=list(specs.values()), **inputs))
+    write_json(request, inputs)
     output = work / 'output'
     binary = root / relative_path(manifest['tools']['control_binary'])
-    process([binary, '--glyph-witnesses', request, '--output', output], work / 'process', 60, failure_code=3)
-    receipt = exact_fields(read(output / 'glyph-witnesses.json'), 'rasterizer masks', 'glyph witness output')
+    process([binary, '--' + mode, request, '--output', output], work / 'process', 60, failure_code=3)
+    return read(output / (mode + '.json'))
+
+
+def _read_mask_batch(manifest, root, identity, specs, **inputs):
+    from .calibration import exact_fields
+
+    receipt = exact_fields(_witness_receipt(manifest, root, 'glyph-witnesses',
+                                           dict(rasterizer=identity, glyphs=list(specs.values()), **inputs)),
+                           'rasterizer masks', 'glyph witness output')
     masks = receipt['masks']
     if receipt['rasterizer'] != identity or not isinstance(masks, list) or len(masks) != len(specs):
         raise ProtocolError('CPU witness set does not match the admitted glyphs')

@@ -7,6 +7,7 @@ import struct
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
@@ -26,7 +27,7 @@ from demo_differential.comparison import (_layered_context,_actual_material,css_
 from demo_differential.calibration import CAPS
 from demo_differential.adapters import RunError
 from demo_differential.color_metrics import in_contribution_domain
-from demo_differential.glyph_witness import GlyphWitness,mask_identity,encoded_coverage,browser_placements
+from demo_differential.glyph_witness import GlyphWitness,mask_identity,encoded_coverage,browser_placements,scenario_masks
 from demo_differential.protocol import ProtocolError,_plain_json
 from demo_differential.shape_witness import ShapeWitnesses
 
@@ -1680,6 +1681,39 @@ class LayeredTests(unittest.TestCase):
         layer['submitted_membership']=[]
         with self.assertRaises(RunError):
             _native_paint_inventory(native,origins[1])
+
+    def test_shaped_cluster_checks_atlas_identity_and_independent_device_ink(self):
+        policy = {'rasterizer': 'directwrite-3x1'}
+        font = dict(sha256='font', face_index=0, logical_pixel_size=14, raster_policy=policy)
+        manifest = dict(fonts=[dict(sha256='font', face_index=0, path='out/font.ttf')],
+                        environment={'native_capture': {'font_raster_policies': [policy]}})
+        source = dict(font=font, glyph_id=44, display_scale=1, phase=0, padding=0,
+                      bearing_x=0, bearing_y=0, coverage_width=1, coverage_height=1)
+        ink = dict(byte_begin=0, byte_end=3, clip=[0, 0, 20, 20], paint_opacity=1, color=[0, 0, 0, 1],
+                   atlas_source=source)
+        text = dict(content='ffi', display_content='ffi', font_runs=[dict(font=font, byte_start=0,
+                    byte_end=3, right_to_left=False)], glyphs=[dict(font=font, cluster=0, glyph_id=44)],
+                    ink_instances=[ink])
+        key = mask_identity('ffi', source)
+        mask = GlyphWitness(0, 0, 1, 1, b'\xff')
+        with patch('demo_differential.glyph_witness._witness_receipt', return_value={'runs': [[[0, 44]]]}) as shape, \
+             patch('demo_differential.glyph_witness.read_masks', return_value={key: mask}) as raster:
+            witnesses = scenario_masks(manifest, ROOT, [text, text])
+            self.assertEqual(len(shape.call_args.args[-1]['runs']), 1)
+            raster.assert_called_once()
+            layer = dict(kind='glyph', bounds=box(0, 0, 1, 1), color=(0, 0, 0), alpha=1, opacity=1,
+                         glyph_source=(text, ink))
+            self.assertTrue(_glyph_witness_gate(layer, (.5, .5), 1, {'scenario_masks': witnesses}, (1, 1, 1), (0, 0, 0)))
+            self.assertFalse(_glyph_witness_gate(layer, (.5, .5), 1, {'scenario_masks': witnesses},
+                                                 (1, 1, 1), (255, 255, 255)))
+            source['glyph_id'] = 45
+            with self.assertRaisesRegex(ProtocolError, 'submitted atlas glyph'):
+                scenario_masks(manifest, ROOT, [text])
+            text['glyphs'][0]['glyph_id'] = 45
+            with self.assertRaisesRegex(ProtocolError, 'actual shaped glyph IDs'):
+                scenario_masks(manifest, ROOT, [text])
+            with self.assertRaisesRegex(ProtocolError, 'runs do not cover'):
+                scenario_masks(manifest, ROOT, [dict(text, font_runs=[], glyphs=[], ink_instances=[])])
 
     def test_device_glyph_witness_uses_fixed_hinting_and_rejects_missing_ink(self):
         source=dict(glyph_id=44,display_scale=1.5,padding=1,bearing_x=-2,bearing_y=3,

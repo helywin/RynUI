@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from demo_differential.regions import (geometry, union, physical_box, crop_rgba, raster_metrics, contour_distance,
                                        coverage_metrics,reference_aa_is_bounded,capture_aperture,vertical_capture_slices,
-                                       text_groups)
+                                       paired_text_groups,text_groups)
 from demo_differential.protocol import ProtocolError
 
 
@@ -49,6 +49,27 @@ class RegionTests(unittest.TestCase):
                 text_groups(invalid, 'native', allow_native_cull=True)
         with self.assertRaises(ProtocolError):
             text_groups(text, 'native')
+
+    def test_text_pairing_preserves_the_smallest_shared_spans_and_observed_ranges(self):
+        def group(begin, end, x, width):
+            return dict(byte_begin=begin, byte_end=end, line=0, advance=width, boxes=[rectangle(x=x, width=width)])
+
+        web_groups = [group(0, 3, 25, 12), group(3, 4, 10, 7.25), group(4, 5, 17.234375, 7.25)]
+        native_groups = [group(3, 5, 10, 14.484375), group(0, 3, 25, 12)]
+        web = dict(content='中fi', semantic_groups=web_groups)
+        native = dict(content=web['content'], semantic_groups=native_groups,
+                      ink_instances=[dict(byte_begin=item['byte_begin'], byte_end=item['byte_end'], line=0,
+                                          rotation_degrees=0, color=[], clip=[], translation=[])
+                                     for item in native_groups])
+        paired = list(paired_text_groups(web, native))
+        self.assertEqual([(a['content'], b['content']) for a, b in paired], [('中', '中'), ('fi', 'fi')])
+        self.assertEqual(paired[1][0]['advance'], paired[1][1]['advance'])
+        self.assertEqual(paired[1][0]['boxes'], web_groups[1]['boxes'] + web_groups[2]['boxes'])
+        with self.assertRaisesRegex(ProtocolError, 'completely cover'):
+            list(paired_text_groups(dict(web, semantic_groups=web_groups[1:]), native))
+        web_groups[-1]['line'] = 1
+        with self.assertRaisesRegex(ProtocolError, 'observed line boundary'):
+            list(paired_text_groups(web, native))
 
     def test_vertical_tiles_use_actual_clips_and_guard_overlap(self):
         size=(1920,1350)

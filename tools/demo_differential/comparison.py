@@ -20,7 +20,7 @@ from pathlib import Path
 from .adapters import RunError
 from .oracle import exact
 from .protocol import ROOT, ProtocolError, validate
-from .regions import (crop_rgba, geometry, physical_box, raster_metrics, rect, relative, union, sample_anchor, text_groups,
+from .regions import (crop_rgba, geometry, physical_box, raster_metrics, rect, relative, union, sample_anchor, paired_text_groups,
                       capture_aperture, vertical_capture_slices)
 from .runner_evidence import artifact, metrics
 from .calibration import CAPS, gaussian_rounded_shadow, rounded_distance
@@ -2120,7 +2120,7 @@ def _glyph_priors_for_run(native,manifest,*,independent_masks=False,web=None):
         web_fonts[alias,int(font['weight'])]=font['sha256']
     result['web_fonts']=web_fonts
     if independent_masks:
-        result['scenario_masks']=scenario_masks(manifest,ROOT,texts,result)
+        result['scenario_masks']=scenario_masks(manifest,ROOT,texts)
         result['quarter_icon_masks']=quarter_icon_masks(manifest,ROOT,texts)
         result['layout_icon_masks']=layout_icon_masks(manifest,ROOT,texts,reference_keys=sorted(web_svg_keys))
         result['svg_tinted_framebuffer']=manifest['environment'].get('native',{}).get('backend') in ('direct3d12','d3d12')
@@ -2134,15 +2134,11 @@ def _glyph_witness_gate(row,point,dpr,priors,lower,observed,*,upper=None):
     """Independent SFNT interior witnesses; atlas padding and border are no ink."""
     from .calibration import outline_point
     from .color_metrics import unmix_coverage
-    from .glyph_witness import glyph_ink_coverage,mask_identity,scenario_ink_byte
+    from .glyph_witness import glyph_content,glyph_ink_coverage,mask_identity,scenario_ink_byte
     text,ink=row['glyph_source'];source=ink['atlas_source'];font=source['font']
-    encoded=text['content'].encode();content=encoded[ink['byte_begin']:ink['byte_end']].decode()
+    content=glyph_content(text,ink)
     if content.isspace():return None
-    if len(content)!=1:raise RunError(3,'calibration','multi-scalar shaping group needs an independently supported outline prior')
-    prior=priors.get(font['sha256']+':'+content)
-    if prior is None:raise RunError(3,'calibration','actual glyph has no independently reconstructed SFNT prior')
-    if source['glyph_id']!=prior['glyph_id']:raise ProtocolError('actual atlas glyph differs from independent SFNT cmap')
-    display=source['display_scale'];scale=font['logical_pixel_size']/prior['units']
+    display=source['display_scale']
     if display!=dpr:raise RunError(3,'calibration','actual glyph atlas scale differs from capture DPR')
     masks=priors.get('scenario_masks')
     if masks is not None and text.get('kind')!='icon-font':
@@ -2153,6 +2149,10 @@ def _glyph_witness_gate(row,point,dpr,priors,lower,observed,*,upper=None):
         if byte==0:return None
         minimum=glyph_ink_coverage(byte,row['color'],rasterizer,row['alpha']*row['opacity'])
     else:
+        prior=priors.get(font['sha256']+':'+content)
+        if prior is None:raise RunError(3,'calibration','actual glyph has no independently reconstructed SFNT prior')
+        if source['glyph_id']!=prior['glyph_id']:raise ProtocolError('actual atlas glyph differs from independent SFNT cmap')
+        scale=font['logical_pixel_size']/prior['units']
         baseline_x=row['bounds']['x']+(source['padding']-source['bearing_x']+source['phase']/4)/display
         baseline_y=row['bounds']['y']+(source['bearing_y']+source['padding']+source.get('phase_y',0)/4)/display
         if source.get('svg_viewport_origin') is True:
@@ -2194,7 +2194,7 @@ def _glyph_witness_endpoints(layers, coverages, variable, position):
 
 
 def _glyph_samples_at_pixel(side,priors,point,dpr):
-    from .glyph_witness import encoded_coverage,mask_identity,scenario_ink_byte
+    from .glyph_witness import encoded_coverage,glyph_content,mask_identity,scenario_ink_byte
     pairs=[];coverages=side['coverages'].copy()
     rasterizer,masks=priors['scenario_masks']
     for position in side['variable']:
@@ -2214,7 +2214,7 @@ def _glyph_samples_at_pixel(side,priors,point,dpr):
             face=source['actual_font_sha256'];scalar=source['content']
         elif row.get('glyph_source') is not None:
             text,ink=row['glyph_source'];source=ink['atlas_source'];face=source['font']['sha256']
-            scalar=text['content'].encode()[ink['byte_begin']:ink['byte_end']].decode()
+            scalar=glyph_content(text,ink)
             mask=masks.get(mask_identity(scalar,source))
             if mask is None:
                 return None
@@ -3416,7 +3416,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                              width=mask.width/dpr,height=mask.height/dpr) for mask,x,y in placements]
                 row['bounds']=reduce(union,bounds)
     if glyph_priors and (glyph_priors.get('scenario_masks') or glyph_priors.get('layout_icon_masks')):
-        from .glyph_witness import mask_identity,scenario_origin,place_layout_icon
+        from .glyph_witness import glyph_content,mask_identity,scenario_origin,place_layout_icon
         _,masks=glyph_priors.get('scenario_masks') or (None,{})
         icons=glyph_priors.get('layout_icon_masks',{})
         for row in native_layers:
@@ -3427,9 +3427,9 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 if icons and (mask:=place_layout_icon(icons,ink,row['bounds'],dpr)) is not None:
                     row['native_glyph_mask']=mask
                 continue
-            scalar=text['content'].encode()[ink['byte_begin']:ink['byte_end']].decode()
+            scalar=glyph_content(text,ink)
             source=ink['atlas_source']
-            if len(scalar)==1 and not scalar.isspace() and (mask:=masks.get(mask_identity(scalar,source))) is not None:
+            if not scalar.isspace() and (mask:=masks.get(mask_identity(scalar,source))) is not None:
                 row['native_glyph_mask']=(mask,*scenario_origin(mask,source,row['bounds'],dpr))
         if icons:
             nodes = {node['backend_node_id']:node for node in web_stack['layers']}
@@ -4137,12 +4137,7 @@ def compare_checkpoint(case, declaration, native, web, images, thresholds, color
                     if any(run['font']['logical_pixel_size']!=web_size or
                            weights.get((run['font']['sha256'],run['font']['face_index']))!=web_weight for run in bn['font_runs']):
                         fail('typography',target,'actual font face weight/size differs between paired semantic runs')
-                ag = text_groups(aw, 'web')
-                bg = text_groups(bn, 'native', allow_native_cull=layered)
-                if [(g['byte_begin'],g['byte_end'],g['content']) for g in ag] != [
-                        (g['byte_begin'],g['byte_end'],g['content']) for g in bg]:
-                    raise RunError(3,'calibration','actual glyph/grapheme groups cannot be paired without guessing')
-                for ga,gb in zip(ag,bg):
+                for ga,gb in paired_text_groups(aw,bn,allow_native_cull=layered):
                     advance_cap=thresholds.get('text.geometry_logical_px',.5)
                     error=_text_advance_error(ga,gb,layered=layered)
                     if error>advance_cap:

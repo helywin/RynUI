@@ -430,3 +430,44 @@ def text_groups(text, side, *, allow_native_cull=False):
     if intervals[0][0] != 0 or intervals[-1][1] != len(encoded) or any(a[1] != b[0] for a,b in zip(intervals,intervals[1:])):
         raise ProtocolError('semantic groups do not completely cover the actual text')
     return result
+
+
+def paired_text_groups(web, native, *, allow_native_cull=False):
+    """Pair the smallest shared UTF-8 spans of two complete observations."""
+    if web['content'] != native['content']:
+        raise ProtocolError('paired text content differs')
+    web_groups = sorted(text_groups(web, 'web'), key=lambda group: group['byte_begin'])
+    native_groups = sorted(text_groups(native, 'native', allow_native_cull=allow_native_cull),
+                           key=lambda group: group['byte_begin'])
+    ends = sorted({group['byte_end'] for group in web_groups} & {group['byte_end'] for group in native_groups})
+    web_begin = native_begin = 0
+    for end in ends:
+        web_end, native_end = web_begin + 1, native_begin + 1
+        while web_groups[web_end - 1]['byte_end'] < end:
+            web_end += 1
+        while native_groups[native_end - 1]['byte_end'] < end:
+            native_end += 1
+        yield (_combine_text_groups(web_groups[web_begin:web_end], 'web'),
+               _combine_text_groups(native_groups[native_begin:native_end], 'native'))
+        web_begin, native_begin = web_end, native_end
+
+
+def _combine_text_groups(groups, side):
+    if len(groups) == 1:
+        return groups[0]
+    line = groups[0].get('line')
+    if type(line) is not int or any(group.get('line') != line for group in groups):
+        raise ProtocolError('a shared text span crosses an observed line boundary')
+    boxes = [box for group in groups for box in group['boxes']]
+    advance = sum(group['advance'] for group in groups)
+    if side == 'web' and boxes:
+        # Overlapping DOM Range boxes can share a rounded endpoint. Count
+        # the covered intervals once while preserving the observed boxes.
+        intervals = sorted((box['x'], box['x'] + box['width']) for box in boxes)
+        left, right = intervals[0]
+        advance = right - left
+        for left, edge in intervals[1:]:
+            advance += max(0., edge - max(left, right))
+            right = max(right, edge)
+    return dict(byte_begin=groups[0]['byte_begin'], byte_end=groups[-1]['byte_end'],
+                content=''.join(group['content'] for group in groups), boxes=boxes, line=line, advance=advance)
