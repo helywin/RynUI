@@ -592,6 +592,18 @@ def _rounded_stroke_transition(bounds,radii,point,dpr,distance):
     return True
 
 
+def _stroke_geometry(layer):
+    bounds=layer['bounds']
+    radii=layer.get('radii',0)
+    if layer['kind']=='outline':
+        width=layer['width']
+        offset=layer['offset_width']
+        return _inset(bounds,-offset-width),radii+offset+width,_inset(bounds,-offset),radii+offset
+    widths=layer['widths']
+    inset=max(widths)
+    return bounds,radii,_inset(bounds,widths),tuple(max(0,radius-inset) for radius in radii)
+
+
 def _layer_coverage(layer,point,dpr):
     """Independent source geometry; transitions are exactly <=1 physical pixel."""
     if any(not _contains(clip,point) for clip in layer.get('clips',[])):return 0,False
@@ -633,7 +645,7 @@ def _layer_coverage(layer,point,dpr):
         if (excluded := layer.get('excluded_clip')) is not None and _contains(excluded, point):
             return 0, False
         return (1 if _contains(b,point) else 0),_contains(b,point)
-    if kind in ('fill','border') and not _pixel_aperture_overlaps(b,point,dpr):
+    if kind=='fill' and not _pixel_aperture_overlaps(b,point,dpr):
         # The rounded edge may reach the pixel diagonal, but it cannot
         # contribute outside the aperture of its axis-aligned bounds.
         return 0,False
@@ -674,33 +686,23 @@ def _layer_coverage(layer,point,dpr):
         elif caster_distance<0:value=0
         if layer['blur']>0:return value,True
         return value,min(abs(edge),abs(caster_distance))*dpr<=pixel_reach
-    if kind=='outline':
-        outer=_inset(b,-layer['offset_width']-layer['width'])
+    if kind in ('outline','border'):
+        outer,outer_radius,inner,inner_radius=layer.get('stroke_geometry') or _stroke_geometry(layer)
         if not _pixel_aperture_overlaps(outer,point,dpr):
             return 0,False
-        inner=_inset(b,-layer['offset_width'])
-        outer_radius=r+layer['offset_width']+layer['width']
-        inner_radius=r+layer['offset_width']
-        od=_shape_distance(point,outer,outer_radius)
-        ind=_shape_distance(point,inner,inner_radius)
-        if od<=0 and ind>=0:
-            return 1.,min(abs(od),abs(ind))*dpr<=pixel_reach
-        return 0.,(
-            _rounded_stroke_transition(outer,outer_radius,point,dpr,od) or
-            _rounded_stroke_transition(inner,inner_radius,point,dpr,ind))
-    distance=_shape_distance(point,b,r)
-    if kind=='border':
-        inner=_inset(b,layer['widths']);inner_r=tuple(max(0,v-max(layer['widths'])) for v in r)
-        inner_distance=_shape_distance(point,inner,inner_r) if inner['width'] and inner['height'] else math.inf
-        if layer.get('device_aligned_square'):
+        distance=_shape_distance(point,outer,outer_radius)
+        inner_distance=(_shape_distance(point,inner,inner_radius)
+                        if kind=='outline' or inner['width'] and inner['height'] else math.inf)
+        if kind=='border' and layer.get('device_aligned_square'):
             # Each aperture is wholly inside or outside both snapped
             # rectangles, including a pixel touching a straight edge.
             return float(distance <= 0 and inner_distance >= 0), False
         if distance<=0 and inner_distance>=0:
             return 1.,min(abs(distance),abs(inner_distance))*dpr<=pixel_reach
         return 0.,(
-            _rounded_stroke_transition(b,r,point,dpr,distance) or
-            _rounded_stroke_transition(inner,inner_r,point,dpr,inner_distance))
+            _rounded_stroke_transition(outer,outer_radius,point,dpr,distance) or
+            _rounded_stroke_transition(inner,inner_radius,point,dpr,inner_distance))
+    distance=_shape_distance(point,b,r)
     if layer.get('device_aligned_square'):
         return float(distance <= 0), False
     return float(distance<=0),abs(distance)*dpr<=pixel_reach
@@ -3589,6 +3591,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     basis_cache={};domain_cache={};presence={};paired_planes={};joint_planes={};max_joint=0.;max_color=0.;glyph_witnesses={}
     border_cores={}
     unmix_sample=lru_cache(maxsize=8192)(unmix_coverage)
+    color_difference=lru_cache(maxsize=8192)(rgb8_delta_e00)
 
     @lru_cache(maxsize=8192)
     def paint_coordinates(rgb,basis_key):
@@ -3598,6 +3601,10 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
     scenario_masks=(glyph_priors or {}).get('scenario_masks')
     ink_rasterizer=scenario_masks[0] if scenario_masks else None
     svg_placements={}
+    for layers in inventories:
+        for layer in layers:
+            if layer['kind'] in ('outline','border'):
+                layer['stroke_geometry']=_stroke_geometry(layer)
     bins=[_paint_bins(rows,box,dpr) for rows in inventories]
     for index,x,y,key_bin in _layered_pixels(crops,size,box,bins,counts):
         point=((x+.5)/dpr,(y+.5)/dpr)
@@ -3636,7 +3643,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 opacity_fill=_flat_opacity_fill(active,coverages) if opacity_surfaces else None
                 deferred_black=flat_black_rgb8 and bool(active) and active[-1]['alpha']==.5 and opacity_fill is None
                 if opacity_fill is None and not deferred_black:
-                    error=rgb8_delta_e00(observed,flat);max_color=max(max_color,error)
+                    error=color_difference(observed,flat);max_color=max(max_color,error)
                     if error>thresholds['color.flat_delta_e00']:
                         flat_color_failures.append((side,error))
                 sides.append(dict(active=active,coverages=coverages,variable=variable,
@@ -3652,7 +3659,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             basis=basis_cache[basis_key]
             if basis['mode']=='flat':
                 flat=tuple(round(v*255) for v in _composite_point(active,coverages))
-                error=rgb8_delta_e00(observed,flat)
+                error=color_difference(observed,flat)
                 if error>thresholds['color.flat_delta_e00']:fail('visual','source-identical flat paint differs',side=side,pixel=point,actual=error)
                 sides.append(dict(active=active,coverages=coverages,variable=[],kind='flat',values=()))
                 continue
@@ -3813,7 +3820,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
             else:
                 for side,(state,observed) in enumerate(zip(sides,(a,b),strict=True)):
                     if state.get('deferred_black'):
-                        error=rgb8_delta_e00(observed,state['flat']);max_color=max(max_color,error)
+                        error=color_difference(observed,state['flat']);max_color=max(max_color,error)
                         if error>thresholds['color.flat_delta_e00']:
                             fail('visual','independent flat/material/guard color differs',side=side,pixel=point,actual=error)
         if caret and any(any(row is marker for row in sides[side]['active']) for side,marker in enumerate(caret)):
@@ -3833,7 +3840,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 if predicted is None:
                     continue
                 expected=predicted[1] if same_opacity_source else sides[side]['flat']
-                error=rgb8_delta_e00(observed,expected);max_color=max(max_color,error)
+                error=color_difference(observed,expected);max_color=max(max_color,error)
                 if same_opacity_source and observed!=expected:
                     fail('visual','isolated opacity surface color differs from its encoding',side=side,pixel=point,actual=error)
                 elif error>thresholds['color.flat_delta_e00']:
@@ -3935,7 +3942,7 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                     b=a
         compared_coverage=False
         if not sides[0]['variable'] and not sides[1]['variable']:
-            error=rgb8_delta_e00(a,b)
+            error=color_difference(a,b)
             if error>thresholds['color.flat_delta_e00']:fail('visual','paired flat/context/guard color differs',pixel=point,actual=error)
         if len(sides[0]['variable'])==1:
             reference=sides[0];position=reference['variable'][0];row=reference['active'][position]
@@ -3966,14 +3973,14 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
                 first[index],second[index]=values
                 if reference_uncertainty is not None:uncertainty[index]=reference_uncertainty
                 if row['kind'] in ('glyph','caret') and min(values)>=.98 and _possibly_solid_glyph_ink(sides,x,y):
-                    error=rgb8_delta_e00(*paint_pixels)
+                    error=color_difference(*paint_pixels)
                     if error>thresholds['color.text_interior_delta_e00']:fail('typography','high contrast glyph/caret interior color differs',pixel=point,actual=error)
         if sides[0]['variable'] or sides[1]['variable']:
             if not sides[0]['variable'] or not sides[1]['variable']:
                 # A source geometry disagreement is already independently known.
                 # Keep comparing actual RGB rather than turning it into code 3.
                 if not compared_coverage:
-                    value=rgb8_delta_e00(a,b)
+                    value=color_difference(a,b)
                     if value>thresholds['color.flat_delta_e00']:fail('visual','actual paint support/transition differs',pixel=point,actual=value)
             else:
                 # One reference basis for both pixels; material differences are

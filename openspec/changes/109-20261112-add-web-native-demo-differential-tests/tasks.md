@@ -87,7 +87,7 @@
 - [ ] 9.3 实现独立 reference migration/lock 与 profile/meta 检查，拒绝用 native 输出更新 baseline；通过更换 Web source/fixture/expected 的漂移负例及同参考重跑测试。
 - [ ] 9.4 接入仓库 CI 的 targeted、pilot/meta 和显式 full shards、资源/超时预算与取消报告。发布命令、冷/热分阶段统计和实测瓶颈。用 CI 配置/选择器测试验证影响集合及未执行结果，验证任何对照或比较复用均保持判定输入、覆盖和负例检出。
 
-校准颜色计算的实采复用基准见 [控制块回放](evidence/291-calibration-rgb8-reuse.md)。
+实采复用基准见 [校准控制块](evidence/291-calibration-rgb8-reuse.md) 和 [比较区笔画与色差](evidence/295-comparison-invariant-values.md)。
 
 ## 10. Linux：扩展后实际 GPU 自动验收
 
