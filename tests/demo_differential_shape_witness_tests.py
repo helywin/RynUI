@@ -729,6 +729,12 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         native_border['clips'] = []
         receipt['layer_id'] = '5'
         self.assertIsNone(compare())
+        web_shadow['d3d12_clear_shadow_prefix_bottom'] = 7
+        self.assertEqual(compare(((216,)*3,(217,)*3)),(216,)*3)
+        self.assertIsNone(compare())
+        web_shadow['d3d12_clear_shadow_prefix_bottom'] = 6
+        self.assertIsNone(compare(((216,)*3,(217,)*3)))
+        web_shadow['d3d12_clear_shadow_prefix_bottom'] = 7
         receipt.update(layer_id='4',clip_command=7)
         self.assertIsNone(compare())
 
@@ -764,6 +770,18 @@ class RoundedBlendWitnessTests(unittest.TestCase):
             for draw in side['active'][-2:]:
                 draw['d3d12_popup_surface'] = wrong_surface
         self.assertIsNone(compare_caster())
+
+        separate_surface = (*surface[:-2],7,surface[-1])
+        for side in sides:
+            for draw in side['active'][-2:]:
+                draw['d3d12_popup_surface'] = separate_surface
+        receipt['layer_id'] = '5'
+        separate = (219,)*3,(220,)*3
+        self.assertEqual(compare_caster(separate),separate[0])
+        self.assertIsNone(compare_caster(caster))
+        self.assertIsNone(compare_caster((separate[0],(248,)*3)))
+        receipt['layer_id'] = '4'
+        self.assertIsNone(compare_caster(separate))
 
     def test_popup_shadow_replays_a_verified_colored_prefix_at_both_encodings(self):
         from demo_differential.comparison import _encoded_shadow_over_blend
