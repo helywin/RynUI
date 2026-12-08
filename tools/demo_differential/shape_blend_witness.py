@@ -285,8 +285,8 @@ def bind_button_outlines(pixels, inventories, controls, read_native):
         layers = pair['web'][0],pair['native'][0]
         outline = layers[0][1]['source']['opaque_outline_surface']
         offset = outline['geometry'].get('layout_offset')
-        key = _outline_control_key(geometry,color,1.5,outline.get('composited_placement'),offset,
-                                   outline['geometry'].get('layout_clip'))
+        composited = outline.get('composited_placement')
+        key = _outline_control_key(geometry,color,1.5,composited,offset,outline['geometry'].get('layout_clip'))
         if key not in controls:
             continue
         web,width,height = controls[key]
@@ -297,12 +297,17 @@ def bind_button_outlines(pixels, inventories, controls, read_native):
         phase_y = (offset[1]*1.5)%1 if offset is not None else 0
         first_tail = width*math.ceil(1.5*geometry[1]+phase_y)
         shadow_floor = 255-math.ceil(layers[0][0]['alpha']*255)
+        exact_placement = composited is not None or offset is not None
         for i in range(width*height):
             left_code,right_code = web[3*i:3*i+3],native[3*i:3*i+3]
             if left_code==right_code:
                 continue
-            if color==_GRAY_OUTLINE:
-                # Inside the caster both controls must contain visible stroke ink.
+            if exact_placement:
+                # A rounded corner can expose shadow inside the bounding box.
+                # The bound raster placement covers both the stroke and shadow.
+                visible = True
+            elif color==_GRAY_OUTLINE:
+                # The legacy standalone control only binds the stroke and tail.
                 visible = i>=first_tail or max(left_code+right_code)<shadow_floor
             else:
                 visible = left_code[0]<left_code[2] and right_code[0]<right_code[2]

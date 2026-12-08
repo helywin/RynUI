@@ -1461,8 +1461,9 @@ class RoundedBlendWitnessTests(unittest.TestCase):
             plane[at:at+3] = bytes(rgb)
         pixels = {}
 
-        def capture(*args):
+        def capture(*args, layout_offset=None):
             self.assertEqual(args,(113,33,6,color))
+            self.assertIn(layout_offset,(None,(0,0)))
             return planes[1],170,53
 
         controls = {(113,33,6,True,color):(planes[0],170,53)}
@@ -1482,6 +1483,27 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         self.assertEqual(verified_blend(pixels,*body,1.5,sides,stroke),stroke[0])
         for erased in (((255,)*3,stroke[1]),(stroke[0],(255,)*3)):
             self.assertIsNone(verified_blend(pixels,*body,1.5,sides,erased))
+
+        source = web[0]['source']
+        source['ancestry'] = [81]
+        outline = source['opaque_outline_surface']
+        outline['geometry']['layout_offset'] = [0,0]
+        size = 113*35
+        outline['shared_backdrop'] = dict(node=81,last_command=170,
+            sha256=hashlib.sha256(b'\xff'*(4*size)).hexdigest(),rgb='/'*(4*size))
+        pixels.clear()
+        placed_controls = {(*next(iter(controls)),(0,0)):(planes[0],170,53)}
+        bind_button_outlines(pixels,(web,native),placed_controls,capture)
+        corner = (169,247)
+        self.assertEqual(set(pixels),{point,body,corner})
+        matte[0] = dict(matte[0],color=(1.,)*3,source={'backend_node_id':81})
+        sides = [dict(active=[back,rows[0]],coverages=[1,.4])
+                 for back,rows in zip(matte,(web,native),strict=True)]
+        self.assertEqual(verified_blend(pixels,*corner,1.5,sides,expected),expected[0])
+        for erased in (((255,)*3,expected[1]),(expected[0],(255,)*3)):
+            self.assertIsNone(verified_blend(pixels,*corner,1.5,sides,erased))
+        matte[0]['source']['backend_node_id'] = 82
+        self.assertIsNone(verified_blend(pixels,*corner,1.5,sides,expected))
 
     def test_composited_outline_uses_the_observed_layer_and_leading_paint(self):
         from demo_differential.shape_blend_witness import _outline_control_key
