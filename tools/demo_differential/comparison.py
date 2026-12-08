@@ -3275,7 +3275,7 @@ def _web_shaped_layers(rows, plans):
             by_source.setdefault(source, []).append((index, row))
     replacements = {}
     for source, source_rows in by_source.items():
-        for begin, end, sha, glyph in plans[source]:
+        for begin, end, sha, glyphs in plans[source]:
             members = [(index, row) for index, row in source_rows
                        if begin <= row['text_group']['byte_begin'] < row['text_group']['byte_end'] <= end]
             if not members:
@@ -3294,12 +3294,19 @@ def _web_shaped_layers(rows, plans):
             for index, _ in members:
                 replacements[index] = ()
             group = _combine_text_groups([dict(row['text_group'], content=row['content']) for row in logical], 'web')
-            shaped = dict(
+            span = dict(
                 first, content=group['content'], text_group=dict(first['text_group'], **group),
-                bounds=reduce(union, (row['bounds'] for row in logical)),
-                outline_origin=(min(row['outline_origin'][0] for row in logical), first['outline_origin'][1]),
-                shaped_face=(sha, glyph))
-            replacements[max(index for index, _ in members)] = _web_shaped_selection(shaped, logical)
+                bounds=reduce(union, (row['bounds'] for row in logical)))
+            x = min(row['outline_origin'][0] for row in logical)
+            baseline = first['outline_origin'][1]
+            size = _css_number(span['text_group']['font_size'])
+            parts = []
+            for ordinal, (glyph, offset_x, offset_y) in enumerate(glyphs):
+                identity = span['identity'] if len(glyphs) == 1 else span['identity']+'/glyph/'+str(ordinal)
+                shaped = dict(span, identity=identity, shaped_face=(sha, glyph),
+                              outline_origin=(x+offset_x*size, baseline-offset_y*size))
+                parts.extend(_web_shaped_selection(shaped, logical))
+            replacements[max(index for index, _ in members)] = parts
     return [part for index, row in enumerate(rows) for part in replacements.get(index, (row,))]
 
 

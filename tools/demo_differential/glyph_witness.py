@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import unicodedata
 import uuid
+from bisect import bisect_right
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -84,7 +85,7 @@ def _shaped_glyphs(manifest, root, fonts, font_indices, texts):
 
     witnesses = read_shaped_runs(manifest, root, fonts, requests)
     for text, runs in zip(texts, text_runs, strict=True):
-        expected = [(key[0], cluster, glyph) for key in runs for cluster, glyph in witnesses[key]]
+        expected = [(key[0], glyph[0], glyph[1]) for key in runs for glyph in witnesses[key][1]]
         observed = [(font_index(glyph['font']), glyph['cluster'], glyph['glyph_id']) for glyph in text['glyphs']]
         if expected != observed or any(type(cluster) is not int or type(glyph) is not int for _, cluster, glyph in observed):
             raise ProtocolError('actual shaped glyph IDs or UTF-8 clusters differ from the locked font runs')
@@ -100,16 +101,20 @@ def read_shaped_runs(manifest, root, fonts, requests):
                                   dict(fonts=fonts, runs=[requests[key] for key in batch]))
         if set(result) != {'runs'} or not isinstance(result['runs'], list) or len(result['runs']) != len(batch):
             raise ProtocolError('CPU shaping witness set differs from the admitted runs')
-        for key, sequence in zip(batch, result['runs'], strict=True):
+        for key, shaped in zip(batch, result['runs'], strict=True):
             request = requests[key]
             content, begin, end = (request[field] for field in ('text', 'byte_start', 'byte_end'))
             encoded = content.encode()
+            if (not isinstance(shaped, dict) or set(shaped) != {'units', 'glyphs'}
+                    or type(shaped['units']) is not int or not 16 <= shaped['units'] <= 16384):
+                raise ProtocolError('CPU shaping witness has invalid design units')
+            sequence = shaped['glyphs']
             if (not isinstance(sequence, list) or not sequence or
-                    any(not isinstance(pair, list) or len(pair) != 2 or any(type(value) is not int for value in pair)
-                        or not begin <= pair[0] < end <= len(encoded) or encoded[pair[0]] & 0xC0 == 0x80
-                        or not 0 < pair[1] <= 0xFFFF for pair in sequence)):
+                    any(not isinstance(glyph, list) or len(glyph) != 5 or any(type(value) is not int for value in glyph)
+                        or not begin <= glyph[0] < end <= len(encoded) or encoded[glyph[0]] & 0xC0 == 0x80
+                        or not 0 < glyph[1] <= 0xFFFF for glyph in sequence)):
                 raise ProtocolError('CPU shaping witness lacks a valid UTF-8 cluster or admitted glyph')
-            witnesses[key] = [tuple(pair) for pair in sequence]
+            witnesses[key] = (shaped['units'], sequence)
     return witnesses
 
 
@@ -214,20 +219,28 @@ def browser_shaped_clusters(manifest, root, rows, priors):
         starts = {group['byte_begin'] for group in groups}
         ends = {group['byte_end'] for group in groups}
         for run in runs:
-            face, _, _, limit, _ = run
+            face, _, start, limit, _ = run
             sha = fonts[face]['sha256']
-            clusters = {}
-            for start, glyph in shaped[run]:
-                clusters.setdefault(start, []).append(glyph)
-            boundaries = sorted(clusters) + [limit]
-            for begin, end in zip(boundaries, boundaries[1:]):
-                glyphs = clusters[begin]
-                if len(glyphs) != 1 or begin not in starts or end not in ends:
+            units, glyphs = shaped[run]
+            boundaries = sorted(({glyph[0] for glyph in glyphs} & starts & ends) | {start, limit})
+            spans = {}
+            for glyph in glyphs:
+                interval = bisect_right(boundaries, glyph[0]) - 1
+                spans.setdefault(interval, []).append(glyph)
+            for interval, members in spans.items():
+                begin, end = boundaries[interval:interval+2]
+                if begin not in starts or end not in ends:
                     continue
                 span = content[begin:end].decode()
-                if span.isspace() or priors.get(sha + ':' + span, {}).get('glyph_id') == glyphs[0]:
+                if span.isspace() or (len(members) == 1 and
+                        priors.get(sha + ':' + span, {}).get('glyph_id') == members[0][1]):
                     continue
-                plans.setdefault(node_id, []).append((begin, end, sha, glyphs[0]))
+                placed = []
+                pen = 0
+                for _, glyph, advance, x, y in members:
+                    placed.append((glyph, (pen+x)/units, y/units))
+                    pen += advance
+                plans.setdefault(node_id, []).append((begin, end, sha, placed))
     return plans
 
 

@@ -978,7 +978,8 @@ class LayeredTests(unittest.TestCase):
                   for i, (group, content) in enumerate(zip(groups, 'ffi', strict=True))]
         font = {'sha256': 'font', 'face_index': 0, 'path': 'out/font.ttf'}
         priors = {'web_fonts': {('ReferenceFont0',400): 'font'}, 'font:f': {'glyph_id': 8}, 'font:i': {'glyph_id': 9}}
-        with patch('demo_differential.glyph_witness._witness_receipt', return_value={'runs': [[[0, 45]]]}) as proof:
+        with patch('demo_differential.glyph_witness._witness_receipt',
+                   return_value={'runs': [{'units':1000, 'glyphs': [[0,45,900,0,0]]}]}) as proof:
             plan = browser_shaped_clusters({'fonts': [font]}, ROOT, glyphs, priors)
             self.assertEqual(proof.call_args.args[-1]['runs'],
                              [dict(font=0, text='ffi', byte_start=0, byte_end=3, right_to_left=False)])
@@ -1000,6 +1001,10 @@ class LayeredTests(unittest.TestCase):
         self.assertEqual(_layer_coverage(selected,(1.5,1.5),1), (1,True))
         self.assertEqual(_layer_coverage(ordinary,(3.5,1.5),1), (1,True))
         self.assertEqual(_layer_coverage(selected,(3.5,1.5),1), (0,False))
+        base, mark = _web_shaped_layers(glyphs, {id(node):[(0,3,'font',[(45,0,0),(46,.25,.125)])]})
+        self.assertEqual(base['outline_origin'], (0,8))
+        self.assertEqual(mark['outline_origin'], (2.5,6.75))
+        self.assertNotEqual(base['identity'], mark['identity'])
 
     def test_independent_shaped_ink_rejects_erasure_from_either_side(self):
         values = synthetic()
@@ -1028,7 +1033,7 @@ class LayeredTests(unittest.TestCase):
                     paint_order=1,layout_ordinal=1,composition_group_path=[],bounds=ink['bounds'],layout_text='ffi')
         web['resources']['paint_stack']['layers'].append(node)
         mask = GlyphWitness(0,-5,3,5,b'\xff'*15)
-        priors = dict(web_shaped_clusters={id(node):[(0,3,'font',44)]},
+        priors = dict(web_shaped_clusters={id(node):[(0,3,'font',[(44,0,0)])]},
                       web_masks=('fontations-skia-a8',{('font','ffi',44,14,0):mask}),
                       scenario_masks=('fontations-skia-a8',{mask_identity('ffi',source):mask}))
         image = bytearray(values[4][0][0])
@@ -1045,6 +1050,10 @@ class LayeredTests(unittest.TestCase):
             failures,_ = _layered_context(*values,glyph_priors=priors)
             self.assertTrue(any(row['category']=='typography' for row in failures), failures)
             values[4][side] = (bytes(image),(80,60))
+        for group in groups:
+            group['inline_ink']['baseline'] += 1
+        failures,_ = _layered_context(*values,glyph_priors=priors)
+        self.assertTrue(any(row.get('side') == 0 and 'pixel' in row for row in failures), failures)
 
     def test_web_svg_transition_uses_pinned_path_and_observed_phase(self):
         from demo_differential.comparison import _stationary_web_svg, _web_svg_aa_is_bounded
@@ -1778,7 +1787,8 @@ class LayeredTests(unittest.TestCase):
                     ink_instances=[ink])
         key = mask_identity('ffi', source)
         mask = GlyphWitness(0, 0, 1, 1, b'\xff')
-        with patch('demo_differential.glyph_witness._witness_receipt', return_value={'runs': [[[0, 44]]]}) as shape, \
+        with patch('demo_differential.glyph_witness._witness_receipt',
+                   return_value={'runs': [{'units':1000, 'glyphs': [[0,44,900,0,0]]}]}) as shape, \
              patch('demo_differential.glyph_witness.read_masks', return_value={key: mask}) as raster:
             witnesses = scenario_masks(manifest, ROOT, [text, text])
             self.assertEqual(len(shape.call_args.args[-1]['runs']), 1)

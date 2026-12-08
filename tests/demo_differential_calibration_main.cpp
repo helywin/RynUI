@@ -185,16 +185,21 @@ void write_text_shaping_witnesses(const Json& request, const std::filesystem::pa
                            static_cast<int>(end - begin));
         hb_buffer_set_direction(buffer.get(), run.at("right_to_left").boolean() ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
         hb_buffer_guess_segment_properties(buffer.get());
-        hb_shape(fonts[static_cast<std::size_t>(font)].get(), buffer.get(), nullptr, 0);
+        auto* shaping_font = fonts[static_cast<std::size_t>(font)].get();
+        hb_shape(shaping_font, buffer.get(), nullptr, 0);
         unsigned int count{};
         const auto* glyphs = hb_buffer_get_glyph_infos(buffer.get(), &count);
-        require(hb_buffer_allocation_successful(buffer.get()) && count > 0 && count <= 16384 && glyphs,
+        const auto* positions = hb_buffer_get_glyph_positions(buffer.get(), nullptr);
+        require(hb_buffer_allocation_successful(buffer.get()) && count > 0 && count <= 16384 && glyphs && positions,
                 "text shaping witness has no bounded glyph sequence");
         Json::Array sequence;
         for (unsigned int index = 0; index < count; ++index) {
-            sequence.emplace_back(Json::Array{integer(glyphs[index].cluster), integer(glyphs[index].codepoint)});
+            sequence.emplace_back(Json::Array{integer(glyphs[index].cluster), integer(glyphs[index].codepoint),
+                                              positions[index].x_advance, positions[index].x_offset,
+                                              positions[index].y_offset});
         }
-        shaped.emplace_back(std::move(sequence));
+        shaped.emplace_back(Json::Object{{"units", integer(hb_face_get_upem(hb_font_get_face(shaping_font)))},
+                                         {"glyphs", std::move(sequence)}});
     }
     write_json(output / "text-shaping-witnesses.json", Json::Object{{"runs", std::move(shaped)}});
 }
