@@ -1336,6 +1336,22 @@ class LayeredTests(unittest.TestCase):
         native['alpha'] = .3
         self.assertIsNone(_inline_svg_codes(sides, control, palette, 12, 7))
 
+        native['alpha'] = .32
+        svg_box = box(8,4,12,12)
+        receipt = dict(source='Chromium LayerTree.snapshotCommandLog',layer_id='5',owner=45,
+                       command=8,alpha=82,viewport=svg_box)
+        web['source'] = dict(actual={'bounds':svg_box},ancestry=[46,45],isolated_svg_surface=receipt)
+        web['groups'] = [('45',1)]
+        self.assertIsNone(_inline_svg_codes(sides,control,palette,12,7))
+        shades[1] = 212
+        control[(*next(iter(control)),True)] = bytes(shades),21,18,(1,0)
+        self.assertEqual(_inline_svg_codes(sides,control,palette,12,7),((212,)*3,(223,)*3))
+        web['groups'] = [('45',.7)]
+        self.assertIsNone(_inline_svg_codes(sides,control,palette,12,7))
+        web['groups'] = [('45',1)]
+        receipt['owner'] = 44
+        self.assertIsNone(_inline_svg_codes(sides,control,palette,12,7))
+
     def test_chip_backing_svg_requires_same_placed_mask_and_full_tint(self):
         from demo_differential.comparison import _chip_backing_svg_codes
 

@@ -44,7 +44,8 @@ export function collectInlineSvgSources(layers, sources) {
     if (transformed) continue;
     // Two CSS pixels are exactly three device pixels at this capture scale.
     const offset=[bounds.x,bounds.y].map(value=>value-2*Math.floor(value/2));
-    const source={label,path,view_box,fill_rule,opacity,size:bounds.width,offset};
+    const source={label,path,view_box,fill_rule,opacity,size:bounds.width,offset,
+      ...(row.isolated_svg_surface?{isolated:true}:{})};
     const key=JSON.stringify({...source,offset:offset.map(value=>Math.round(value*6)%4)});
     if (!sources.has(key)) sources.set(key,source);
   }
@@ -58,13 +59,22 @@ export async function renderInlineSvgControls(browser, viewport, sources) {
   try {
     await context.route('**/*',route=>route.abort());
     const page=await context.newPage();
+    let layers=[];
+    const cdp=[...sources.values()].some(source=>source.isolated)?await context.newCDPSession(page):null;
+    if (cdp) {
+      cdp.on('LayerTree.layerTreeDidChange',event=>{if (event.layers) layers=event.layers;});
+      await cdp.send('LayerTree.enable');
+    }
     const controls=[];
     for (const source of sources.values()) {
-      const {path,view_box,fill_rule,opacity,size,offset}=source;
+      const {path,view_box,fill_rule,opacity,size,offset,isolated}=source;
       const anchor={x:92,y:50};
       const left=anchor.x+offset[0],top=anchor.y+offset[1];
       const [width,height]=offset.map(value=>2*Math.ceil((size+value)/2));
-      await page.setContent('<style>html,body{margin:0;background:white}svg{position:absolute}</style><svg><path/></svg>');
+      const svgMarkup='<svg><path/></svg>';
+      const placement=isolated?`left:${left}px;top:${top}px;width:${size}px;height:${size}px;transform:translateZ(0)`:'';
+      await page.setContent(`<style>html,body{margin:0;background:white}svg,#surface{position:absolute}
+        #surface{${placement}}</style>${isolated?`<div id="surface">${svgMarkup}</div>`:svgMarkup}`);
       await page.locator('svg').evaluate((svg,values)=>{
         svg.style.left=`${values.left}px`;
         svg.style.top=`${values.top}px`;
@@ -75,7 +85,7 @@ export async function renderInlineSvgControls(browser, viewport, sources) {
         shape.setAttribute('fill',`rgba(0,0,0,${values.opacity})`);
         shape.setAttribute('fill-rule',values.fill_rule);
         shape.setAttribute('d',values.path);
-      },{left,top,size,view_box,fill_rule,opacity,path});
+      },{left:isolated?0:left,top:isolated?0:top,size,view_box,fill_rule,opacity,path});
       const bounds=await page.locator('svg').boundingBox();
       const [fill,rule]=await page.locator('path').evaluate(node=>{
         const style=getComputedStyle(node);
@@ -85,8 +95,15 @@ export async function renderInlineSvgControls(browser, viewport, sources) {
           fill!==`rgba(0, 0, 0, ${opacity})` || rule!==fill_rule) {
         throw new Error('independent inline SVG has different geometry or paint');
       }
-      const png=await page.screenshot({clip:{...anchor,width,height},scale:'device',
-        animations:'disabled',caret:'hide',timeout:5000});
+      const capture={scale:'device',animations:'disabled',caret:'hide',timeout:5000};
+      if (isolated) {
+        await page.screenshot(capture);
+        const surface=await readCompositedBounds(cdp,layers,'#surface');
+        if (surface?.x!==left || surface.y!==top || surface.width!==size || surface.height!==size) {
+          throw new Error('independent inline SVG lost its composited surface');
+        }
+      }
+      const png=await page.screenshot({...capture,clip:{...anchor,width,height}});
       if (png[24]!==8 || png[25]!==2 || png.readUInt32BE(16)!==width*dpr ||
           png.readUInt32BE(20)!==height*dpr || png.length>32768) {
         throw new Error('independent inline SVG aperture differs');

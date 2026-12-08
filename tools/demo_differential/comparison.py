@@ -3149,6 +3149,7 @@ def _read_inline_svg_control(row, image_module):
             (fill_rule := row.get('fill_rule')) not in ('nonzero', 'evenodd') or
             type(size := row.get('size')) is not int or not 0 < size * 1.5 <= 128 or
             type(opacity := row.get('opacity')) not in (int, float) or not 0 < opacity < 1 or
+            type(isolated := row.get('isolated',False)) is not bool or
             not isinstance(offset := row.get('offset'), list) or len(offset) != 2 or
             any(type(value) not in (int, float) or not 0 <= value < 2 or value * 6 != round(value * 6) for value in offset) or
             not isinstance(encoded := row.get('png'), str) or not 0 < len(encoded) <= 43692):
@@ -3173,6 +3174,8 @@ def _read_inline_svg_control(row, image_module):
     phase = tuple(round(value * 6) % 4 for value in offset)
     aperture_origin = tuple(math.floor(value * 1.5) for value in offset)
     key = glyph, size * 1.5, phase, struct.pack('<f', opacity)
+    if isolated:
+        key = (*key,True)
     return key, (colors[::3], width, height, aperture_origin)
 
 
@@ -3181,8 +3184,11 @@ def _inline_svg_codes(sides, controls, read_palette, x, y):
         return None
     web, native = (side['active'][-1] for side in sides)
     shape = native.get('native_glyph_mask')
+    node = web.get('source',{})
+    surface = node.get('isolated_svg_surface')
     if (not shape or not web.get('formal_svg') or web.get('web_svg_support') is not shape or
-            any(row['kind']!='glyph' or row['groups'] or row['color']!=(0,)*3 or row['opacity']!=1 or
+            any(row['kind']!='glyph' or row['color']!=(0,)*3 or row['opacity']!=1 or
+                row['groups'] and (surface is None or any(opacity!=1 for _,opacity in row['groups'])) or
                 any(not _covers_pixel(clip,x,y,1.5) for clip in row.get('clips',())) for row in (web,native))):
         return None
     alpha_key = struct.pack('<f', native['alpha'])
@@ -3192,7 +3198,17 @@ def _inline_svg_codes(sides, controls, read_palette, x, y):
     source = ink['atlas_source']
     em = source['font']['logical_pixel_size'] * source['display_scale']
     phase = source['phase'], source['phase_y']
-    entry = controls.get((source['glyph_id'], em, phase, alpha_key))
+    key = source['glyph_id'],em,phase,alpha_key
+    if surface is not None:
+        if (not isinstance(surface,dict) or surface.get('source')!='Chromium LayerTree.snapshotCommandLog' or
+                not isinstance(layer_id:=surface.get('layer_id'),str) or not layer_id.isdigit() or
+                type(surface.get('owner')) is not int or surface['owner'] not in node.get('ancestry',()) or
+                type(surface.get('command')) is not int or surface['command']<=0 or
+                surface.get('alpha')!=math.floor(web['alpha']*255+.5) or
+                not surface.get('viewport') or surface['viewport']!=node.get('actual',{}).get('bounds')):
+            return None
+        key = (*key,True)
+    entry = controls.get(key)
     if entry is None or source.get('svg_layout_snap') is not False:
         return None
     mask, left, top = shape

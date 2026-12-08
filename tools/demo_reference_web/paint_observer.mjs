@@ -598,6 +598,47 @@ function svgMatchesDraw(path, svg, viewport, matrix, draw, alpha) {
     matrix?.length===16 && matrix.every((value,index)=>Math.fround(value)===Math.fround(expected[index]));
 }
 
+const clippedSvgMethods=['save','translate','clipRect','save','concat44','drawPath','restore','restore'];
+
+function clippedSvgPaint(log,start) {
+  const draws=log.slice(start,start+clippedSvgMethods.length);
+  if (!clippedSvgMethods.every((method,index)=>draws[index]?.method===method)) return null;
+  const {dx,dy}=draws[1].params;
+  const clip=draws[2].params;
+  const {rect,softClipEdgeStyle}=clip;
+  const width=rect?.right,height=rect?.bottom;
+  const draw=draws[5].params;
+  const color=draw.paint?.color;
+  if (![dx,dy,width,height].every(Number.isFinite) || width!==height || width<=0 || width>128 ||
+      rect.left!==0 || rect.top!==0 || softClipEdgeStyle!==true || clip['SkRegion::Op']!=='kIntersect_Op' ||
+      !/^#[0-9A-F]{2}000000$/.test(color) || draw.paint.styleName!=='Fill' || draw.paint.flags!=='AntiAlias' ||
+      !normalSourceOver(draw.paint)) return null;
+  return {dx,dy,width,height,draw,matrix:draws[4].params.matrix44,alpha:Number.parseInt(color.slice(1,3),16)};
+}
+
+async function observeIsolatedSvg(cdp,path,svg,compositorLayers,logByLayer) {
+  const bounds=svg?.actual.bounds;
+  if (!bounds || path.style.opacity!=='1' || path.style.transform!=='none' || svg.style.transform!=='none' ||
+      path.composition_group_path.some(group=>group.opacity!=='1')) return null;
+  const matches=[];
+  for (const layer of compositingLayersForBounds(compositorLayers,bounds)) {
+    if (!path.ancestry.includes(layer.backendNodeId) || layer.width!==bounds.width || layer.height!==bounds.height ||
+        layer.transform[12]!==bounds.x || layer.transform[13]!==bounds.y) continue;
+    const log=await compositorCommands(cdp,layer,logByLayer);
+    const space=paintSpace(log,layer);
+    if (!space || log.length!==space.start+clippedSvgMethods.length+1 || log.at(-1).method!=='restore') continue;
+    const paint=clippedSvgPaint(log,space.start);
+    if (!paint) continue;
+    const {dx,dy,width,height,draw,matrix,alpha}=paint;
+    const viewport={x:dx+space.dx+layer.transform[12],y:dy+space.dy+layer.transform[13],width,height};
+    if (svgMatchesDraw(path,svg,viewport,matrix,draw,alpha)) {
+      matches.push({source:'Chromium LayerTree.snapshotCommandLog',layer_id:layer.layerId,owner:layer.backendNodeId,
+        command:space.start+5,alpha,viewport});
+    }
+  }
+  return matches.length===1?matches[0]:null;
+}
+
 function shadowSvgPrefixMembers(log,layer,witness,nodes,outlines) {
   const space=paintSpace(log,layer);
   if (!space || !outlines.length) return [];
@@ -605,20 +646,11 @@ function shadowSvgPrefixMembers(log,layer,witness,nodes,outlines) {
   const paths=nodes.filter(node=>node.node_name.toLowerCase()==='path');
   const members=[];
   const stop=witness.clip_command-1;
-  const methods=['save','translate','clipRect','save','concat44','drawPath','restore','restore'];
   for (const {node:backing,command} of outlines) {
-    const start=command+1, end=start+methods.length;
-    const draws=log.slice(start,end);
-    if (end>stop || (stop-end)%4!==0 || !methods.every((method,index)=>draws[index]?.method===method)) continue;
-    const {dx,dy}=draws[1].params;
-    const {rect,softClipEdgeStyle}=draws[2].params;
-    const width=rect?.right, height=rect?.bottom;
-    const draw=draws[5].params;
-    const color=draw.paint?.color;
-    if (![dx,dy,width,height].every(Number.isFinite) || width!==height || width<=0 || width>128 ||
-        rect.left!==0 || rect.top!==0 || softClipEdgeStyle!==true ||
-        draws[2].params['SkRegion::Op']!=='kIntersect_Op' || !/^#[0-9A-F]{2}000000$/.test(color) ||
-        draw.paint.styleName!=='Fill' || draw.paint.flags!=='AntiAlias' || !normalSourceOver(draw.paint)) continue;
+    const start=command+1, end=start+clippedSvgMethods.length;
+    const paint=clippedSvgPaint(log,start);
+    if (end>stop || (stop-end)%4!==0 || !paint) continue;
+    const {dx,dy,width,height,draw,matrix,alpha}=paint;
     const fill=log[command-1].params.rrect;
     if (dx<fill.left+1 || dy<fill.top+1 || dx+width>fill.right-1 || dy+height>fill.bottom-1) continue;
     // Only disjoint clipped ink may follow the icon before the shadow.
@@ -632,9 +664,7 @@ function shadowSvgPrefixMembers(log,layer,witness,nodes,outlines) {
     }
     if (!isolated) continue;
     const viewport={x:dx+space.dx+layer.transform[12],y:dy+space.dy+layer.transform[13],width,height};
-    const alpha=Number.parseInt(color.slice(1,3),16);
-    const matches=paths.filter(node=>svgMatchesDraw(node,byId.get(node.ancestry[1]),viewport,
-      draws[4].params.matrix44,draw,alpha));
+    const matches=paths.filter(node=>svgMatchesDraw(node,byId.get(node.ancestry[1]),viewport,matrix,draw,alpha));
     if (matches.length===1) members.push({node:matches[0].backend_node_id,backing,command:start+5,alpha,viewport});
   }
   return members;
@@ -1512,10 +1542,16 @@ export async function observePaintStack(cdp, identities, {nonce,step,revision,vi
     .filter(id=>groupByNode.has(id)).map(id=>({backend_node_id:id,paint_order:groupByNode.get(id).paint_order,
       opacity:groupByNode.get(id).style.opacity}));
   const layerLogs=new Map();
+  const svgLayers=new Map(layers.filter(node=>node.node_name.toLowerCase()==='svg')
+    .map(node=>[node.backend_node_id,node]));
   for (const layer of layers) {
     const bounds=layer.actual.bounds;
     const opacity=Number(layer.style.opacity);
     if (bounds && bounds.y<liveViewport.height && bounds.y+bounds.height>0) {
+      if (liveViewport.dpr===1.5 && layer.node_name.toLowerCase()==='path') {
+        const surface=await observeIsolatedSvg(cdp,layer,svgLayers.get(layer.ancestry[1]),compositorLayers,layerLogs);
+        if (surface) layer.isolated_svg_surface=surface;
+      }
       const outline=opaqueOutlineGeometry(layer,liveViewport.dpr);
       if (outline) {
         const witness=await observeOpaqueOutline(cdp,layer,compositorLayers,layerLogs,outline,liveViewport.dpr);

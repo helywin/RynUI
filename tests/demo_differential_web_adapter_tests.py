@@ -868,6 +868,16 @@ declarations.editor.data = { value: 'FAKE wrapper declaration' };
         self.assertIn(('search', 14, .88, (0, 1)), placements)
         self.assertIn(('search', 14, .88, (1, 0)), placements)
         self.assertGreater(len({(row['label'], row['size'], row['opacity']) for row in controls}), 2)
+        if sys.platform=='win32':
+            opened = next(row for row in rows if row['type']=='checkpoint' and row['step']=='opened')
+            stack = opened['resources']['paint_stack']['layers']
+            paths = [node for node in stack if node.get('isolated_svg_surface')]
+            self.assertTrue(paths)
+            for node in paths:
+                proof = node['isolated_svg_surface']
+                self.assertIn(proof['owner'],node['ancestry'])
+                self.assertEqual(proof['viewport'],node['actual']['bounds'])
+            self.assertTrue(any(row.get('isolated') and row['label']=='close-circle' for row in controls))
         for control in controls:
             self.assertEqual(control['source'], 'independent Chromium inline SVG')
             png = base64.b64decode(control['png'],validate=True)
