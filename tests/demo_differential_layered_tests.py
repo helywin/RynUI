@@ -1431,6 +1431,26 @@ class LayeredTests(unittest.TestCase):
         del svg['web_svg_support']
         self.assertIsNone(_encoded_shadow_over_svg(sides,observed,*point))
 
+    def test_d3d12_overlapping_black_fills_require_both_measured_edges(self):
+        from demo_differential.comparison import _encoded_d3d12_black_fills
+
+        point = (0,0)
+        shape = dict(kind='fill',opacity=1,groups=[],clips=[],bounds=box(0,0,8,20))
+        backing = dict(shape,alpha=1,radii=0,color=(1,)*3)
+        mask = ({point:185/255},point)
+        tints = [dict(shape,alpha=alpha,radii=4,color=(0,)*3,locked_tint_edge_witness=mask)
+                 for alpha in (.04,.5)]
+        other = [dict(row) for row in tints]
+        sides = [dict(active=[backing,*rows],coverages=[1,.75,.75]) for rows in (tints,other)]
+        observed = (157,)*3,(159,)*3
+        self.assertEqual(_encoded_d3d12_black_fills(sides,observed,*point),observed[0])
+        self.assertIsNone(_encoded_d3d12_black_fills(sides,(observed[0],(255,)*3),*point))
+        other[1]['clips'] = [box(.25,0,8,20)]
+        self.assertIsNone(_encoded_d3d12_black_fills(sides,observed,*point))
+        other[1]['clips'] = []
+        other[0]['locked_tint_edge_witness'] = ({point:184/255},point)
+        self.assertIsNone(_encoded_d3d12_black_fills(sides,observed,*point))
+
     def test_placeholder_caret_compares_the_two_actual_source_orders(self):
         from demo_differential.comparison import _placeholder_caret_rgb8
 

@@ -2072,6 +2072,43 @@ def _encoded_scrollbar_over_option(sides,observed,x,y):
     return observed[0] if observed==((web,)*3,(native,)*3) else None
 
 
+def _black_transmission_rgb8(alpha, coverage):
+    return math.floor(255-alpha*coverage+.5)
+
+
+def _encoded_d3d12_black_fills(sides,observed,x,y):
+    if observed[0]==observed[1] or any(len(side['active'])<3 for side in sides):
+        return None
+    dpr = 1.5
+    for side in sides:
+        backing = side['active'][-3]
+        if backing['color']!=(1,)*3 or not opaque_pixel_fill(
+                backing,side['coverages'][-3],x,y,dpr,rounded_core=True):
+            return None
+    from .glyph_witness import black_a8_ink
+
+    web = native = 255
+    partial = False
+    for pair in zip(*(side['active'][-2:] for side in sides),strict=True):
+        reference, submitted = pair
+        alpha = reference['alpha']
+        if (not 0<alpha<1 or struct.pack('<f',alpha)!=struct.pack('<f',submitted['alpha']) or
+                any(row['kind']!='fill' or row['color']!=(0,)*3 or row['opacity']!=1 or
+                    any(opacity!=1 for _,opacity in row['groups']) for row in pair)):
+            return None
+        if all(pixel_inside_fill(row,x,y,dpr,rounded_core=True) for row in pair):
+            coverage = 255
+        else:
+            coverage = _locked_tint_edge_coverage(pair,x,y,alpha,dpr=dpr)
+            if coverage is None:
+                return None
+        partial |= coverage<255
+        web = web*(256-black_a8_ink(coverage,alpha))//256
+        transmission = _black_transmission_rgb8(submitted['alpha'],coverage)
+        native = (native*transmission+127)//255
+    return observed[0] if partial and observed==((web,)*3,(native,)*3) else None
+
+
 def _paint_byte_error(layers,coverages,variable):
     group_opacity=_hard_shadow_fill_group_opacity(layers,variable)
     if group_opacity is not None:
@@ -2983,7 +3020,7 @@ def _placeholder_caret_rgb8(sides, x, y, *, dpr=1):
     # Each backend writes the same black inks in its observed order.
     ink = black_a8_ink(coverage,web_glyph['alpha'])
     web = (255-int(caret_ink))*(256-ink)//256
-    native_transmission = math.floor((1-native_caret['alpha']*covered)*255+.5)
+    native_transmission = _black_transmission_rgb8(native_caret['alpha'],covered*255)
     native = (native_transmission*(255-ink)+127)//255
     return (web,)*3,(native,)*3
 
@@ -4186,6 +4223,8 @@ def _layered_context(case,declaration,native,web,images,thresholds,origins,*,gly
         if encoded is None and flat_black_rgb8 and dpr==1.5 and sides[0]['active']:
             if 'locked_tint_edge_witness' in sides[0]['active'][-1]:
                 encoded=_encoded_plain_tint_edge(sides,(a,b),x,y,dpr=dpr)
+                if encoded is None:
+                    encoded=_encoded_d3d12_black_fills(sides,(a,b),x,y)
         if encoded is None and flat_black_rgb8 and dpr==1.5:
             chip_group = sides[0].get('chip_shadow_group')
             if chip_group is not None and sides[1].get('chip_shadow_group') is chip_group:
