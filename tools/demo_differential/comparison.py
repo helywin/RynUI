@@ -2505,16 +2505,29 @@ def _paired_black_glyph_alpha(sides, priors, point, dpr, *, white_backing=False,
     x,y=(math.floor(value*dpr) for value in point)
     for side in sides:
         active=side['active']
-        if len(active)<2 or side['variable']!=[len(active)-1] or side['coverages'][-2]!=1:
+        if not active or side['variable']!=[len(active)-1]:
             return None
-        fill,glyph=active[-2:]
-        if (fill['kind']!='fill' or fill['alpha']*fill['opacity']!=1 or glyph['kind']!='glyph' or
-                glyph['color']!=(0,0,0) or any(opacity!=1 for row in (fill,glyph) for _,opacity in row['groups'])):
+        glyph=active[-1]
+        if (glyph['kind']!='glyph' or glyph['color']!=(0,0,0) or
+                any(opacity!=1 for _,opacity in glyph['groups'])):
             return None
-        backdrop=tuple(round(channel*255) for channel in fill['color'])
-        if ((backdrop != (255,)*3 if white_backing else len(set(backdrop)) == 1) or
-                struct.pack('<3f',*fill['color'])!=
-                struct.pack('<3f',*(code/255 for code in backdrop))):
+        if len(active)==1:
+            if not white_backing:
+                return None
+            # This pixel starts on the scene's verified opaque white clear.
+            backdrop=(255,)*3
+        else:
+            fill=active[-2]
+            if (side['coverages'][-2]!=1 or fill['kind']!='fill' or fill['alpha']*fill['opacity']!=1 or
+                    any(opacity!=1 for _,opacity in fill['groups'])):
+                return None
+            backdrop=tuple(round(channel*255) for channel in fill['color'])
+            if ((backdrop != (255,)*3 if white_backing else len(set(backdrop)) == 1) or
+                    struct.pack('<3f',*fill['color'])!=struct.pack('<3f',*(code/255 for code in backdrop))):
+                return None
+            if directwrite and not opaque_pixel_fill(fill,side['coverages'][-2],x,y,dpr,rounded_core=True):
+                return None
+        if directwrite and any(not _covers_pixel(clip,x,y,dpr) for clip in glyph['clips']):
             return None
         result=_glyph_samples_at_pixel(side,priors,point,dpr)
         if result is None or len(result[0])!=1:
@@ -2522,10 +2535,6 @@ def _paired_black_glyph_alpha(sides, priors, point, dpr, *, white_backing=False,
         ((face,scalar,mask,left,top,_),alpha),=result[0]
         mask_byte=mask.at(x-left,y-top)
         if not mask_byte or not 0<alpha<1:
-            return None
-        if directwrite and (not opaque_pixel_fill(
-                fill,side['coverages'][-2],x,y,dpr,rounded_core=True) or
-                any(not _covers_pixel(clip,x,y,dpr) for clip in glyph['clips'])):
             return None
         sources.append((backdrop,struct.pack('<f',alpha),face,scalar,mask_byte,(left,top) if directwrite else None))
     if sources[0]!=sources[1]:
