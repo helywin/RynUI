@@ -553,7 +553,7 @@ class ShapeWitnesses:
             for row in web:
                 row['d3d12_shadow_prefix_text'] = prefix_text
         # The filled readback writes the complete shadow group, then the caster.
-        if (grouped and clear_bottom is not None and (web_fill := _white_popup_fill(web,web_layers,web=True,sample=sample)) is not None
+        if (grouped and (web_fill := _white_popup_fill(web,web_layers,web=True,sample=sample)) is not None
                 and (native_fill := _white_popup_fill(native,native_layers,web=False,sample=sample)) is not None):
             filled = (*spec,True)
 

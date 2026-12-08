@@ -694,7 +694,7 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         self.assertIsNone(_encoded_d3d12_shadow_over_outline({},sides,separate,*point))
 
     def test_same_layer_shadows_replay_premultiplied_outline_coverage(self):
-        from demo_differential.comparison import _encoded_d3d12_shadow_over_outline
+        from demo_differential.comparison import _encoded_d3d12_popup_corner,_encoded_d3d12_shadow_over_outline
 
         point = (4,5)
         readback = bytes((247,247,247,255))
@@ -731,6 +731,39 @@ class RoundedBlendWitnessTests(unittest.TestCase):
         self.assertIsNone(compare())
         receipt.update(layer_id='4',clip_command=7)
         self.assertIsNone(compare())
+
+        receipt['clip_command'] = 12
+        def caster_readback(matte=(255,)*3):
+            rgb = {(224,)*3:220,(255,)*3:248}[matte]
+            return bytes((rgb,)*3+(255,)),1,1,point
+
+        surface = (2,lambda:(bytes((7,)),1,1,point),caster_readback,(0,0,20,20),6,None,2.5)
+        for side,draw in zip(sides,(web_shadow,shadow),strict=True):
+            draw['d3d12_popup_surface'] = surface
+            side['active'].append(dict(kind='fill',clips=[],d3d12_popup_surface=surface,
+                                       locked_edge_witness=({(0,0):22/255},point)))
+            side['coverages'] = [1.,.8,.3,.1]
+            side['variable'] = [0,1,2,3]
+        caster = (217,)*3,(220,)*3
+
+        def compare_caster(actual=caster):
+            return _encoded_d3d12_popup_corner(sides,actual,*point)
+
+        self.assertEqual(compare_caster(),caster[0])
+        self.assertIsNone(compare_caster((observed[0],caster[1])))
+        self.assertIsNone(compare_caster((caster[0],observed[1])))
+        receipt['layer_id'] = '5'
+        self.assertIsNone(compare_caster())
+        receipt['layer_id'] = '4'
+
+        def wrong_white(matte=(255,)*3):
+            return (bytes((240,240,240,255)),1,1,point) if matte==(255,)*3 else caster_readback(matte)
+
+        wrong_surface = (*surface[:2],wrong_white,*surface[3:])
+        for side in sides:
+            for draw in side['active'][-2:]:
+                draw['d3d12_popup_surface'] = wrong_surface
+        self.assertIsNone(compare_caster())
 
     def test_popup_shadow_replays_a_verified_colored_prefix_at_both_encodings(self):
         from demo_differential.comparison import _encoded_shadow_over_blend

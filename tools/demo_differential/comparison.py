@@ -1720,8 +1720,10 @@ def _encoded_d3d12_popup_corner(sides, observed, x, y):
     _,read_web,read_native,(left,top,width,height),radius,clear_bottom,code_limit = suffixes[0][1]
     dx = min(x-left,left+width-x-1)
     dy = min(y-top,top+height-y-1)
-    if not (0<=dx<radius and 0<=dy<radius and y+2<=clear_bottom):
+    if not (0<=dx<radius and 0<=dy<radius):
         return None
+    if clear_bottom is None or y+2>clear_bottom:
+        return _encoded_d3d12_caster_over_outline(sides,suffixes,observed,x,y)
     ink = _shadow_alpha_at(read_web(),x,y)
     if ink is None:
         return None
@@ -1758,6 +1760,81 @@ def _web_opaque_shadow_codes(codes, alphas):
     for alpha in alphas:
         codes = tuple(channel*(256-alpha)//256 for channel in codes)
     return codes
+
+
+def _web_shadow_on_clear_outline(rgba, alphas, *, caster_coverage=0):
+    alpha = rgba[3]
+    premultiplied = tuple((channel*alpha+127)//255 for channel in rgba[:3])
+    for opacity in alphas:
+        premultiplied = _web_opaque_shadow_codes(premultiplied,(opacity,))
+        alpha = opacity+alpha*(256-opacity)//256
+    if caster_coverage:
+        premultiplied = tuple(caster_coverage+channel*(256-caster_coverage)//256 for channel in premultiplied)
+        alpha = caster_coverage+alpha*(256-caster_coverage)//256
+    return tuple(channel+255-alpha for channel in premultiplied)
+
+
+def _d3d12_clear_outline_in_shadow_layer(row, shadow):
+    aperture = row.get('verified_clear_outline_aperture')
+    source = row.get('source',{})
+    receipt = source.get('opaque_outline_surface',{})
+    shadow_receipt = shadow.get('source',{}).get('isolated_shadow_group',{})
+    if (aperture is None or source.get('backend_node_id') not in shadow.get('d3d12_shadow_outline_prefix',()) or
+            receipt.get('layer_id')!=shadow_receipt.get('layer_id') or
+            type(command:=receipt.get('command')) is not int or
+            type(clip_command:=shadow_receipt.get('clip_command')) is not int or command>=clip_command):
+        return None
+    return aperture
+
+
+def _outline_aperture_sample(aperture, x, y, channels):
+    layers,web,native,width,height,(left,top) = aperture
+    if not (left<=x<left+width and top<=y<top+height):
+        return None
+    i = (y-top)*width+x-left
+    return layers,(tuple(web[i*channels:(i+1)*channels]),tuple(native[i*3:i*3+3]))
+
+
+def _encoded_d3d12_caster_over_outline(sides,suffixes,observed,x,y):
+    web_rows = sides[0]['active']
+    first,surface = suffixes[0]
+    if first==0 or suffixes[1][0]==0:
+        return None
+    shadow = web_rows[first]
+    aperture = _d3d12_clear_outline_in_shadow_layer(web_rows[first-1],shadow)
+    ordered = shadow.get('d3d12_ordered_shadow_sources')
+    if aperture is None or ordered is None or (sample := _outline_aperture_sample(aperture,x,y,4)) is None:
+        return None
+    fill = web_rows[-1]
+    if not (edges := fill.get('locked_edge_witness')) or any(not _covers_pixel(clip,x,y,1.5) for clip in fill['clips']):
+        return None
+    samples,(edge_x,edge_y) = edges
+    if (coverage := samples.get((x-edge_x,y-edge_y))) is None:
+        return None
+    read_sources,_,width,height,(left,top) = ordered
+    px,py = x-left,y-top
+    if not (0<=px<width and 0<=py<height):
+        return None
+    _,read_web,read_native,_,_,_,code_limit = surface
+    ink = _shadow_alpha_at(read_web(),x,y)
+    if ink is None:
+        return None
+    at = py*width+px
+    alphas = tuple(mask[at] for mask in read_sources())
+    prefixes = [dict(active=side['active'][:start],coverages=side['coverages'][:start])
+                for side,(start,_) in zip(sides,suffixes,strict=True)]
+
+    def encode(expected):
+        web,native = expected
+        web = _web_shadow_on_clear_outline(web,alphas,caster_coverage=round(coverage*255))
+        if web!=observed[0]:
+            return None
+        white = _opaque_shadow_pixel(read_native(),x,y)
+        if white is None or not neutral_shadow_contribution_matches(ink,white,code_limit):
+            return None
+        return web,_opaque_shadow_pixel(read_native(native),x,y)
+
+    return verified_blend({(x,y):[sample]},x,y,1.5,prefixes,observed,encode=encode)
 
 
 def _d3d12_ordered_shadow_codes(codes, sources, index):
@@ -1885,12 +1962,8 @@ def _encoded_d3d12_shadow_over_outline(pixels, sides, observed, x, y):
             receipt = source.get('opaque_outline_surface',{})
             overlay = active[-1]
             same_layer = source.get('backend_node_id') in overlay.get('d3d12_shadow_outline_prefix',())
-            shadow_receipt = overlay.get('source',{}).get('isolated_shadow_group',{})
-            if (same_layer and 'verified_clear_outline_aperture' in row and
-                    receipt.get('layer_id')==shadow_receipt.get('layer_id') and
-                    type(command:=receipt.get('command')) is int and
-                    type(clip_command:=shadow_receipt.get('clip_command')) is int and command<clip_command):
-                aperture = row['verified_clear_outline_aperture']
+            if clear_aperture := _d3d12_clear_outline_in_shadow_layer(row,overlay):
+                aperture = clear_aperture
                 transparent = True
                 ordered = overlay.get('d3d12_ordered_shadow_sources')
             elif receipt.get('geometry',{}).get('layout_offset') is not None:
@@ -1928,12 +2001,7 @@ def _encoded_d3d12_shadow_over_outline(pixels, sides, observed, x, y):
         def encode_ordered(expected):
             web,native = expected
             if transparent:
-                alpha = web[3]
-                premultiplied = tuple((channel*alpha+127)//255 for channel in web[:3])
-                web = _web_opaque_shadow_codes(premultiplied,alphas)
-                for opacity in alphas:
-                    alpha = opacity+alpha*(256-opacity)//256
-                web = tuple(channel+255-alpha for channel in web)
+                web = _web_shadow_on_clear_outline(web,alphas)
             else:
                 web = _web_opaque_shadow_codes(web,alphas)
             if web != observed[0]:
@@ -1941,13 +2009,9 @@ def _encoded_d3d12_shadow_over_outline(pixels, sides, observed, x, y):
             return web,_d3d12_ordered_shadow_codes(native,read_sources(),at)
 
         if aperture is not None:
-            layers,web,native,width,height,(left,top) = aperture
-            if not (left<=x<left+width and top<=y<top+height):
+            if (sample := _outline_aperture_sample(aperture,x,y,4 if transparent else 3)) is None:
                 return None
-            i = (y-top)*width+x-left
-            channels = 4 if transparent else 3
-            expected = tuple(web[i*channels:(i+1)*channels]),tuple(native[i*3:i*3+3])
-            pixels = {(x,y):[(layers,expected)]}
+            pixels = {(x,y):[sample]}
         return verified_blend(pixels,x,y,1.5,prefixes,observed,encode=encode_ordered)
     if borders[0]!=borders[1]:
         return None
