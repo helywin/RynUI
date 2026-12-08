@@ -236,7 +236,7 @@ struct InputState {
     bool count_ready{};
     bool search_control_height{};
     bool reserve_borderless_frame{};
-    detail::InputSelectionLayout selection_layout{detail::InputSelectionLayout::Default};
+    std::optional<detail::InputContentPadding> content_padding;
     std::shared_ptr<void> password_lifetime;
     std::size_t hovering_pointers{};
     std::optional<input::PointerIdentity> selecting_pointer;
@@ -894,7 +894,7 @@ struct InputPropsAccess {
         state.layout.right_to_left = props.mirror_affixes_ && direction == TextDirection::RightToLeft;
         state.layout.fit_affixes = props.fit_affixes_;
         state.reserve_borderless_frame = props.reserve_borderless_frame_;
-        state.selection_layout = detail::read_prop(props.selection_layout_);
+        state.content_padding = detail::read_prop(props.content_padding_);
         state.embedded_value_opacity = detail::read_prop(props.embedded_value_opacity_);
         state.embedded_font_box_caret = detail::read_prop(props.embedded_font_box_caret_);
         build.mount_slot(
@@ -988,9 +988,9 @@ struct InputPropsAccess {
                 owner.invalidate(current.mounted.component, runtime::DirtyFlags::Material);
             }
         });
-        connect(props.selection_layout_, [](auto& owner, auto& current, detail::InputSelectionLayout layout) {
-            if (current.selection_layout != layout) {
-                current.selection_layout = layout;
+        connect(props.content_padding_, [](auto& owner, auto& current, std::optional<detail::InputContentPadding> pad) {
+            if (current.content_padding != pad) {
+                current.content_padding = pad;
                 owner.update_theme(current.mounted.component);
             }
         });
@@ -2229,13 +2229,9 @@ void InputComponentHost::update_theme(runtime::ComponentId component) {
         model.padding_block += tokens.border_width;
     }
     model.padding_inline_start.reset();
-    if (state->selection_layout != detail::InputSelectionLayout::Default) {
-        const float padding = std::max(0.0F, theme.map().size_xs * 0.5F - model.border_width);
-        model.padding_block = padding;
-        // Unadorned multi-select editors and custom prefixes start at the base selector inset.
-        model.padding_inline_start = state->selection_layout == detail::InputSelectionLayout::MultipleItems
-                                         ? padding
-                                         : tokens.size(ControlSize::Middle).padding_inline;
+    if (state->content_padding) {
+        model.padding_block = state->content_padding->block;
+        model.padding_inline_start = state->content_padding->inline_start;
     }
     model.gap = tokens.affix_padding;
     runtime::SemanticTypography typography = state->inherited_typography.value_or(runtime::SemanticTypography{

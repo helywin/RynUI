@@ -44,7 +44,12 @@ class OTPComponentHost;
 class AutoCompleteComponentHost;
 class SelectComponentHost;
 
-enum class InputSelectionLayout { Default, MultipleEditor, MultipleItems };
+struct InputContentPadding final {
+    float inline_start{};
+    float block{};
+
+    friend bool operator==(InputContentPadding, InputContentPadding) = default;
+};
 
 struct InputPropsData final {
     bool config_resolved_{};
@@ -303,7 +308,7 @@ private:
     bool fit_affixes_{};
     bool mirror_affixes_{};
     bool reserve_borderless_frame_{};
-    Prop<detail::InputSelectionLayout> selection_layout_{detail::InputSelectionLayout::Default};
+    Prop<std::optional<detail::InputContentPadding>> content_padding_{std::optional<detail::InputContentPadding>{}};
     Prop<std::optional<float>> embedded_value_opacity_{std::optional<float>{}};
     Prop<bool> embedded_font_box_caret_{false};
 };

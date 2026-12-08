@@ -304,6 +304,66 @@ void built_in_selection_chips_follow_control_density() {
           "Large Select did not size its existing chip to the selector");
 }
 
+void multiple_selector_insets_follow_theme_without_remounting() {
+    Fixture f;
+    Signal<ThemeConfig> theme{ThemeConfig{}};
+    f.services.mount(Content{[&] {
+        Theme(
+            ThemeProps{}.config(theme), ThemeContent{[] {
+                const auto layout = LayoutStyle{}.width(dp(180));
+                const std::vector<SelectOption> options{{1, u8"First"}};
+                Select(
+                    SelectProps{}.mode(SelectMode::Tags).options(options).placeholder(u8"Placeholder").layout(layout));
+                Select(SelectProps{}.mode(SelectMode::Tags).options(options).defaultValues({1}).layout(layout));
+                Select(SelectProps{}.mode(SelectMode::Multiple).options(options).defaultValues({1}).layout(layout),
+                       SelectPrefix{[] { Button(ButtonProps{}, ButtonContent{[] { Text(u8"Prefix"); }}); }});
+                Input(InputProps{}.layout(layout));
+            }});
+    }});
+    f.synchronize();
+    const auto ids = f.services.select().mounted();
+    const auto empty = f.services.select().snapshot(ids[0]).selector;
+    const auto selected = f.services.select().snapshot(ids[1]);
+    const auto prefixed = f.services.select().snapshot(ids[2]).selector;
+    const auto prefix = f.buttons.mounted_buttons().front().component;
+    const auto tag = selected.tags.front();
+    const auto editor = f.inputs.mounted_inputs().front().editor;
+    const auto input = f.inputs.mounted_inputs().back().component;
+    const auto leading = [&](runtime::ComponentId id) {
+        return f.inputs.layout_snapshot(id).viewport.x - bounds(f, id).x;
+    };
+    const auto check_geometry = [&](float editor_inset, float item_height, float input_inset) {
+        const auto chip = bounds(f, tag);
+        const auto selector = bounds(f, selected.selector);
+        check(chip.x - selector.x == 4 && chip.y - selector.y == 4 && chip.height == item_height,
+              "Selected chip did not follow the theme's small spacing and control height");
+        check(leading(empty) == editor_inset && bounds(f, prefix).x - bounds(f, prefixed).x == editor_inset,
+              "Empty tag editor or custom prefix did not account for its item margin and border");
+        check(leading(input) == input_inset, "Select spacing leaked into standalone Input");
+        check(f.services.select().snapshot(ids[1]).tags.front() == tag &&
+                  f.inputs.mounted_inputs().front().editor == editor,
+              "Theme updates remounted the selected chip or tag editor");
+    };
+    check_geometry(12, 24, 12);
+
+    auto compact = std::make_unique<ThemeConfig>();
+    compact->algorithms = {ThemeAlgorithm::Compact};
+    theme.set(*compact);
+    f.synchronize();
+    check_geometry(8, 20, 8);
+
+    auto thick_border = std::make_unique<ThemeConfig>();
+    thick_border->seed.line_width = dp(2);
+    theme.set(*thick_border);
+    f.synchronize();
+    check_geometry(10, 24, 12);
+
+    thick_border->input.tokens.padding_inline = dp(16);
+    theme.set(*thick_border);
+    f.synchronize();
+    check_geometry(16, 24, 18);
+}
+
 void open_popup_remains_attached_during_document_scroll() {
     Fixture f;
     Signal<bool> open{false};
@@ -1126,6 +1186,7 @@ int main() {
         popup_rows_and_draft_follow_retained_direction();
         empty_tags_editor_uses_the_selector_inset();
         built_in_selection_chips_follow_control_density();
+        multiple_selector_insets_follow_theme_without_remounting();
         open_popup_remains_attached_during_document_scroll();
         popup_first_shadow_is_painted_in_front();
         selected_values_use_the_live_selector_font();

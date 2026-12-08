@@ -82,15 +82,28 @@ struct SelectScrollbar final {
     bool hovered{};
 };
 
+float select_multiple_item_clearance(const ThemeSnapshot& theme) {
+    // Ant Design's paddingXXS has the same seed formula in Default and Compact.
+    const auto& seed = theme.seed();
+    return std::max(0.0F, seed.size_unit * (seed.size_step - 3.0F));
+}
+
 struct SelectState final {
     explicit SelectState(SelectModel value) : model(std::move(value)) {}
 
-    [[nodiscard]] InputSelectionLayout current_input_layout() const {
+    [[nodiscard]] std::optional<InputContentPadding> selector_content_padding(const ThemeSnapshot& theme) const {
         if (mode == SelectMode::Single) {
-            return InputSelectionLayout::Default;
+            return std::nullopt;
         }
-        return has_custom_prefix || model.values().empty() ? InputSelectionLayout::MultipleEditor
-                                                           : InputSelectionLayout::MultipleItems;
+        const auto& input = derive_input_tokens(theme);
+        const float clearance = select_multiple_item_clearance(theme);
+        const float chip_inset = std::max(0.0F, clearance - input.border_width);
+        const float item_margin = std::floor(clearance * .5F);
+        // The retained row includes the vertical item margin in its padding.
+        // Prefix and placeholder margins in Ant Design also include a border adjustment.
+        const float editor_inset =
+            std::max(0.0F, input.size(ControlSize::Middle).padding_inline + item_margin - 2 * input.border_width);
+        return InputContentPadding{has_custom_prefix || model.values().empty() ? editor_inset : chip_inset, chip_inset};
     }
 
     SelectModel model;
@@ -123,7 +136,7 @@ struct SelectState final {
     SelectMode mode{SelectMode::Single};
     Signal<bool> multiple{false};
     bool has_custom_prefix{};
-    Signal<InputSelectionLayout> selection_layout{InputSelectionLayout::Default};
+    Signal<std::optional<InputContentPadding>> content_padding{std::optional<InputContentPadding>{}};
     SelectFilter filter;
     SelectSort sort;
     SelectOptionField filter_field{SelectOptionField::Label};
@@ -574,8 +587,8 @@ void SelectComponentHost::refresh(runtime::ComponentId id, bool geometry) {
     if (!s) {
         return;
     }
-    const auto selection_layout = s->selection_layout;
-    selection_layout.set(s->current_input_layout());
+    const auto content_padding = s->content_padding;
+    content_padding.set(s->selector_content_padding(services_->components().theme_scope(id)->snapshot()));
     s = select_state(*services_, id);
     if (!s) {
         return;
@@ -1020,9 +1033,8 @@ void SelectComponentHost::update_theme(runtime::ComponentId id, bool geometry) {
     const auto& density = input.size(size);
     const auto& map = theme.map();
     const auto& alias = theme.alias();
-    const float item_padding = map.size_xs * .5F;
     const float height =
-        std::min(density.control_height - 2 * item_padding, density.control_height - 2 * input.border_width);
+        density.control_height - 2 * std::max(select_multiple_item_clearance(theme), input.border_width);
     const bool dark = uses_dark_palette(theme.algorithms());
     const auto fills = neutral_fills(map.color_text_base, dark);
     const auto radius = size == ControlSize::Small   ? map.border_radius_small * .5F
@@ -1033,7 +1045,7 @@ void SelectComponentHost::update_theme(runtime::ComponentId id, bool geometry) {
     chip.default_border =
         variant == InputVariant::Filled && !s->disabled ? alias.color_split : Color::rgba8(0, 0, 0, 0);
     chip.default_color = alias.color_text;
-    chip.padding_inline = dp(item_padding);
+    chip.padding_inline = dp(map.size_xs * .5F);
     chip.border_width = dp(input.border_width);
     chip.border_radius = dp(radius);
     chip.font_size = dp(density.font_size);
@@ -2015,7 +2027,7 @@ void SelectComponentHost::mount(const SelectProps& props, const std::optional<Se
     s.mode = mode;
     s.multiple.set(mode != SelectMode::Single);
     s.has_custom_prefix = prefix.has_value();
-    s.selection_layout.set(s.current_input_layout());
+    s.content_padding.set(s.selector_content_padding(build.theme_scope()->snapshot()));
     s.labeled_authority = props.labeled_value_;
     s.labeled_values_authority = props.labeled_values_;
     s.authority = props.value_;
@@ -2096,7 +2108,7 @@ void SelectComponentHost::mount(const SelectProps& props, const std::optional<Se
                       input_props.fit_affixes_ = prefix.has_value() || suffix.has_value();
                       input_props.mirror_affixes_ = true;
                       input_props.reserve_borderless_frame_ = true;
-                      input_props.selection_layout_ = s.selection_layout;
+                      input_props.content_padding_ = s.content_padding;
                       input_props.embedded_value_opacity_ = s.embedded_value_opacity;
                       input_props.embedded_font_box_caret_ = s.embedded_font_box_caret;
                       Input(input_props.value(s.display)
@@ -2558,10 +2570,17 @@ void SelectComponentHost::mount(const SelectProps& props, const std::optional<Se
     for (std::size_t i = 0; i < accessors.size(); ++i) {
         auto subscription = theme->capture(
             [this, id, geometry = i == 1 || i == 2](theme_runtime::DirtyPhase) { update_theme(id, geometry); },
-            [theme, accessor = accessors[i], selector_effects = i == 0] {
+            [theme, accessor = accessors[i], selector_effects = i == 0, layout = i == 1, typography = i == 2] {
                 static_cast<void>((theme.get()->*accessor)());
                 if (selector_effects) {
                     static_cast<void>(theme->input_shadows());
+                }
+                if (layout) {
+                    static_cast<void>(theme->input_layout_metrics());
+                    static_cast<void>(theme->layout_gap_small());
+                }
+                if (typography) {
+                    static_cast<void>(theme->input_typography());
                 }
             });
         auto* live = select_state(services, id);
