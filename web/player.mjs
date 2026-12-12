@@ -9,6 +9,22 @@ async function bytes(url, signal) {
   return response.arrayBuffer();
 }
 
+async function prioritizePreview(image) {
+  // Browsers can start Wasm and font requests ahead of a high-priority image.
+  // Give the preview a bounded head start, never a dependency on its success.
+  let timer;
+  try {
+    await Promise.race([
+      image.decode(),
+      new Promise(resolve => { timer = setTimeout(resolve, 1500); })
+    ]);
+  } catch {
+    // A route change, missing image or decode error also releases the downloads.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function download(size, signal) {
   const response = await fetch(asset("app.wasm.gz"), {signal});
   if (!response.ok) throw new Error(`WebAssembly HTTP ${response.status}`);
@@ -38,6 +54,12 @@ export class Player {
     this.visible = false;
     this.scroller = get("scroller");
     this.canvas = get("canvas");
+    this.image = new Image();
+    this.image.id = "preview";
+    this.image.alt = "";
+    this.image.fetchPriority = "high";
+    this.image.draggable = false;
+    this.image.onload = () => { this.image.hidden = false; };
     this.reduced = matchMedia("(prefers-reduced-motion: reduce)");
     this.observe = new ResizeObserver(() => this.resize());
     this.observe.observe(this.scroller);
@@ -67,20 +89,36 @@ export class Player {
     }, {once: true});
   }
 
+  preview() {
+    if (!this.visible || !this.example || get("loading").hidden) return;
+    const image = this.image;
+    const layout = this.scroller.clientWidth < 600 ? "compact" : "wide";
+    const theme = this.dark() ? "dark" : "light";
+    const url = asset(`preview/${this.example.id}-${layout}-${theme}.png`).href;
+    if (image.src === url) return;
+    // A missing or late preview must never block the application or replace a live frame.
+    image.hidden = true;
+    image.src = url;
+    if (!image.isConnected) get("loading").append(image);
+  }
+
   async load() {
     if (this.pending) return;
     this.pending = true;
     const controller = new AbortController();
     get("loading").hidden = false;
-    get("progress").textContent = this.t("正在加载示例…", "Loading example…");
+    this.canvas.setAttribute("aria-busy", "true");
+    this.preview();
+    get("progress").textContent = this.t("界面预览 · 加载完成后可操作", "Preview · Loading interactive app…");
     get("download").hidden = false;
     get("download").removeAttribute("value");
     get("retry").hidden = true;
     try {
+      const start = prioritizePreview(this.image);
       const [factory, wasmBinary, fonts] = await Promise.all([
         import(this.retried ? "./app.js?retry=" + Date.now() : "./app.js"),
-        download(this.catalog.moduleBytes, controller.signal),
-        Promise.all(this.catalog.fonts.map(name => bytes("fonts/" + name, controller.signal)))
+        start.then(() => download(this.catalog.moduleBytes, controller.signal)),
+        start.then(() => Promise.all(this.catalog.fonts.map(name => bytes("fonts/" + name, controller.signal))))
       ]);
       get("progress").textContent = this.t("正在启动 RynUI…", "Starting RynUI…");
       const module = await factory.default({wasmBinary});
@@ -91,6 +129,8 @@ export class Player {
         get("loading").hidden = true;
         if (first) {
           first = false;
+          this.image.removeAttribute("src");
+          this.image.remove();
           this.loadInputFonts(this.host);
         }
         this.canvas.style.visibility = "";
@@ -141,6 +181,8 @@ export class Player {
     this.mounted = false;
     this.retried = true;
     get("loading").hidden = false;
+    this.canvas.setAttribute("aria-busy", "true");
+    this.preview();
     get("retry").hidden = false;
     get("download").hidden = true;
     get("progress").textContent = this.t("示例未能启动。仍可查看源码和文档。", "Couldn’t start the example. Source and docs are still available.");
@@ -152,6 +194,7 @@ export class Player {
     this.canvas.setAttribute("aria-label", this.t(example.title, example.english));
     if (reset) this.active = null;
     if (!this.host) {
+      this.preview();
       if (!this.retried || reset) this.load();
       return;
     }
@@ -171,7 +214,7 @@ export class Player {
   }
 
   sync() {
-    if (!this.host) return;
+    if (!this.host) return this.preview();
     if (document.hidden || !this.visible) {
       this.suspend();
       return;
@@ -238,7 +281,7 @@ export class Player {
   }
 
   resize() {
-    if (!this.mounted || !this.visible) return;
+    if (!this.mounted || !this.visible) return this.preview();
     try {
       const [width, height, scale, layout] = this.size();
       if (layout !== this.layout) {

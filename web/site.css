@@ -122,13 +122,18 @@ kbd { margin-left: auto; line-height: 1.5; font-family: inherit; font-size: 11px
 #editor { position: absolute; left: 0; top: 0; height: 1px; pointer-events: none; width: 1px; font-size: 16px; outline: none; opacity: 0; resize: none; padding: 0; border: none; overflow: hidden; }
 #stage-info { min-height: 34px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px 18px; padding: 5px 16px; background: var(--soft); color: var(--brand); font-size: 13px; }
 #stage-info button { margin-left: auto; min-height: 28px; }
-#loading { display: flex; position: absolute; inset: 0 0 40px; z-index: 1; align-items: center; justify-content: center; flex-direction: column; gap: 18px; color: var(--muted); padding-inline: 24px; text-align: center; background: var(--paper); }
-#stage:has(#loading:not([hidden])) #scroller { min-height: clamp(356px, 67vh, 690px); }
-progress { appearance: none; width: min(100%, 224px); height: 5px; accent-color: var(--solid); border: 0; border-radius: 9px; overflow: hidden; background: var(--faint); }
-progress::-webkit-progress-bar { background: var(--faint); }
-progress::-webkit-progress-value, progress::-moz-progress-bar { background: var(--solid); }
+#loading { display: flex; flex-direction: column; height: clamp(410px, 75vh, 734px); background: var(--bg); }
+.loading-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 16px; background: var(--soft); color: var(--brand); }
+#progress { flex: 0 1 auto; font-size: 13px; font-weight: 500; }
+#preview { flex: 1; width: 100%; min-height: 0; object-fit: contain; pointer-events: none; user-select: none; }
+#stage:has(#loading:not([hidden])) #scroller { position: absolute; inset: 0; visibility: hidden; }
+#stage:has(#loading:not([hidden])) #keys { display: none; }
+progress { appearance: none; flex: 1; min-width: 48px; height: 5px; accent-color: var(--solid); border: 0; border-radius: 9px; overflow: hidden; background: var(--paper); }
+progress::-webkit-progress-bar { background: var(--paper); }
+progress::-webkit-progress-value { background: var(--solid); }
+progress::-moz-progress-bar { background: var(--solid); }
 .primary-button, .primary-button:hover { border-radius: 7px; height: 34px; background: var(--solid); color: white; padding-inline: 14px; }
-.footnote { justify-content: space-between; padding: 0 18px; min-height: 40px; gap: 10px 18px; font-size: 12px; color: var(--muted); background: var(--paper); border-top: 1px solid var(--line); }
+.footnote { justify-content: space-between; padding: 8px 18px; min-height: 40px; gap: 10px 18px; font-size: 12px; color: var(--muted); background: var(--paper); border-top: 1px solid var(--line); }
 .footnote span { display: inline-flex; gap: 7px; align-items: center; }
 .footnote svg { width: 16px; height: 16px; }
 #inspector { display: flex; flex-direction: column; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; align-self: stretch; contain: size; overflow: hidden; }

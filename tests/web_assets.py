@@ -86,6 +86,16 @@ def check(site: Path, revision: str) -> None:
             ["orders", "board", "onboarding", "devices", "monitor", "counter"], "Missing example or wrong landing")
     markers = 0
     for app in catalog["apps"]:
+        frames = set()
+        for layout in ("wide", "compact"):
+            for theme in ("light", "dark"):
+                path = f"preview/{app['id']}-{layout}-{theme}.png"
+                frame = (assets / path).read_bytes()
+                require(frame.startswith(b"\x89PNG\r\n\x1a\n") and frame.endswith(bytes.fromhex("49454e44ae426082")),
+                        f"Invalid first frame {path}")
+                frames.add(frame)
+                required.add(path)
+        require(len(frames) == 4, f"Missing layout or theme variant for {app['id']}")
         for path in app["files"]:
             name = "source/" + Path(path).name + ".txt"
             required.add(name)

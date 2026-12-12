@@ -57,16 +57,18 @@
           <div id="stage-info" hidden></div>
           <div id="scroller" tabindex="-1">
             <div class="frame">
-              <canvas id="canvas" tabindex="0" aria-describedby="keys"></canvas>
+              <canvas id="canvas" tabindex="0" aria-busy="true" aria-describedby="keys"></canvas>
               <textarea id="editor" tabindex="-1" aria-label="RynUI 输入" autocapitalize="off"
                         autocomplete="off" spellcheck="false"></textarea>
             </div>
           </div>
           <div id="loading" role="status" aria-live="polite">
-            <img src="@assets@/logo.svg" width="42" height="42" alt="">
-            <span id="progress">正在加载示例…</span>
-            <progress id="download" max="100"></progress>
-            <button class="primary-button" id="retry" hidden data-en="Try again">重新加载</button>
+            <div class="loading-status">
+              <img src="@assets@/logo.svg" width="20" height="20" alt="">
+              <span id="progress">正在加载示例…</span>
+              <progress id="download" max="100"></progress>
+              <button class="primary-button" id="retry" hidden data-en="Try again">重新加载</button>
+            </div>
           </div>
           <div class="footnote">
             <span id="backend" data-icon="chip">C++20 · WebAssembly · Canvas 2D</span>

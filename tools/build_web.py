@@ -197,6 +197,8 @@ def assemble(destination: Path, revision: str) -> None:
     index = dict(apps=apps, documents=entries, revision=revision, version=settings["CMAKE_PROJECT_VERSION"],
                  fonts=fonts, inputFonts=supplements, repository=REPO, moduleBytes=len(compressed))
     write_json(assets / "catalog.json", index)
+    subprocess.run([os.environ["EMSDK_NODE"], ROOT / "tools/web_showcase/first_frames.mjs", release, assets],
+                   check=True)
     (destination / "index.html").write_text(
         read(WEB / "index.html").replace("@assets@", f"./assets/{revision}").replace("@version@", index["version"]),
         encoding="utf-8")

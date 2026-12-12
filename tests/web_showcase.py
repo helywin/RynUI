@@ -158,6 +158,51 @@ class Showcase:
         self.page.close()
 
 
+def first_frame(s):
+    # Hold the real download to expose the cold path even on a local connection.
+    p = s.page
+    downloads = []
+    p.route("**/app.wasm.gz", lambda route: downloads.append(route), times=1)
+    s.start()
+
+    def preview(name):
+        p.wait_for_function("""name => {
+            const img = document.querySelector("#preview");
+            return img?.src.endsWith("/preview/" + name + ".png") && !img.hidden && img.complete && img.naturalWidth;
+        }""", arg=name)
+        assert not s.canvas.is_visible() and s.canvas.get_attribute("aria-busy") == "true"
+        assert p.locator("#download").is_visible() and p.evaluate("framesPresented") == 0
+
+    preview("orders-wide-light")
+    p.locator(".part.open .sample").wait_for()
+    s.capture("loading")
+    p.locator('#apps a[href="#board"]').click()
+    preview("board-wide-light")
+    p.locator("#theme").click()
+    p.set_viewport_size({"width": 390, "height": 844})
+    preview("board-compact-dark")
+    s.capture("loading-phone")
+    p.locator("#choose-app").select_option("orders")
+    p.locator("#theme").click()
+    p.set_viewport_size({"width": 1440, "height": 1024})
+    preview("orders-wide-light")
+    # Compare the same title region without relying on a captured pixel fixture.
+    crop = """image => {
+        const sample = document.createElement("canvas");
+        sample.width = 216;
+        sample.height = 72;
+        sample.getContext("2d").drawImage(image, 0, 0);
+        return sample.toDataURL();
+    }"""
+    title = p.locator("#preview").evaluate(crop)
+    assert len(downloads) == 1
+    downloads[0].continue_()
+    s.ready("orders")
+    assert s.canvas.evaluate(crop) == title, "Preview disagrees with the compiled application"
+    assert not p.locator("#loading").is_visible() and not p.locator("#preview").count()
+    print("First frame, route, theme and size before interactive startup passed", flush=True)
+
+
 def orders(s):
     s.ready("orders")
     s.capture("orders")
@@ -529,7 +574,8 @@ def recovery(s):
     p = s.page
     p.locator("#article .prose h1").wait_for()
     assert p.locator("html").get_attribute("lang") == "en" and not p.locator("#examples").is_visible()
-    assert not any(url.endswith((".wasm.gz", ".ttf", ".otf", "/app.js")) for url in s.requests)
+    assert not any("/preview/" in url or url.endswith((".wasm.gz", ".ttf", ".otf", "/app.js")) for url in s.requests)
+    p.route("**/preview/*.png", lambda route: route.abort())
     p.route("**/app.wasm.gz", lambda route: route.abort(), times=1)
     pending = []
 
@@ -592,7 +638,7 @@ def recovery(s):
 
 def run(browser, url, revision, output):
     for options, checks in [
-        ({}, [lambda s: s.start(), orders, board, onboarding, devices, monitor, counter, inspector, density]),
+        ({}, [first_frame, orders, board, onboarding, devices, monitor, counter, inspector, density]),
         ({"width": 390, "scale": 2, "touch": True}, [mobile]),
         ({}, [recovery]),
     ]:

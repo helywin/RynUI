@@ -10,23 +10,11 @@ function modifiers(event) {
   return Number(event.shiftKey) | (event.ctrlKey << 1) | (event.altKey << 2) | (event.metaKey << 3);
 }
 
-export class BrowserHost {
-  constructor(module, canvas, editor, onError) {
+// Font installation and UTF-8 ownership are shared with the build-time first frame.
+export class ModuleHost {
+  constructor(module) {
     this.module = module;
-    this.canvas = canvas;
-    this.editor = editor;
-    this.context = canvas.getContext("2d", { alpha: false });
-    if (!this.context) throw new Error("Canvas 2D unavailable");
-    this.failed = false;
-    this.onError = onError;
-    this.events = new AbortController();
-    this.editing = false;
-    this.generation = 0;
-    this.raf = 0;
-    this.timer = 0;
-    this.composing = false;
     this.module.rynHost = this;
-    this.bindEvents();
   }
 
   installFonts(fonts) {
@@ -56,6 +44,25 @@ export class BrowserHost {
     } finally {
       this.module._free(ptr);
     }
+  }
+}
+
+export class BrowserHost extends ModuleHost {
+  constructor(module, canvas, editor, onError) {
+    super(module);
+    this.canvas = canvas;
+    this.editor = editor;
+    this.context = canvas.getContext("2d", { alpha: false });
+    if (!this.context) throw new Error("Canvas 2D unavailable");
+    this.failed = false;
+    this.onError = onError;
+    this.events = new AbortController();
+    this.editing = false;
+    this.generation = 0;
+    this.raf = 0;
+    this.timer = 0;
+    this.composing = false;
+    this.bindEvents();
   }
 
   fail(error) {
