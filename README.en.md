@@ -1,61 +1,26 @@
 # RynUI
 
-[简体中文](README.md) · English · [Desktop guide](docs/desktop.md) · [Examples](examples)
+[简体中文](README.md) · English · **[Try the live apps](https://helywin.github.io/RynUI/?lang=en)** · [Component docs](https://helywin.github.io/RynUI/?lang=en#docs/table) · [Web guide](https://helywin.github.io/RynUI/?lang=en#docs/web)
 
-RynUI is a C++20 framework for native desktop apps such as monitoring dashboards and data management tools. You declare components in C++ and bind text, values and control states to your data. When the data changes, RynUI updates just the parts of the UI that depend on it.
+RynUI is a C++20 UI framework with components and themes based on **Ant Design 6.6.5**. Declare the interface in C++ and bind text, values and control states to your data. RynUI updates only the parts of the interface that depend on a change.
 
-Components and themes follow **Ant Design 6.6.5**. RynUI draws directly to a native window using system fonts and the GPU, with no embedded browser.
+## Ship an order in your browser
 
-**0.1.0** lets you build a single-window app in your own C++ project. Windows x64 uses Direct3D 12. A Vulkan preview is available for Linux x64.
+Open [Orders](https://helywin.github.io/RynUI/?lang=en), choose 详情 (Details) on the first row, then 确认发货 (Ship). Watch the order status and totals change together. Add an order, search by customer, or open the [C++ source](https://helywin.github.io/RynUI/?lang=en#orders/code) alongside the app to see how the table and form work.
 
-## Try the four examples
+| Example | Try it |
+| --- | --- |
+| [Kanban](https://helywin.github.io/RynUI/?lang=en#board) | Filter by team member, finish a task and reopen it. |
+| [Team setup](https://helywin.github.io/RynUI/?lang=en#onboarding) | Check required fields, choose a plan, then go back and change the seat count to update the estimate. |
+| [Devices](https://helywin.github.io/RynUI/?lang=en#devices) | Search for `DV-00`, filter by status and edit or add a device. |
+| [Monitor](https://helywin.github.io/RynUI/?lang=en#monitor) | Pause simulated readings, scroll through the log and resume. |
+| [Counter](https://helywin.github.io/RynUI/?lang=en#counter) | See how one `Signal` controls both a number and a button state. |
 
-| Example | What to try | Program |
-| --- | --- | --- |
-| [Device manager](examples/desktop/devices_page.cpp) | Search for `DV-00`, filter by status, then edit a record. Clear the device name and save to see the validation message. Changes last until you close the app. | `rynui_device_manager` |
-| [Device monitor](examples/desktop/monitor_page.cpp) | Watch CPU and memory usage update once a second. Pause to inspect the last 60 log entries. CPU temperature appears when a supported sensor is available. | `rynui_device_monitor` |
-| [Component Gallery](examples/token_gallery) | Switch themes, languages and layout direction. Try a component and expand its C++ source. | `rynui_token_gallery` |
-| [Counter](examples/desktop_app/main.cpp) | See how a standalone project opens a window, handles a click and updates a number. | `desk` |
-
-If you have a [desktop package](docs/desktop-package.md), extract it first. Both device apps accept `--dark` and `--compact`, separately or together.
-
-- **Windows** — Open the executable in the extracted `bin` directory, such as `bin/rynui_device_manager.exe`.
-- **Linux** — Keep the `bin` and `lib` directories together and run the launcher from the package root, for example `./rynui_device_manager --dark --compact`.
-
-## Build from source
-
-Install Git, CMake 3.25+, Ninja, Python 3.10+ and a C++20 compiler. The first configure step downloads and verifies the pinned dependencies. The device examples use Chinese labels, so install a system font with Chinese glyphs.
-
-```bash
-git clone https://github.com/helywin/RynUI.git
-cd RynUI
-```
-
-These commands build just the device manager. To try the monitor or Gallery, replace `rynui_device_manager` in both the build and launch commands with the program name from the table. The counter has its own project.
-
-### Windows x64
-
-Use MSVC in an x64 Developer PowerShell for Visual Studio.
-
-```powershell
-cmake --preset windows-msvc
-cmake --build --preset windows-msvc-release --target rynui_device_manager
-./out/build/windows-msvc/examples/Release/rynui_device_manager.exe
-```
-
-### Linux x64
-
-Use GCC and install the Fontconfig, Wayland and other development packages listed in the [build guide](docs/development/building.md). Running the examples requires a graphical desktop and a Vulkan driver.
-
-```bash
-cmake --preset linux-gcc
-cmake --build --preset linux-gcc-release --target rynui_device_manager
-./out/build/linux-gcc/examples/Release/rynui_device_manager
-```
+The examples run locally as C++ compiled to WebAssembly. Refresh to reset the data. The monitor uses simulated readings and never accesses device sensors. The site navigation and hints are available in English. The apps and most guides are in Simplified Chinese. See [how to build and embed an app](docs/web.md#从源码构建).
 
 ## Build a counter
 
-The [standalone project](examples/desktop_app) builds `desk` without the Gallery or test suite. Follow the [desktop guide](docs/desktop.md) to run it as supplied, or replace `main.cpp` in your copy with this complete program.
+Native desktop apps draw with system fonts and the GPU. This program centers a number and a button in a resizable window. See the [standalone project](examples/desktop_app) and [desktop guide](docs/desktop.md) for build instructions.
 
 ```cpp
 #include <ryn/rynui.hpp>
@@ -92,7 +57,7 @@ For an example with background work, see the device monitor. A [worker](examples
 
 ## Components and themes
 
-Themes and [design tokens](docs/design-tokens.md) control how components look. `LayoutStyle` controls how they fit into a layout. Switch between default, dark and compact themes in the Gallery. RynUI includes Simplified Chinese and US English [locale packs](docs/i18n.md) and supports [bidirectional text](docs/bidirectional-text.md).
+Themes and [design tokens](docs/design-tokens.md) control how components look. `LayoutStyle` controls how they fit into a layout. Try light and dark themes in the [live apps](https://helywin.github.io/RynUI/?lang=en). RynUI includes Simplified Chinese and US English [locale packs](docs/i18n.md) and supports [bidirectional text](docs/bidirectional-text.md).
 
 The [component catalog](gallery/ant-design/6.6.5/support-overlay.json) covers 73 entries in seven categories. **65 are implemented** for native desktop use. The following **six have partial support**. Each guide describes what works.
 
@@ -117,12 +82,13 @@ Of the two remaining entries, [List](docs/list-migration.md) is deprecated in fa
 
 ## Platform support
 
-| Platform | What we tested for 0.1.0 |
+| Platform | Scope and verification |
 | --- | --- |
-| [Windows x64](openspec/changes/110-20261212-deliver-first-desktop-release/evidence/windows.md) | Windows 11, MSVC, NVIDIA RTX 5080 and D3D12. Tests covered window interaction, both device workflows and launching all four programs after extraction. |
-| [Linux x64 preview](openspec/changes/110-20261212-deliver-first-desktop-release/evidence/linux.md) | Ubuntu 24.04 on WSL2, GCC, Wayland and software Vulkan via llvmpipe. All four programs launched after extraction. Hardware GPU testing on Linux is still pending. |
+| [Web preview](docs/web.md) | WebAssembly and Canvas 2D with bundled font subsets. See [browser limitations](docs/web.md#渲染与限制). |
+| [Windows x64](openspec/changes/110-20261212-deliver-first-desktop-release/evidence/windows.md) | Windows 11, MSVC, NVIDIA RTX 5080 and D3D12. Tests covered window interaction and both device workflows. |
+| [Linux x64 preview](openspec/changes/110-20261212-deliver-first-desktop-release/evidence/linux.md) | Ubuntu 24.04 on WSL2, GCC, Wayland and software Vulkan via llvmpipe. Hardware GPU testing on Linux is still pending. |
 
-RynUI integrates from source and supports one top-level window at a time. The binary interface may change. Testing is incomplete for mixed-DPI monitors, system input methods and platform accessibility services. Component coverage tracks native behavior. Glyph shapes and antialiasing vary by system.
+The native 0.1.0 release integrates from source and supports one top-level window at a time. The binary interface may change. Testing is incomplete for mixed-DPI monitors, system input methods and platform accessibility services. Component coverage tracks native behavior. Glyph shapes and antialiasing vary by system.
 
 ## Further reading
 

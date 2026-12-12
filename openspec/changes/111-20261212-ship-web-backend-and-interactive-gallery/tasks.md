@@ -30,5 +30,5 @@
 
 ## 6. Web · 发布与一致性
 
-- [ ] 6.1 更新双语 README 与 Web 指南，运行格式、OpenSpec doctor、全量严格校验和 git diff --check，检查仓库没有运行产物。
+- [x] 6.1 更新双语 README 与 Web 指南，运行格式、OpenSpec doctor、全量严格校验和 git diff --check，检查仓库没有运行产物。
 - [ ] 6.2 部署项目 Pages 并从公开子路径验证已发布版本、应用交互、组件说明、源码和文档，留下精简验收摘要。

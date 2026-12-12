@@ -1,61 +1,26 @@
 # RynUI
 
-简体中文 · [English](README.en.md) · [桌面接入指南](docs/desktop.md) · [示例源码](examples)
+简体中文 · [English](README.en.md) · **[在线体验](https://helywin.github.io/RynUI/)** · [组件文档](https://helywin.github.io/RynUI/#docs/table) · [Web 接入指南](https://helywin.github.io/RynUI/#docs/web)
 
-RynUI 是一个用 C++20 编写的原生桌面 UI 框架，适合做监控面板、数据管理工具等桌面应用。你可以用 C++ 声明组件，把文字、数值和控件状态绑定到数据。数据变化时，框架只更新受影响的部分。
+RynUI 是一个 C++20 UI 框架，组件和主题以 **Ant Design 6.6.5** 为设计基线。用 C++ 声明界面，把文字、数值和控件状态绑定到数据。数据变化时，框架只更新受影响的部分。
 
-组件和主题以 **Ant Design 6.6.5** 为设计基线。RynUI 使用系统字体和 GPU 绘制界面，无需内嵌浏览器。
+## 在浏览器里试一笔订单
 
-**0.1.0** 支持从独立 C++ 工程启动单窗口应用。Windows x64 使用 Direct3D 12，Linux x64 提供 Vulkan 预览版。
+打开[订单管理](https://helywin.github.io/RynUI/)，点第一笔订单的「详情」，再点「确认发货」。订单状态和上方的统计会一起更新。你可以新建一笔订单、按客户筛选，或打开旁边的[源码](https://helywin.github.io/RynUI/#orders/code)，看看表格和表单怎么写。
 
-## 先试试这四个示例
+| 示例 | 可以试什么 |
+| --- | --- |
+| [项目看板](https://helywin.github.io/RynUI/#board) | 按成员筛选，把任务从待办移到完成，再重新打开。 |
+| [团队向导](https://helywin.github.io/RynUI/#onboarding) | 试试必填校验，选好方案后返回修改人数，核对费用。 |
+| [设备管理](https://helywin.github.io/RynUI/#devices) | 搜索「车间」，按状态筛选，编辑或添加一条记录。 |
+| [设备监控](https://helywin.github.io/RynUI/#monitor) | 暂停模拟采样，翻看最近的记录，再恢复更新。 |
+| [计数器](https://helywin.github.io/RynUI/#counter) | 用一个 `Signal` 控制数字和按钮状态。 |
 
-| 示例 | 可以试什么 | 程序名 |
-| --- | --- | --- |
-| [设备管理](examples/desktop/devices_page.cpp) | 搜索「车间」，按状态筛选，再编辑一条记录。清空设备名后点保存，试试表单校验。修改只在本次运行中保留。 | `rynui_device_manager` |
-| [设备监控](examples/desktop/monitor_page.cpp) | 每秒查看本机 CPU 和内存用量，暂停采集后翻看最近 60 条记录。读不到温度时会显示不可用。 | `rynui_device_monitor` |
-| [组件 Gallery](examples/token_gallery) | 切换主题、语言和布局方向，操作组件，展开对应的 C++ 源码。 | `rynui_token_gallery` |
-| [计数器](examples/desktop_app/main.cpp) | 从一个独立工程看窗口怎么创建、按钮怎么响应点击、数字怎么更新。 | `desk` |
-
-如果手头有[运行包](docs/desktop-package.md)，解压后就可以试用。两款设备示例都支持 `--dark` 和 `--compact`，可以同时使用。
-
-- **Windows** 在解压目录的 `bin` 下打开对应的 `.exe`，例如 `bin/rynui_device_manager.exe`。
-- **Linux** 保留 `bin` 和 `lib` 目录，从解压目录运行同名启动脚本，例如 `./rynui_device_manager --dark --compact`。
-
-## 从源码运行
-
-准备好 Git、CMake 3.25+、Ninja、Python 3.10+ 和 C++20 编译器。首次配置会下载并校验锁定的依赖。中文界面需要系统安装中文字体。
-
-```bash
-git clone https://github.com/helywin/RynUI.git
-cd RynUI
-```
-
-下面只构建设备管理。要运行设备监控或 Gallery，把构建目标和启动命令中的 `rynui_device_manager` 一起换成表中对应的程序名。计数器使用单独的工程。
-
-### Windows x64
-
-在 Visual Studio 的 x64 开发者 PowerShell 中使用 MSVC。
-
-```powershell
-cmake --preset windows-msvc
-cmake --build --preset windows-msvc-release --target rynui_device_manager
-./out/build/windows-msvc/examples/Release/rynui_device_manager.exe
-```
-
-### Linux x64
-
-使用 GCC。先按[构建说明](docs/development/building.md)安装 Fontconfig、Wayland 等开发依赖，运行时需要图形桌面和 Vulkan 驱动。
-
-```bash
-cmake --preset linux-gcc
-cmake --build --preset linux-gcc-release --target rynui_device_manager
-./out/build/linux-gcc/examples/Release/rynui_device_manager
-```
+这些示例由 C++ 编译成 WebAssembly，在浏览器本地运行。刷新页面即可还原数据。监控示例使用模拟读数，不会访问你的设备。想把自己的界面放到网页上，可以从[构建和接入示例](docs/web.md#从源码构建)开始。
 
 ## 写一个计数器
 
-[独立工程](examples/desktop_app)可以单独构建 `desk`，无需编译 Gallery 和测试。按[接入指南](docs/desktop.md)运行原版，或用下面的完整程序替换工程副本中的 `main.cpp`。
+原生桌面应用使用系统字体和 GPU 绘制。下面的程序在窗口中央显示一个数字和一个按钮。构建方法见[独立 C++ 工程](examples/desktop_app)和[桌面接入指南](docs/desktop.md)。
 
 ```cpp
 #include <ryn/rynui.hpp>
@@ -92,7 +57,7 @@ int main() {
 
 ## 组件和主题
 
-组件外观由主题和 [Design Token](docs/design-tokens.md) 控制，`LayoutStyle` 负责外部布局。默认、深色和紧凑主题可以在 Gallery 里直接切换。内置简体中文和美式英语语言包，支持[国际化](docs/i18n.md)和[双向文本](docs/bidirectional-text.md)。
+组件外观由主题和 [Design Token](docs/design-tokens.md) 控制，`LayoutStyle` 负责外部布局。可以在[在线示例](https://helywin.github.io/RynUI/)中切换浅色和深色主题。内置简体中文和美式英语语言包，支持[国际化](docs/i18n.md)和[双向文本](docs/bidirectional-text.md)。
 
 [组件目录](gallery/ant-design/6.6.5/support-overlay.json)共七类 73 项。按原生桌面功能统计，**65 项已实现**，以下 **6 项部分支持**，具体范围见各自文档。
 
@@ -117,12 +82,13 @@ int main() {
 
 ## 平台支持
 
-| 平台 | 0.1.0 已验证范围 |
+| 平台 | 支持范围和验证环境 |
 | --- | --- |
-| [Windows x64](openspec/changes/110-20261212-deliver-first-desktop-release/evidence/windows.md) | Windows 11、MSVC、NVIDIA RTX 5080、D3D12。验证了窗口交互、两个设备示例和四个程序解压后的启动。 |
-| [Linux x64 预览](openspec/changes/110-20261212-deliver-first-desktop-release/evidence/linux.md) | Ubuntu 24.04（WSL2）、GCC、Wayland、llvmpipe 软件 Vulkan。四个程序均通过解压启动检查，尚未验证 Linux 硬件 GPU。 |
+| [Web 预览](docs/web.md) | WebAssembly 与 Canvas 2D，使用随站点加载的字体子集。详见[浏览器限制](docs/web.md#渲染与限制)。 |
+| [Windows x64](openspec/changes/110-20261212-deliver-first-desktop-release/evidence/windows.md) | Windows 11、MSVC、NVIDIA RTX 5080、D3D12。验证了窗口交互和两个设备示例。 |
+| [Linux x64 预览](openspec/changes/110-20261212-deliver-first-desktop-release/evidence/linux.md) | Ubuntu 24.04（WSL2）、GCC、Wayland、llvmpipe 软件 Vulkan。尚未验证 Linux 硬件 GPU。 |
 
-首版通过源码接入，一次运行一个顶层窗口，二进制接口仍可能变化。跨物理显示器缩放、系统输入法和平台无障碍服务尚未全面验证。组件覆盖按原生功能统计，字体轮廓和抗锯齿会随系统变化。
+桌面版 0.1.0 通过源码接入，一次运行一个顶层窗口，二进制接口仍可能变化。跨物理显示器缩放、系统输入法和平台无障碍服务尚未全面验证。组件覆盖按原生功能统计，字体轮廓和抗锯齿会随系统变化。
 
 ## 更多资料
 
