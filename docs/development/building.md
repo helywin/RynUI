@@ -134,7 +134,8 @@ ctest --preset linux-clang-debug
 | `rynui_renderer_common` | 场景事务、共同 GPU resources / draw 合同 | `rynui_graphics`、`rynui_text_scene` |
 | `rynui_renderer_recording` | 拥有上传数据、范围/顺序/代际测试 | `rynui_renderer_common` |
 | `rynui_renderer_sdl` | GPU binding、pipelines、uploads 与 present | 共同 renderer、SDL 宿主与 `SDL3::SDL3` 等内部 targets |
-| `rynui` / `RynUI::RynUI` | 公开 facade | `rynui_graphics` |
+| `rynui` / `RynUI::RynUI` | 公开组件与平台无关 API | 组件、图形、响应式、字符串与主题 |
+| `rynui_desktop` / `RynUI::Desktop` | [可选的单窗口宿主](../desktop.md) | 公开组件、系统字体、SDL renderer 与 SDL3 |
 
 CMake 在 configure 阶段核对这些直接依赖，并扫描 `include/ryn/`，阻止公开 API 提前出现通用 `Modifier` 类型。公开 API smoke test 只依赖当前 facade；平台与 renderer 测试分别链接最小内部 target。示例应用会检查自身没有链接仅供构建使用的 `SDL3_shadercross` library。
 

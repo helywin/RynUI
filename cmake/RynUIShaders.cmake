@@ -115,6 +115,39 @@ function(rynui_add_shader_targets shadercross_command shadercross_dependency)
     set(RYNUI_BUILTIN_SHADER_FILENAMES "${shader_filenames}" CACHE INTERNAL "RynUI built-in shader files")
 endfunction()
 
+# Public entry for the final executable. Resource compilation belongs to its directory.
+function(rynui_target_desktop target)
+    if(NOT TARGET RynUI::Desktop)
+        message(FATAL_ERROR "Desktop applications require the SDL and SDL_GPU backends")
+    endif()
+    if(WIN32 AND NOT CMAKE_RC_COMPILER_LOADED)
+        message(FATAL_ERROR "Call enable_language(RC) in the application project before adding RynUI")
+    endif()
+    target_link_libraries("${target}" PRIVATE RynUI::Desktop)
+    if(MSVC)
+        target_compile_options("${target}" PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
+    endif()
+    rynui_embed_target_shaders("${target}")
+endfunction()
+
+# Keep build-tree paths out of the runtime package. Installing is opt-in for consumers.
+function(rynui_install_desktop)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET RynUI::LibDecor)
+        set_target_properties(${ARGN} PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
+        file(REAL_PATH "${RYNUI_LIBDECOR_STAGE_PREFIX}/lib" libdecor_dir)
+        install(DIRECTORY "${libdecor_dir}/" DESTINATION lib COMPONENT RynUIDesktop
+            FILES_MATCHING PATTERN "libdecor-0.so.0*" PATTERN "pkgconfig" EXCLUDE PATTERN "libdecor" EXCLUDE)
+        install(FILES "${RYNUI_LIBDECOR_PLUGIN_DIR}/libdecor-cairo.so"
+            DESTINATION lib/libdecor/plugins-1 COMPONENT RynUIDesktop)
+        set(launcher "${CMAKE_CURRENT_BINARY_DIR}/rynui-desktop-launcher")
+        configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/desktop-launcher.sh.in" "${launcher}" @ONLY NEWLINE_STYLE LF)
+        foreach(target IN LISTS ARGN)
+            install(PROGRAMS "${launcher}" DESTINATION . RENAME "$<TARGET_FILE_NAME:${target}>" COMPONENT RynUIDesktop)
+        endforeach()
+    endif()
+    install(TARGETS ${ARGN} RUNTIME DESTINATION bin COMPONENT RynUIDesktop)
+endfunction()
+
 function(rynui_embed_target_shaders target)
     if(NOT TARGET "${target}")
         message(FATAL_ERROR "Cannot embed shaders for unknown target: ${target}")
@@ -153,6 +186,9 @@ function(rynui_embed_target_shaders target)
             VERBATIM
         )
         set_source_files_properties("${resource_stamp}" PROPERTIES HEADER_FILE_ONLY TRUE)
+        # Only the generated translation unit implements the private renderer contract.
+        set_property(SOURCE "${resource_file}" APPEND PROPERTY INCLUDE_DIRECTORIES
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src")
         target_sources("${target}" PRIVATE "${resource_file}" "${resource_stamp}")
     endif()
     add_dependencies("${target}" rynui_shaders)

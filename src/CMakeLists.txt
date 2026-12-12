@@ -494,6 +494,16 @@ target_link_libraries(
         rynui_theme
 )
 
+if(RYNUI_HAS_SDL_GPU)
+    add_library(rynui_desktop STATIC desktop/desktop_host.cpp)
+    add_library(RynUI::Desktop ALIAS rynui_desktop)
+    rynui_configure_cpp_target(rynui_desktop)
+    target_include_directories(rynui_desktop PUBLIC "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>")
+    target_compile_definitions(rynui_desktop INTERFACE RYNUI_HAS_DESKTOP=1)
+    target_link_libraries(rynui_desktop PRIVATE RynUI::RynUI rynui_default_fonts rynui_renderer_sdl SDL3::SDL3)
+    rynui_assert_direct_dependencies(rynui_desktop RynUI::RynUI rynui_default_fonts rynui_renderer_sdl SDL3::SDL3)
+endif()
+
 rynui_assert_direct_dependencies(rynui_string)
 rynui_assert_direct_dependencies(rynui_decimal rynui_string)
 rynui_assert_direct_dependencies(rynui_i18n rynui_string rynui_decimal)

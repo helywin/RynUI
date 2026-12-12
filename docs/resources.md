@@ -7,15 +7,15 @@ Quad、Glyph、RoundedEffect 的 DXIL / SPIR-V；renderer 从 exe 内的只读 b
 
 ## 构建接入
 
-仓库内使用 SDL renderer 的 executable 在链接后调用：
+独立应用使用公开的 `rynui_target_desktop(my_app)`，接入方法见[桌面工程](desktop.md)。直接装配 SDL renderer 的仓库内部示例使用下列接口。
 
 ```cmake
 target_link_libraries(my_example PRIVATE RynUI::RynUI rynui_renderer_sdl)
 rynui_embed_target_shaders(my_example)
 ```
 
-该 helper 仅接入固定的 12 个内置 shader。Windows 使用原生资源编译器，将配置后的标准资源脚本
-直接加入 executable；不把 `.res` 藏进静态库。shader 输入变化会触发资源重编译与最终链接。
+该 helper 接入构建系统列出的内置 shader，包括图像、合成和背景效果。Windows 使用原生资源编译器，将配置后的标准资源脚本
+直接加入 executable。shader 输入变化会触发资源重编译与最终链接。
 其他平台将同一固定集合编译为只读 C++ 数据。资源读取接口属于具体 renderer backend，
 Core 和 renderer/common 不依赖 Windows SDK。
 

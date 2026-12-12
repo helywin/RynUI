@@ -3436,6 +3436,23 @@ if(TARGET shadercross)
 endif()
 
 if(RYNUI_HAS_SDL_GPU)
+    add_executable(rynui_desktop_native_tests desktop_native_tests.cpp)
+    rynui_configure_cpp_target(rynui_desktop_native_tests)
+    rynui_target_desktop(rynui_desktop_native_tests)
+    target_link_libraries(rynui_desktop_native_tests PRIVATE rynui_components rynui_renderer_sdl SDL3::SDL3)
+    if(WIN32)
+        add_test(NAME rynui.desktop_d3d12_hidden COMMAND rynui_desktop_native_tests direct3d12)
+        set_tests_properties(rynui.desktop_d3d12_hidden PROPERTIES
+            ENVIRONMENT "SDL_GPU_DRIVER=direct3d12" LABELS "windows;gpu;hidden" TIMEOUT 90 RUN_SERIAL TRUE)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME rynui.desktop_vulkan_private
+            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/run_background_wayland.py"
+                --timeout 150 --log-dir "${PROJECT_SOURCE_DIR}/out/110-desktop/${RYNUI_CONFIGURE_PRESET}/$<CONFIG>/wayland"
+                -- "$<TARGET_FILE:rynui_desktop_native_tests>" vulkan --present-on-reopen)
+        set_tests_properties(rynui.desktop_vulkan_private PROPERTIES
+            ENVIRONMENT "SDL_GPU_DRIVER=vulkan" LABELS "linux;gpu;private-wayland" TIMEOUT 180 RUN_SERIAL TRUE)
+    endif()
+
     add_executable(rynui_demo_differential_calibration demo_differential_calibration_main.cpp)
     rynui_configure_cpp_target(rynui_demo_differential_calibration)
     target_link_libraries(rynui_demo_differential_calibration PRIVATE

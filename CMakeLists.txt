@@ -45,10 +45,12 @@ rynui_resolve_stb_image()
 rynui_resolve_qrcodegen()
 rynui_resolve_sheenbidi()
 rynui_resolve_pinned_linux_font_raster()
-rynui_resolve_validation_fonts(
-    RYNUI_VALIDATION_LATIN_FONT_FILE
-    RYNUI_VALIDATION_CJK_FONT_FILE
-)
+if(RYNUI_BUILD_EXAMPLES OR BUILD_TESTING)
+    rynui_resolve_validation_fonts(
+        RYNUI_VALIDATION_LATIN_FONT_FILE
+        RYNUI_VALIDATION_CJK_FONT_FILE
+    )
+endif()
 
 add_subdirectory(src)
 

@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+export LIBDECOR_PLUGIN_DIR="$root/lib/libdecor/plugins-1"
+exec "$root/bin/${0##*/}" "$@"

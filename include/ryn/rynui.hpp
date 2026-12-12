@@ -59,6 +59,9 @@
 #include <ryn/radio.hpp>
 #include <ryn/reactive.hpp>
 #include <ryn/ui_dispatcher.hpp>
+#if defined(RYNUI_HAS_DESKTOP)
+#include <ryn/desktop.hpp>
+#endif
 #include <ryn/search.hpp>
 #include <ryn/select.hpp>
 #include <ryn/auto_complete.hpp>
