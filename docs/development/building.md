@@ -21,7 +21,7 @@ Linux 原生 Gallery 还通过 pkg-config 要求 `wayland-client >= 1.18` 的头
 
 ## Web 预设
 
-在 Linux x64 或 WSL2 的 Bash 中激活 Emscripten SDK 5.0.7，确认设置了 `EMSDK`。以下命令只构建浏览器宿主与 Canvas 渲染库。
+在 Linux x64 或 WSL2 的 Bash 中激活 Emscripten SDK 5.0.7，确认设置了 `EMSDK`。以下命令只构建浏览器宿主及其 WebGPU 和 Canvas 渲染依赖。
 
 ```bash
 source /path/to/emsdk/emsdk_env.sh

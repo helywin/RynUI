@@ -92,6 +92,15 @@ void CanvasRenderer::draw_quad(std::uint32_t first, std::uint32_t count) {
             continue;
         }
         const auto box = bounds(target_.crop, left - 1, top - 1, left + w + 1, top + h + 1);
+        // The enclosing mask applies this edge once, including its AA guard.
+        if (owner_) {
+            if (box.x1 > box.x0) {
+                for (int y = box.y0; y < box.y1; ++y) {
+                    fill(&target_.at(box.x0, y), box.x1 - box.x0, ink);
+                }
+            }
+            continue;
+        }
         const auto radius = q.corner_radius * std::min(w, h);
         scan(
             box, left, top, w, h, radius + 1, [&](int x, int y, int n) { fill(&target_.at(x, y), n, ink); },
@@ -119,8 +128,15 @@ void CanvasRenderer::draw_rounded_effect(std::uint32_t first, std::uint32_t coun
         if (clip[2] <= 0 || clip[3] >= 0 || e.material_params[0] <= 0) {
             continue;
         }
+        // Adjacent tiles of the same rounded shape have independent hard
+        // clips. Scissor before scanning so their interiors still use spans.
+        const auto& hard = e.clip_bounds;
         const auto box =
-            bounds(target_.crop, px(clip[0], m), py(clip[1], m), px(clip[0] + clip[2], m), py(clip[1] + clip[3], m));
+            bounds(target_.crop, std::max(px(clip[0], m), hard[0]), std::max(py(clip[1], m), hard[1]),
+                   std::min(px(clip[0] + clip[2], m), hard[2]), std::min(py(clip[1] + clip[3], m), hard[3]));
+        if (box.x1 <= box.x0 || box.y1 <= box.y0) {
+            continue;
+        }
         const auto* link = i < paint.links.size() ? &paint.links[i] : nullptr;
         const auto painted = link && (link->foreground_field != effect_paint_no_field || link->arc_cap != 0);
         const auto edge = [&](int x, int y) {
@@ -142,11 +158,11 @@ void CanvasRenderer::draw_rounded_effect(std::uint32_t first, std::uint32_t coun
             }
         }
         if (!painted && kind == 0 && e.shadow_params[3] == 0 && e.shadow_params[1] == 0 && e.shadow_params[2] == 0 &&
-            e.effect_params[0] == 0 && e.clip_bounds[0] <= r[0] && e.clip_bounds[1] <= r[1] &&
-            e.clip_bounds[2] >= r[0] + r[2] && e.clip_bounds[3] >= r[1] + r[3]) {
+            e.effect_params[0] == 0) {
+            const auto ink = color(e.color, e.material_params[0]);
             scan(
-                box, r[0], r[1], r[2], r[3], radius + 1,
-                [&](int x, int y, int n) { fill(&target_.at(x, y), n, color(e.color, e.material_params[0])); }, edge);
+                box, r[0], r[1], r[2], r[3], radius + 1, [&](int x, int y, int n) { fill(&target_.at(x, y), n, ink); },
+                edge);
             continue;
         }
         for (int y = box.y0; y < box.y1; ++y) {
@@ -171,8 +187,12 @@ runtime::FrameSubmissionResult CanvasRenderer::submit_frame(animation::Animation
 
     struct Reset final {
         CanvasRenderer& canvas;
+        bool submitted{};
 
         ~Reset() {
+            if (!submitted) {
+                canvas.history_.discard();
+            }
             canvas.drawing_ = false;
             canvas.target_ = {};
             canvas.owner_ = nullptr;
@@ -180,13 +200,49 @@ runtime::FrameSubmissionResult CanvasRenderer::submit_frame(animation::Animation
     } reset{*this};
 
     drawing_ = true;
-    output_.assign(std::size_t(m.pixel_width) * m.pixel_height, background_);
-    target_ = {{0, 0, m.pixel_width, m.pixel_height}, output_};
-    if (const auto& frame = attachment().composition()) {
-        composite(*frame);
-    } else {
-        draw_ordered_scene(*attachment().scene(), *this);
+    damage_ = {};
+    const auto prepared = frame_.prepare(attachment(), pool_);
+    if (prepared && present_ && present_(frame_, m, background_, owner_id())) {
+        history_.discard();
+        reset.submitted = true;
+        return Result::submitted;
     }
+    const CompositionCrop entire{0, 0, m.pixel_width, m.pixel_height};
+    const auto size = std::size_t(m.pixel_width) * m.pixel_height;
+    if (!prepared || attachment().composition()) {
+        history_.discard();
+        damage_ = entire;
+        output_.assign(size, background_);
+        target_ = {entire, output_};
+        if (const auto& frame = attachment().composition()) {
+            composite(*frame);
+        } else {
+            draw_ordered_scene(*attachment().scene(), *this);
+        }
+    } else {
+        output_.resize(size);
+        for (const auto region : history_.compare(frame_, m, background_)) {
+            // Keep the full surface pitch. The crop is only the scissor for
+            // replay, so all overlapping primitives retain original draw order.
+            const auto offset = std::size_t(region.y) * m.pixel_width + region.x;
+            target_ = {region, std::span(output_).subspan(offset), m.pixel_width};
+            for (std::uint32_t y = 0; y < region.height; ++y) {
+                std::fill_n(output_.data() + offset + std::size_t(y) * m.pixel_width, region.width, background_);
+            }
+            draw_ordered_scene(*attachment().scene(), *this);
+            if (!damage_.width) {
+                damage_ = region;
+            } else {
+                const auto right = std::max(damage_.x + damage_.width, region.x + region.width);
+                const auto bottom = std::max(damage_.y + damage_.height, region.y + region.height);
+                damage_.x = std::min(damage_.x, region.x);
+                damage_.y = std::min(damage_.y, region.y);
+                damage_.width = right - damage_.x;
+                damage_.height = bottom - damage_.y;
+            }
+        }
+    }
+    reset.submitted = true;
     return Result::submitted;
 }
 

@@ -49,6 +49,53 @@ def serve(site):
 # Count actual presentations and inspect small regions independently of the C++ model.
 PROBE = """
 window.framesPresented = 0;
+window.gpuFrames = 0;
+window.gpuUploads = 0;
+// The browser expires a swap texture at the end of a frame. Sample the
+// canvas in the submitting task, without enabling readback in production.
+if (window.GPUCanvasContext && window.GPUQueue && window.GPUAdapter) {
+    const request = GPUAdapter.prototype.requestDevice;
+    GPUAdapter.prototype.requestDevice = async function(...args) {
+        window.testDevice = await request.apply(this, args);
+        return window.testDevice;
+    };
+    const acquire = GPUCanvasContext.prototype.getCurrentTexture;
+    let surface;
+    GPUCanvasContext.prototype.getCurrentTexture = function() {
+        const texture = acquire.call(this);
+        if (this.canvas.id === 'canvas') surface = {canvas: this.canvas, texture};
+        return texture;
+    };
+    const copy = window.gpuPixels = document.createElement('canvas');
+    const context = copy.getContext('2d', {willReadFrequently: true});
+    const capture = () => {
+        const {canvas} = surface;
+        if (copy.width !== canvas.width) copy.width = canvas.width;
+        if (copy.height !== canvas.height) copy.height = canvas.height;
+        context.drawImage(canvas, 0, 0);
+        surface = null;
+        ++window.framesPresented;
+    };
+    const draw = GPUQueue.prototype.submit;
+    GPUQueue.prototype.submit = function(...args) {
+        const result = draw.apply(this, args);
+        if (surface) {
+            ++window.gpuFrames;
+            capture();
+        }
+        return result;
+    };
+    const upload = GPUQueue.prototype.writeTexture;
+    GPUQueue.prototype.writeTexture = function(...args) {
+        const result = upload.apply(this, args);
+        if (surface && args[0].texture === surface.texture) {
+            ++window.gpuUploads;
+            capture();
+        }
+        return result;
+    };
+}
+window.framePixels = canvas => canvas.dataset.renderer?.startsWith('WebGPU') ? window.gpuPixels : canvas;
 const submit = CanvasRenderingContext2D.prototype.putImageData;
 CanvasRenderingContext2D.prototype.putImageData = function(...args) {
     const result = submit.apply(this, args);
@@ -58,7 +105,7 @@ CanvasRenderingContext2D.prototype.putImageData = function(...args) {
 window.region = ([x, y, w, h]) => {
     const canvas = document.querySelector('#canvas');
     const sx = canvas.width / canvas.clientWidth, sy = canvas.height / canvas.clientHeight;
-    const rgba = canvas.getContext('2d').getImageData(x*sx,y*sy,w*sx,h*sy).data;
+    const rgba = framePixels(canvas).getContext('2d').getImageData(x*sx,y*sy,w*sx,h*sy).data;
     let hash = 0, ink = 0, blue = 0, red = 0, green = 0;
     for (let i = 0; i < rgba.length; i += 4) {
         const r = rgba[i], g = rgba[i+1], b = rgba[i+2];
@@ -74,16 +121,18 @@ window.region = ([x, y, w, h]) => {
 
 
 class Showcase:
-    def __init__(self, browser, url, revision, output, *, width=1440, scale=1, touch=False):
+    def __init__(self, browser, url, revision, output, *, width=1440, scale=1, touch=False,
+                 require_webgpu=False, probe=PROBE):
         self.url = url
         self.output = output
         self.revision = revision
+        self.require_webgpu = require_webgpu
         self.errors = []
         self.requests = []
         self.page = page = browser.new_page(viewport={"width": width, "height": 1024}, device_scale_factor=scale,
                                             locale="zh-CN", reduced_motion="reduce", has_touch=touch)
         page.set_default_timeout(45000 if url.startswith("https://") else 15000)
-        page.add_init_script(PROBE)
+        page.add_init_script(probe)
         page.on("pageerror", lambda error: self.errors.append(str(error)))
         page.on("response", lambda response: self.errors.append(f"{response.status}: {response.url}")
                 if response.status >= 400 else None)
@@ -105,6 +154,9 @@ class Showcase:
         self.wait(150)
         assert not self.errors, self.errors
         assert self.page.evaluate("window.framesPresented") > 0
+        if self.require_webgpu:
+            assert self.canvas.get_attribute("data-renderer") == "WebGPU", name
+            assert self.page.evaluate("window.gpuFrames") > 0, "WebGPU did not submit a draw"
         assert self.canvas.evaluate("c => c.width > 0 && c.height > 0")
         self.layout()
 
@@ -191,16 +243,43 @@ def first_frame(s):
         const sample = document.createElement("canvas");
         sample.width = 216;
         sample.height = 72;
-        sample.getContext("2d").drawImage(image, 0, 0);
-        return sample.toDataURL();
+        const context = sample.getContext("2d");
+        context.drawImage(framePixels(image), 0, 0);
+        const data = context.getImageData(0, 0, sample.width, sample.height).data;
+        if (image.id === "preview") {
+            window.titlePixels = data;
+            return;
+        }
+        // Allow minor differences in texture filtering and UNORM rounding.
+        return data.reduce((n, v, i) => n + (Math.abs(v - titlePixels[i]) > 4), 0) / data.length;
     }"""
-    title = p.locator("#preview").evaluate(crop)
+    p.locator("#preview").evaluate(crop)
     assert len(downloads) == 1
     downloads[0].continue_()
     s.ready("orders")
-    assert s.canvas.evaluate(crop) == title, "Preview disagrees with the compiled application"
+    difference = s.canvas.evaluate(crop)
+    assert difference < 0.01, f"Preview disagrees with the compiled application ({difference:.2%})"
     assert not p.locator("#loading").is_visible() and not p.locator("#preview").count()
     print("First frame, route, theme and size before interactive startup passed", flush=True)
+
+
+def hover(s):
+    def rows():
+        return [s.region(253, y, 60, 9) for y in (335, 382, 428)]
+
+    p = s.page
+    p.mouse.move(10, 5)
+    s.wait(180)
+    initial = rows()
+    for index in (0, 1, 2, 0):
+        p.mouse.move(*s.point(230, 338 + index * 46))
+        s.wait(180)
+        current = rows()
+        assert [i for i in range(3) if current[i] != initial[i]] == [index], (initial, current)
+    p.mouse.move(10, 5)
+    s.wait(180)
+    assert rows() == initial, "Hover background persisted after pointerleave"
+    print("Row backgrounds follow the pointer and clear on exit", flush=True)
 
 
 def orders(s):
@@ -574,7 +653,8 @@ def recovery(s):
     p = s.page
     p.locator("#article .prose h1").wait_for()
     assert p.locator("html").get_attribute("lang") == "en" and not p.locator("#examples").is_visible()
-    assert not any("/preview/" in url or url.endswith((".wasm.gz", ".ttf", ".otf", "/app.js")) for url in s.requests)
+    assert not any("/preview/" in url or url.endswith((".wasm.gz", ".ttf", ".otf", "/app.js", "/webgpu.js", ".wgsl"))
+                   for url in s.requests)
     p.route("**/preview/*.png", lambda route: route.abort())
     p.route("**/app.wasm.gz", lambda route: route.abort(), times=1)
     pending = []
@@ -617,7 +697,8 @@ def recovery(s):
     unresolved = s.region(404, 230, 26, 19)
     for request in held:
         request.continue_()
-    p.locator("#backend").wait_for(timeout=125000)
+    p.locator("#font-progress").wait_for(state="hidden", timeout=125000)
+    assert not p.locator("#retry-fonts").is_visible()
     s.wait(250)
     assert p.evaluate("document.activeElement.id") == "editor"
     assert s.region(404, 230, 26, 19) != unresolved
@@ -636,13 +717,66 @@ def recovery(s):
     print("Docs-only route, English UI, failed downloads and late fonts during editing passed", flush=True)
 
 
-def run(browser, url, revision, output):
-    for options, checks in [
-        ({}, [first_frame, orders, board, onboarding, devices, monitor, counter, inspector, density]),
+def device_loss(s):
+    p = s.page
+    s.open("orders")
+    p.locator("#reset").click()
+    s.wait(300)
+    s.click(880, 340)
+    s.key("Enter")
+    s.wait(300)
+    s.click(487, 240)
+    s.insert("so-1048")
+    assert s.region(52, 326, 92, 27, "ink") > 10 and s.region(52, 372, 92, 27, "ink") == 0
+    draws = p.evaluate("gpuFrames")
+    p.evaluate("testDevice.destroy()")
+    p.locator('canvas[data-renderer="Canvas 2D"][aria-busy="false"]').wait_for()
+    assert p.evaluate("document.activeElement.id") == "editor"
+    assert s.region(52, 326, 92, 27, "ink") > 10 and s.region(52, 372, 92, 27, "ink") == 0
+    s.key("Control+a")
+    s.insert("so-1042")
+    assert s.region(52, 326, 92, 27, "ink") > 10 and s.region(52, 372, 92, 27, "ink") == 0
+    s.key("Control+a")
+    s.key("Backspace")
+    s.wait(260)
+    pending = s.region(474, 123, 42, 36)
+    s.capture("device-lost")
+    p.locator("#reset").click()
+    s.wait(350)
+    assert s.region(474, 123, 42, 36) != pending, "Shipment was lost during renderer switch"
+    assert p.evaluate("gpuFrames") == draws and sum(u.endswith("/app.wasm.gz") for u in s.requests) == 1
+    hover(s)
+    print("Device loss preserves the order, active edit and event handling without reloading Wasm", flush=True)
+
+
+def unavailable(s):
+    s.page.add_init_script("""GPU.prototype.requestAdapter = async () => {
+        window.adapterRejected = true;
+        throw new Error("Test adapter rejection");
+    };""")
+    s.start("#counter")
+    s.ready("counter")
+    assert s.page.evaluate("window.adapterRejected && !window.gpuFrames")
+    assert s.canvas.get_attribute("data-renderer") == "Canvas 2D"
+    number = s.region(414, 184, 126, 42)
+    s.click(509, 254)
+    assert s.region(414, 184, 126, 42) != number
+    print("Rejected adapter falls back to an interactive Canvas 2D surface", flush=True)
+
+
+def run(browser, url, revision, output, require_webgpu=False):
+    desktop = [first_frame, hover, orders, board, onboarding, devices, monitor, counter, inspector, density]
+    cases = [
+        ({}, desktop),
         ({"width": 390, "scale": 2, "touch": True}, [mobile]),
         ({}, [recovery]),
-    ]:
-        sample = Showcase(browser, url, revision, output, **options)
+    ]
+    if require_webgpu:
+        desktop.append(device_loss)
+        cases.append(({}, [unavailable]))
+    for options, checks in cases:
+        sample = Showcase(browser, url, revision, output, require_webgpu=require_webgpu and unavailable not in checks,
+                          **options)
         try:
             for check in checks:
                 check(sample)
@@ -661,6 +795,7 @@ def main():
     target.add_argument("--site", type=Path, default=ROOT / "out/web-pages")
     parser.add_argument("--revision", help="Full SHA deployed by the Pages build (defaults to HEAD)")
     parser.add_argument("--executable", help="Optional Chromium binary to use instead of the Playwright installation")
+    parser.add_argument("--require-webgpu", action="store_true", help="Require GPU draws and exercise renderer loss")
     parser.add_argument("--screenshots", type=Path, help="Capture interaction states below out/")
     options = parser.parse_args()
     revision = options.revision or subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -674,7 +809,7 @@ def main():
     with target as url, sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=options.executable)
         try:
-            run(browser, url, revision, options.screenshots)
+            run(browser, url, revision, options.screenshots, options.require_webgpu)
             print(f"Chromium {browser.version} checked {url} at {revision}")
         finally:
             browser.close()

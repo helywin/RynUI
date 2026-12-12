@@ -171,7 +171,7 @@ def notices(assets: Path, settings: dict) -> None:
 
 def assemble(destination: Path, revision: str) -> None:
     settings = cache(BUILD)
-    if (settings.get("RYNUI_PLATFORM_BACKEND") != "BROWSER" or settings.get("RYNUI_RENDER_BACKENDS") != "CANVAS"
+    if (settings.get("RYNUI_PLATFORM_BACKEND") != "BROWSER" or settings.get("RYNUI_RENDER_BACKENDS") != "WEBGPU;CANVAS"
             or settings.get("RYNUI_DEPENDENCY_MODE") != "BUNDLED"):
         raise ValueError("Use the bundled web-emscripten preset for the site")
     assets = destination / "assets" / revision
@@ -186,6 +186,9 @@ def assemble(destination: Path, revision: str) -> None:
     (assets / "app.wasm.gz").write_bytes(compressed)
     shutil.copyfile(release / "rynui_showcase.mjs", assets / "app.js")
     shutil.copyfile(ROOT / "src/platform/browser/host.mjs", assets / "host.js")
+    renderer = ROOT / "src/renderer/webgpu"
+    shutil.copyfile(renderer / "webgpu.mjs", assets / "webgpu.js")
+    shutil.copyfile(renderer / "scene.wgsl", assets / "scene.wgsl")
     shutil.copyfile(WEB / "player.mjs", assets / "player.js")
     for name in ("site.css", "site.js", "logo.svg"):
         shutil.copyfile(WEB / name, assets / name)

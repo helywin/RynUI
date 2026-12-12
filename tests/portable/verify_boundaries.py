@@ -60,7 +60,7 @@ for ninja in options.build.rglob("*.ninja"):
         if line.startswith("build ") and "generated_gallery_demo_build.inc: custom_command " in line:
             continue
         assert not any(name in line for name in ("sdl3", "shadercross", "libdecor", "default_font_chain",
-                                                 "rynui_browser", "emscripten/")), (ninja, line[:250])
+                                                 "rynui_browser", "renderer_webgpu", "emscripten/")), (ninja, line[:250])
 
 with tempfile.TemporaryDirectory(prefix="rynui-boundary-") as temporary:
     root = Path(temporary)
@@ -68,6 +68,8 @@ with tempfile.TemporaryDirectory(prefix="rynui-boundary-") as temporary:
     for index, (settings, expected) in enumerate([
         ('set(RYNUI_PLATFORM_BACKEND HEADLESS)\nset(RYNUI_RENDER_BACKENDS SDL_GPU)', "SDL_GPU requires"),
         ('set(RYNUI_PLATFORM_BACKEND HEADLESS)\nset(RYNUI_RENDER_BACKENDS CANVAS)', "CANVAS requires"),
+        ('set(RYNUI_PLATFORM_BACKEND HEADLESS)\nset(RYNUI_RENDER_BACKENDS WEBGPU)', "WEBGPU requires"),
+        ('set(EMSCRIPTEN ON)\nset(RYNUI_PLATFORM_BACKEND BROWSER)\nset(RYNUI_RENDER_BACKENDS WEBGPU)', "BROWSER requires"),
         ('set(RYNUI_PLATFORM_BACKEND BROWSER)\nset(RYNUI_RENDER_BACKENDS CANVAS)', "BROWSER requires"),
         ('set(EMSCRIPTEN ON)\nset(RYNUI_PLATFORM_BACKEND BROWSER)\nset(RYNUI_RENDER_BACKENDS RECORDING)', "BROWSER requires"),
         ('set(RYNUI_PLATFORM_BACKEND UNKNOWN)', "Unsupported RYNUI_PLATFORM_BACKEND"),
@@ -84,6 +86,7 @@ with tempfile.TemporaryDirectory(prefix="rynui-boundary-") as temporary:
         ("runtime", "emscripten.h"), ("renderer/common", "emscripten/html5.h"),
         ("component", "ryn/browser.hpp"), ("runtime", "../platform/browser/browser_host.hpp"),
         ("component", "renderer/canvas/canvas_renderer.hpp"),
+        ("renderer/common", "renderer/webgpu/present.hpp"),
         ("renderer/common", "renderer/future_backend/device.hpp"),
         ("component", "renderer/common/scene_metrics.hpp"),
         ("graphics", "../renderer/common/scene_packing.hpp"),
@@ -102,6 +105,14 @@ with tempfile.TemporaryDirectory(prefix="rynui-boundary-") as temporary:
         'add_library(core INTERFACE)\nadd_library(middle INTERFACE)\nadd_library(rynui_platform_sdl INTERFACE)\n'
         'target_link_libraries(core INTERFACE "$<$<CONFIG:Debug>:middle>")\ntarget_link_libraries(middle INTERFACE rynui_platform_sdl)\n'
         'rynui_assert_portable_link_closure(core)\n', encoding="utf-8")
+    configure(project, "forbidden dependency")
+    project = root / "webgpu-link"
+    project.mkdir()
+    (project / "CMakeLists.txt").write_text(
+        f'cmake_minimum_required(VERSION 3.25)\nproject(Guard NONE)\ninclude("{module}/RynUIArchitecture.cmake")\n'
+        'add_library(rynui_renderer_common INTERFACE)\nadd_library(rynui_renderer_webgpu INTERFACE)\n'
+        'target_link_libraries(rynui_renderer_common INTERFACE rynui_renderer_webgpu)\n'
+        'rynui_assert_portable_link_closure(rynui_renderer_common)\n', encoding="utf-8")
     configure(project, "forbidden dependency")
     for name, links in [
         ("direct", "target_link_libraries(core INTERFACE rynui_renderer_common)"),

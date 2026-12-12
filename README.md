@@ -84,7 +84,7 @@ int main() {
 
 | 平台 | 支持范围和验证环境 |
 | --- | --- |
-| [Web 预览](docs/web.md) | WebAssembly 与 Canvas 2D，使用随站点加载的字体子集。详见[浏览器限制](docs/web.md#渲染与限制)。 |
+| [Web 预览](docs/web.md) | WebAssembly 应用优先使用 WebGPU，设备不可用时自动切换到 Canvas 2D。示例下方会显示当前模式。详见[浏览器限制](docs/web.md#渲染与限制)。 |
 | [Windows x64](openspec/changes/110-20261212-deliver-first-desktop-release/evidence/windows.md) | Windows 11、MSVC、NVIDIA RTX 5080、D3D12。验证了窗口交互和两个设备示例。 |
 | [Linux x64 预览](openspec/changes/110-20261212-deliver-first-desktop-release/evidence/linux.md) | Ubuntu 24.04（WSL2）、GCC、Wayland、llvmpipe 软件 Vulkan。尚未验证 Linux 硬件 GPU。 |
 

@@ -47,6 +47,7 @@ def check(site: Path, revision: str) -> None:
     require(catalog["revision"] == revision and f'v{catalog["version"]}<' in index, "Version mismatch")
     require("./assets/" + revision + "/site.js" in index and "@assets@" not in index, "Unversioned shell")
     required = {"app.js", "app.wasm.gz", "host.js", "player.js", "site.js", "site.css", "logo.svg", "catalog.json"}
+    required.update({"webgpu.js", "scene.wgsl"})
     glue = (assets / "app.js").read_text(encoding="utf-8")
     for script in ("player.js", "host.js"):
         calls = re.findall(r"\.(_(?:ryn|showcase)_[a-z_]+)\(", (assets / script).read_text(encoding="utf-8"))

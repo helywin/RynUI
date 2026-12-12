@@ -43,6 +43,7 @@ struct Storage final {
     }
 
     Kind kind;
+    std::uint64_t revision{};
     std::uint32_t width;
     std::uint32_t height;
     std::vector<std::byte> bytes;
@@ -79,6 +80,7 @@ private:
     };
 
     bool active_{};
+    std::uint64_t revision_{};
     std::unordered_map<void*, std::unique_ptr<Storage>> owned_;
     std::vector<Pending> pending_;
 };

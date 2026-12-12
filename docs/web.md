@@ -40,8 +40,9 @@ CMake 目标 `RynUI::Browser` 提供浏览器宿主。先从[计数器源码](..
 #include <ryn/browser.hpp>
 #include <ryn/flex.hpp>
 #include <ryn/typography.hpp>
+#include <emscripten.h>
 
-void mount(float width, float height, float scale) {
+extern "C" EMSCRIPTEN_KEEPALIVE void mount(float width, float height, float scale) {
     ryn::mountBrowser({{width, height, scale}}, [](ryn::Binding<ryn::WindowSize> view) {
         auto width = ryn::bind([view] { return ryn::dp(view.get().width); });
         ryn::Flex(ryn::FlexProps{}.layout(ryn::LayoutStyle{}.width(width)), [] {
@@ -51,11 +52,27 @@ void mount(float width, float height, float scale) {
 }
 ```
 
-自行嵌入时，将此入口导出给 Emscripten。参考[页面加载逻辑](../web/player.mjs)，每个模块创建一个 [BrowserHost](../src/platform/browser/host.mjs)，传入画布与同一定位容器中的文本输入节点。先通过 `installFonts` 传入常规、回退、半粗、半粗回退四份字体的 ArrayBuffer，再设置 `viewport` 并调用 C++ 入口。若将两种字重的补充字形单独分发，首帧后可调用一次 `addFallbacks([regular, semibold])` 扩展字库。离开应用时调用 `destroy()`，业务计时器由应用自行取消。
+自行嵌入时，将此入口导出给 Emscripten。参考[页面加载逻辑](../web/player.mjs)，每个模块创建一个 [BrowserHost](../src/platform/browser/host.mjs)，传入画布与同一定位容器中的文本输入节点。把生成的 `host.js`、`webgpu.js` 和 `scene.wgsl` 放在同一目录。使用 HTTPS 或本机地址打开页面，浏览器才有机会提供 WebGPU。
+
+```js
+import { BrowserHost } from "./host.js";
+
+const gpu = await BrowserHost.prepareRenderer();
+const host = new BrowserHost(module, canvas, editor, reportError, gpu);
+host.installFonts([regular, fallback, semibold, semiboldFallback]);
+host.viewport(width, height, scale);
+module._mount(width, height, scale);
+```
+
+这里的 `_mount` 对应上面导出的 C++ 入口，四份字体均用 ArrayBuffer 传入。若将两种字重的补充字形单独分发，首帧后可调用一次 `addFallbacks([regular, semibold])` 扩展字库。设备丢失时宿主会更换画布元素，外部代码应读取 `host.canvas` 或通过 `host.onSurface` 接收新画布。离开应用时调用 `destroy()`，业务计时器由应用自行取消。
 
 ## 渲染与限制
 
-组件、布局、命中测试、文本整形与字形栅格化都在 C++ 中运行。Canvas 后端读取同一套[逻辑场景和上传事务](renderer-contract.md)，在 Wasm 内合成像素，最后用 Canvas 2D 显示。宿主按需请求帧。大面积模糊、动画及高像素密度会增加 CPU 和内存开销。
+组件、布局、命中测试、文本整形与字形栅格化都在 C++ 中运行。两条渲染路径读取同一套[逻辑场景和上传事务](renderer-contract.md#web-canvas-后端)。示例底部会显示当前使用的模式。
+
+- **WebGPU** 直接绘制背景、文字、图片和常用特效，复用已经上传的字形与图片。浏览器支持时优先使用。
+- **WebGPU + CPU** 表示这一帧使用了背景模糊、渐变等当前需要软件绘制的效果。下一帧仍可继续用 GPU 绘制。
+- **Canvas 2D** 在浏览器未提供 WebGPU、初始化失败或设备丢失时启用。普通悬停只重绘变动区域，窗口缩放和复杂合成可能需要整帧重绘。高像素密度下，连续动画会更吃 CPU。
 
 体验站使用随站点分发的 Noto Sans 和 Noto Sans CJK SC 子集。首屏只等示例文字所需的字形，随后在后台加载其余常用汉字，输入内容不会发到服务器。加载期间，个别输入的汉字可能暂时缺字。加载失败时可在示例底部重试。罕用字、部分字符和表情仍可能缺字。使用自有内容时可更换字体。浏览器的文本输入和剪贴板受浏览器焦点及权限限制。当前示例没有实现多窗口、系统文件对话框或完整的屏幕阅读器语义树。
 
@@ -72,4 +89,11 @@ out/site-env/bin/python -m playwright install chromium --only-shell
 out/site-env/bin/python tests/web_showcase.py --screenshots out/web-check
 ```
 
-已有 Chromium 时可以跳过浏览器下载，用 `--executable` 指定可执行文件。在已发布的提交上加 `--url https://helywin.github.io/RynUI/` 可复验线上版本。两项检查默认使用当前 Git 提交，也可用 `--revision` 指定生成页面的完整提交号。
+已有 Chromium 时可以跳过浏览器下载，用 `--executable` 指定可执行文件。要确认设备确实提交了 WebGPU 绘制，可在有可用适配器的环境执行下面两项。第一项还会模拟适配器拒绝和设备丢失，第二项分别在 1 倍和 2 倍像素密度下连续移动鼠标，记录 GPU 与软件回退的耗时，计时期间不读回画布像素。
+
+```bash
+out/site-env/bin/python tests/web_showcase.py --executable /path/to/chrome --require-webgpu
+out/site-env/bin/python tests/web_hover.py --executable /path/to/chrome --require-webgpu
+```
+
+浏览器测试加 `--url https://helywin.github.io/RynUI/` 可复验线上版本。检查默认使用当前 Git 提交，也可用 `--revision` 指定生成页面的完整提交号。

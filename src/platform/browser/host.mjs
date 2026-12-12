@@ -48,21 +48,71 @@ export class ModuleHost {
 }
 
 export class BrowserHost extends ModuleHost {
-  constructor(module, canvas, editor, onError) {
+  static async prepareRenderer() {
+    if (!navigator.gpu) return null;
+    try {
+      const {createWebGpu} = await import("./webgpu.js");
+      return await createWebGpu();
+    } catch (error) {
+      console.warn("WebGPU unavailable, using Canvas 2D", error);
+      return null;
+    }
+  }
+
+  constructor(module, canvas, editor, onError, gpu = null) {
     super(module);
     this.canvas = canvas;
     this.editor = editor;
-    this.context = canvas.getContext("2d", { alpha: false });
-    if (!this.context) throw new Error("Canvas 2D unavailable");
     this.failed = false;
     this.onError = onError;
     this.events = new AbortController();
+    this.listeners = new AbortController();
     this.editing = false;
     this.generation = 0;
     this.raf = 0;
     this.timer = 0;
     this.composing = false;
+    this.gpu = gpu;
+    if (gpu) {
+      try {
+        gpu.attach(canvas, reason => this.fallback(reason));
+      } catch (error) {
+        this.fallback(error);
+        return;
+      }
+    } else {
+      this.softwareContext();
+    }
     this.bindEvents();
+  }
+
+  softwareContext() {
+    this.context = this.canvas.getContext("2d", {alpha: false});
+    if (!this.context) throw new Error("Canvas 2D unavailable");
+  }
+
+  fallback(reason) {
+    if (!this.gpu || this.events.signal.aborted) return;
+    console.warn("Switching to Canvas 2D", reason);
+    this.gpu.destroy();
+    this.gpu = null;
+    // Canvas context types are immutable. Replace only the drawing surface.
+    // Keep the Wasm window, text session, editor and outstanding font fetches.
+    const old = this.canvas;
+    const focused = document.activeElement === old;
+    this.listeners.abort();
+    this.listeners = new AbortController();
+    this.canvas = old.cloneNode(false);
+    this.canvas.setAttribute("aria-busy", "true");
+    old.replaceWith(this.canvas);
+    this.softwareContext();
+    this.bindEvents();
+    this.onSurface?.(this.canvas);
+    queueMicrotask(() => {
+      if (this.events.signal.aborted || this.failed) return;
+      if (focused) this.focusTarget();
+      this.module._ryn_redraw();
+    });
   }
 
   fail(error) {
@@ -101,12 +151,35 @@ export class BrowserHost extends ModuleHost {
     }
   }
 
-  present(memory, ptr, width, height) {
+  extent(width, height) {
     if (this.canvas.width !== width) this.canvas.width = width;
     if (this.canvas.height !== height) this.canvas.height = height;
+  }
+
+  submitGpu(memory, width, height, ...scene) {
+    this.extent(width, height);
+    try {
+      this.gpu.draw(memory, width, height, ...scene);
+    } catch (error) {
+      this.fallback(error);
+      return false;
+    }
+    this.onPresent?.("WebGPU");
+    return true;
+  }
+
+  present(memory, ptr, width, height, x, y, w, h) {
+    this.extent(width, height);
     const pixels = new Uint8ClampedArray(memory, ptr, width * height * 4);
-    this.context.putImageData(new ImageData(pixels, width, height), 0, 0);
-    this.onPresent?.();
+    if (this.gpu) {
+      try {
+        this.gpu.pixels(pixels, width, height);
+      } catch (error) {
+        this.fallback(error);
+      }
+    }
+    if (!this.gpu) this.context.putImageData(new ImageData(pixels, width, height), 0, 0, x, y, w, h);
+    this.onPresent?.(this.gpu ? "WebGPU + CPU" : "Canvas 2D");
   }
 
   viewport(width, height, scale) {
@@ -119,9 +192,11 @@ export class BrowserHost extends ModuleHost {
 
   destroy() {
     this.events.abort();
+    this.listeners.abort();
     this.cancel();
     this.module._ryn_unmount();
     this.module.rynHost = null;
+    this.gpu?.destroy();
   }
 
   cursor(x, y, height) {
@@ -165,7 +240,7 @@ export class BrowserHost extends ModuleHost {
       } catch (error) {
         this.fail(error);
       }
-    }, {signal: this.events.signal, ...options});
+    }, {signal: this.listeners.signal, ...options});
 
     const activate = () => module._ryn_active(this.hasFocus() && document.hasFocus());
     for (const target of [canvas, editor]) {

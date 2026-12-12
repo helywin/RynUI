@@ -4,6 +4,9 @@
 #include "component/input_component.hpp"
 #include "component/selection_component.hpp"
 #include "renderer/canvas/canvas_renderer.hpp"
+#if defined(RYNUI_WEBGPU)
+#include "renderer/webgpu/present.hpp"
+#endif
 #include "renderer/common/scene_resource_deadlines.hpp"
 #include "runtime/callback_frame_pump.hpp"
 #include "text/text_engine.hpp"
@@ -22,8 +25,8 @@
 // clang-format off
 EM_JS(void, ryn_schedule, (double when), { Module['rynHost'].schedule(when); });
 EM_JS(void, ryn_cancel, (), { Module['rynHost'].cancel(); });
-EM_JS(void, ryn_present, (const void* ptr, int w, int h), {
-    Module['rynHost'].present(HEAPU8.buffer, ptr, w, h);
+EM_JS(void, ryn_present, (const void* ptr, int w, int h, int x, int y, int dirtyW, int dirtyH), {
+    Module['rynHost'].present(HEAPU8.buffer, ptr, w, h, x, y, dirtyW, dirtyH);
 });
 EM_JS(void, ryn_input, (int mode), { Module['rynHost'].input(mode); });
 EM_JS(void, ryn_cursor, (int x, int y, int h), { Module['rynHost'].cursor(x, y, h); });
@@ -223,7 +226,10 @@ public:
             !renderer.attach_scene(resources.attach(visible)) || renderer.submit_frame(time) != Result::submitted) {
             throw std::runtime_error(renderer.last_error());
         }
-        ryn_present(renderer.pixels().data(), width, height);
+        const auto dirty = renderer.damage();
+        if (dirty.width && dirty.height) {
+            ryn_present(renderer.pixels().data(), width, height, dirty.x, dirty.y, dirty.width, dirty.height);
+        }
         return Result::submitted;
     }
 
@@ -241,7 +247,11 @@ public:
     BrowserPort port;
     InputComponentHost inputs{services, port, port};
     SelectionComponentHost selections{services};
+#if defined(RYNUI_WEBGPU)
+    CanvasRenderer renderer{webgpu::present};
+#else
     CanvasRenderer renderer;
+#endif
     SceneResources resources{renderer};
     graphics::OrderedScene visible;
     SceneResourceDeadlines deadlines{app, resources};
@@ -308,6 +318,13 @@ EMSCRIPTEN_KEEPALIVE int ryn_enable_fallbacks() {
 
 EMSCRIPTEN_KEEPALIVE void ryn_unmount() {
     unmountBrowser();
+}
+
+EMSCRIPTEN_KEEPALIVE void ryn_redraw() {
+    if (window) {
+        window->renderer.invalidate_surface();
+        window->frames.request_frame();
+    }
 }
 
 EMSCRIPTEN_KEEPALIVE void ryn_frame() {

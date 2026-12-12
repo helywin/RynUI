@@ -8,12 +8,12 @@
   "configurePresets": [
     {
       "name": "web-emscripten",
-      "displayName": "Browser / WebAssembly + Canvas",
+      "displayName": "Browser / WebAssembly + WebGPU and Canvas",
       "inherits": "base",
       "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
       "cacheVariables": {
         "RYNUI_PLATFORM_BACKEND": "BROWSER",
-        "RYNUI_RENDER_BACKENDS": "CANVAS",
+        "RYNUI_RENDER_BACKENDS": "WEBGPU;CANVAS",
         "RYNUI_EXPECTED_TOOLCHAIN": "emscripten",
         "RYNUI_BUILD_EXAMPLES": "ON",
         "BUILD_TESTING": "OFF",

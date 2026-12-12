@@ -1,7 +1,7 @@
 #pragma once
 
 #include "renderer/common/scene_backend.hpp"
-#include "renderer/canvas/storage.hpp"
+#include "renderer/canvas/frame.hpp"
 
 #include <array>
 #include <cstdint>
@@ -10,11 +10,21 @@
 
 namespace ryn::detail {
 
-// Synchronous software backend for the browser's ImageData surface. Only the
-// host knows about JS, the DOM and the lifetime of a view into Wasm memory.
+// Browser scene backend. An optional GPU presenter consumes prepared frames
+// synchronously. Otherwise the same resources drive the software rasterizer.
 class CanvasRenderer final : public SceneBackend {
 public:
     using Pixel = canvas::Pixel;
+
+    explicit CanvasRenderer(canvas::Present present = nullptr) : present_(present) {}
+
+    [[nodiscard]] CompositionCrop damage() const noexcept {
+        return damage_;
+    }
+
+    void invalidate_surface() noexcept {
+        history_.discard();
+    }
 
     [[nodiscard]] SceneBackendCapabilities capabilities() const noexcept override;
 
@@ -92,9 +102,10 @@ private:
     struct Target final {
         CompositionCrop crop;
         std::span<Pixel> pixels;
+        std::uint32_t stride{crop.width};
 
         Pixel& at(int x, int y) const {
-            return pixels[(std::size_t(y) - crop.y) * crop.width + (std::size_t(x) - crop.x)];
+            return pixels[(std::size_t(y) - crop.y) * stride + (std::size_t(x) - crop.x)];
         }
     };
 
@@ -102,6 +113,10 @@ private:
     void blend_group(Target source, const RoundedClipUniformV1& clip);
     void backdrop(const CompositionFrame&, const PackedCompositionRequest&);
     canvas::Pool pool_;
+    canvas::Present present_{};
+    canvas::Frame frame_;
+    canvas::Damage history_;
+    CompositionCrop damage_;
     bool drawing_{};
     Pixel background_{255, 255, 255, 255};
     std::vector<Pixel> output_;

@@ -27,7 +27,7 @@ function(rynui_verify_core_includes source_directory)
 endfunction()
 
 function(rynui_assert_portable_link_closure root_target)
-    set(forbidden "SDL|PlatformFonts|renderer_sdl|platform_sdl|rynui_browser|default_fonts|shadercross")
+    set(forbidden "SDL|PlatformFonts|renderer_sdl|renderer_webgpu|platform_sdl|rynui_browser|default_fonts|shadercross")
     if("CORE_ONLY" IN_LIST ARGN)
         string(APPEND forbidden "|renderer_")
     endif()

@@ -84,7 +84,7 @@ Of the two remaining entries, [List](docs/list-migration.md) is deprecated in fa
 
 | Platform | Scope and verification |
 | --- | --- |
-| [Web preview](docs/web.md) | WebAssembly and Canvas 2D with bundled font subsets. See [browser limitations](docs/web.md#渲染与限制). |
+| [Web preview](docs/web.md) | The WebAssembly apps use WebGPU when available and fall back to Canvas 2D. The active renderer appears below each example. See [browser limitations](docs/web.md#渲染与限制). |
 | [Windows x64](openspec/changes/110-20261212-deliver-first-desktop-release/evidence/windows.md) | Windows 11, MSVC, NVIDIA RTX 5080 and D3D12. Tests covered window interaction and both device workflows. |
 | [Linux x64 preview](openspec/changes/110-20261212-deliver-first-desktop-release/evidence/linux.md) | Ubuntu 24.04 on WSL2, GCC, Wayland and software Vulkan via llvmpipe. Hardware GPU testing on Linux is still pending. |
 

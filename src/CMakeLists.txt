@@ -424,6 +424,7 @@ if(RYNUI_HAS_BROWSER OR (BUILD_TESTING AND RYNUI_PLATFORM_BACKEND STREQUAL "HEAD
     add_library(rynui_renderer_canvas STATIC
         renderer/canvas/canvas_renderer.cpp
         renderer/canvas/composition.cpp
+        renderer/canvas/frame.cpp
         renderer/canvas/storage.cpp
         renderer/canvas/textures.cpp
     )
@@ -511,6 +512,13 @@ if(RYNUI_HAS_BROWSER)
     add_library(RynUI::Browser ALIAS rynui_browser)
     rynui_configure_cpp_target(rynui_browser)
     target_link_libraries(rynui_browser PUBLIC RynUI::RynUI PRIVATE rynui_renderer_canvas)
+    if("WEBGPU" IN_LIST RYNUI_RENDER_BACKENDS)
+        add_library(rynui_renderer_webgpu STATIC renderer/webgpu/present.cpp)
+        rynui_configure_cpp_target(rynui_renderer_webgpu)
+        target_link_libraries(rynui_renderer_webgpu PRIVATE rynui_renderer_canvas)
+        target_link_libraries(rynui_browser PRIVATE rynui_renderer_webgpu)
+        target_compile_definitions(rynui_browser PRIVATE RYNUI_WEBGPU=1)
+    endif()
     target_link_options(rynui_browser INTERFACE
         --no-entry -fwasm-exceptions -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web
         -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=2097152 -sINITIAL_MEMORY=33554432

@@ -36,6 +36,7 @@ void* Pool::create(Kind kind, std::size_t size, std::uint32_t width, std::uint32
         return nullptr;
     }
     auto value = std::make_unique<Storage>(kind, size, width, height);
+    value->revision = ++revision_;
     auto* handle = value.get();
     owned_.emplace(handle, std::move(value));
     return handle;
@@ -99,6 +100,7 @@ bool Pool::commit() noexcept {
         return false;
     }
     for (const auto& item : pending_) {
+        item.target->revision = ++revision_;
         auto* dest = item.target->bytes.data() + item.offset;
         for (std::size_t i = 0; i < item.data.size() / item.rowBytes; ++i) {
             std::memcpy(dest + i * item.pitch, item.data.data() + i * item.rowBytes, item.rowBytes);

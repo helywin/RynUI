@@ -113,34 +113,45 @@ export class Player {
     get("download").hidden = false;
     get("download").removeAttribute("value");
     get("retry").hidden = true;
+    const start = prioritizePreview(this.image);
+    const renderer = start.then(() => controller.signal.aborted ? null : BrowserHost.prepareRenderer());
     try {
-      const start = prioritizePreview(this.image);
-      const [factory, wasmBinary, fonts] = await Promise.all([
+      const [factory, wasmBinary, fonts, gpu] = await Promise.all([
         import(this.retried ? "./app.js?retry=" + Date.now() : "./app.js"),
         start.then(() => download(this.catalog.moduleBytes, controller.signal)),
-        start.then(() => Promise.all(this.catalog.fonts.map(name => bytes("fonts/" + name, controller.signal))))
+        start.then(() => Promise.all(this.catalog.fonts.map(name => bytes("fonts/" + name, controller.signal)))),
+        renderer
       ]);
       get("progress").textContent = this.t("正在启动 RynUI…", "Starting RynUI…");
       const module = await factory.default({wasmBinary});
-      this.host = new BrowserHost(module, this.canvas, get("editor"), error => this.error(error));
+      this.host = new BrowserHost(module, this.canvas, get("editor"), error => this.error(error), gpu);
+      this.canvas = this.host.canvas;
+      this.host.onSurface = canvas => { this.canvas = canvas; };
       this.host.installFonts(fonts);
       let first = true;
-      this.host.onPresent = () => {
-        get("loading").hidden = true;
+      this.host.onPresent = mode => {
+        if (this.canvas.dataset.renderer !== mode) {
+          this.canvas.dataset.renderer = mode;
+          get("renderer").textContent = "· " + mode;
+        }
         if (first) {
           first = false;
+          get("loading").hidden = true;
           this.image.removeAttribute("src");
           this.image.remove();
           this.loadInputFonts(this.host);
         }
-        this.canvas.style.visibility = "";
-        this.canvas.dataset.example = this.active;
-        this.canvas.setAttribute("aria-busy", "false");
+        if (this.canvas.getAttribute("aria-busy") === "true") {
+          this.canvas.style.visibility = "";
+          this.canvas.dataset.example = this.active;
+          this.canvas.setAttribute("aria-busy", "false");
+        }
       };
       this.sync();
     } catch (error) {
       // Release the network for the inspector and retry when one asset fails.
       controller.abort();
+      if (!this.host) renderer.then(gpu => gpu?.destroy());
       this.error(error);
     } finally {
       this.pending = false;
@@ -149,7 +160,6 @@ export class Player {
 
   async loadInputFonts(host) {
     if (!host || !this.catalog.inputFonts?.length) return;
-    get("backend").hidden = true;
     get("retry-fonts").hidden = true;
     get("font-progress").hidden = false;
     try {
@@ -157,7 +167,6 @@ export class Player {
         bytes("fonts/" + name, host.events.signal)));
       if (host !== this.host) return;
       host.addFallbacks(fonts);
-      get("backend").hidden = false;
     } catch (error) {
       if (host !== this.host) return;
       console.error("RynUI input fonts", error);
@@ -169,13 +178,21 @@ export class Player {
 
   error(error) {
     console.error("RynUI", error);
-    get("backend").hidden = false;
+    get("renderer").textContent = "";
     get("font-progress").hidden = true;
     get("retry-fonts").hidden = true;
     try {
       this.host?.module._showcase_select(0);
       this.host?.destroy();
     } catch { /* A trapped instance cannot be resumed. */ }
+    // A retry may select another context type. Only a fresh canvas can do so.
+    if (this.host) {
+      const next = this.canvas.cloneNode(false);
+      delete next.dataset.renderer;
+      delete next.dataset.example;
+      this.canvas.replaceWith(next);
+      this.canvas = next;
+    }
     this.host = null;
     this.active = null;
     this.mounted = false;
