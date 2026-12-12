@@ -27,8 +27,8 @@
 
 ## 5. Windows 自动集成
 
-- [ ] 5.1 使用 windows-msvc 与实际 D3D12/DXIL 后台验证系统字体、窗口启动、输入、变化后唤醒、静止、关闭和重开，运行相关 Debug/Release 测试并记录结果。
-- [ ] 5.2 用 MSVC Release 验证独立消费工程、两款应用和 Gallery 的构建、搬移启动与运行包内容，记录实际覆盖。
+- [x] 5.1 使用 windows-msvc 与实际 D3D12/DXIL 后台验证系统字体、窗口启动、输入、变化后唤醒、静止、关闭和重开，运行相关 Debug/Release 测试并记录结果。
+- [x] 5.2 用 MSVC Release 验证独立消费工程、两款应用和 Gallery 的构建、搬移启动与运行包内容，记录实际覆盖。
 
 ## 6. Linux 自动集成
 
