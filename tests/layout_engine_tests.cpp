@@ -517,6 +517,44 @@ void test_flex_grow_shrink_freeze_and_remainder_are_deterministic() {
     }
 }
 
+void test_column_stretch_reflows_before_height_distribution() {
+    using namespace ryn::layout;
+    ryn::runtime::NodeStore nodes;
+    const auto column = nodes.create_root();
+    const auto row = nodes.create_child(column);
+    const auto text = nodes.create_child(row);
+    const auto footer = nodes.create_child(column);
+    LayoutEngine layout(nodes);
+    layout.set_layout(
+        column, flex_layout(FlexDirection::vertical, 8, FlexWrap::no_wrap, FlexJustify::start, FlexAlign::stretch));
+    layout.set_layout(row, flex_layout());
+    layout.set_layout(text, LeafLayout{});
+    layout.set_layout(footer, LeafLayout{{120, 24}});
+    nodes.require(row).external_layout.margin = {4, 0, 6, 0};
+    nodes.require(text).external_layout.flex_basis = 0;
+    nodes.require(text).external_layout.flex_grow = 1;
+    layout.set_intrinsic_measure(text, 1, [](Constraints c) {
+        // A zero-width run has no lines. The final width determines wrapping.
+        return ryn::runtime::Size{c.max_width, c.max_width == 0 ? 0.0F : c.max_width < 150 ? 44.0F : 22.0F};
+    });
+    const auto check = [&](float min_width, float width, float height) {
+        const auto size = layout.layout(column, {min_width, 300, 0, 300});
+        require(near(size.height, height + 8 + 24) && near(nodes.require(footer).bounds.y, height + 8),
+                "column reused a provisional height after a nested row grew");
+        require(near(nodes.require(row).bounds.width, width) && near(nodes.require(text).bounds.width, width) &&
+                    near(nodes.require(row).bounds.height, height) && near(nodes.require(text).bounds.height, height),
+                "cross-axis stretch lost a child's intrinsic height or margin");
+    };
+    check(0, 110, 44);
+    check(210, 200, 22);
+    nodes.require(row).external_layout.max_width = 130;
+    check(210, 130, 44);
+    nodes.require(row).external_layout.height = 36;
+    static_cast<void>(layout.layout(column, Constraints::fixed(210, 100)));
+    require(near(nodes.require(row).bounds.height, 36) && near(nodes.require(footer).bounds.y, 44),
+            "intrinsic reflow replaced explicit height");
+}
+
 void test_flex_basis_intrinsic_remeasure_and_narrow_constraints() {
     {
         ryn::runtime::NodeStore nodes;
@@ -937,6 +975,7 @@ int main() {
         test_flex_children_do_not_exceed_constraints();
         test_flex_grow_shrink_freeze_and_remainder_are_deterministic();
         test_flex_basis_intrinsic_remeasure_and_narrow_constraints();
+        test_column_stretch_reflows_before_height_distribution();
         test_flex_order_align_self_and_non_flex_parent_boundaries();
         test_external_style_constrains_and_places_without_wrapper();
         test_external_style_clamps_fixed_and_intrinsic_sizes();

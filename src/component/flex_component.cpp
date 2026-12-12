@@ -2,6 +2,7 @@
 #include "component/flex_component.hpp"
 
 #include "component/layout_container_values.hpp"
+#include "layout/flex_measurement.hpp"
 #include "runtime/layout_style_adapter.hpp"
 #include "runtime/prop_connection.hpp"
 
@@ -127,6 +128,10 @@ void apply_measure_model(FlexComponentState& state, layout::FlexLayout candidate
 
 void apply_placement_model(FlexComponentState& state, layout::FlexLayout candidate, layout::LayoutEngine& layout,
                            runtime::DirtyQueues& dirty, const runtime::NodeStore& nodes) {
+    if (!layout::can_reuse_flex_measurement(state.model, candidate)) {
+        apply_measure_model(state, candidate, layout, dirty);
+        return;
+    }
     const bool baseline_offset_changed =
         candidate.align != state.model.align ||
         (candidate.direction == layout::FlexDirection::vertical && candidate.justify != state.model.justify);
@@ -238,11 +243,7 @@ void mount_flex_component(const FlexProps& props, const FlexContent& content) {
         connect_prop(scope, FlexPropsAccess::align(props), [&state, layout, dirty, nodes](FlexAlign align) {
             auto candidate = state.model;
             candidate.align = flex_align(align);
-            if (state.model.align == layout::FlexAlign::baseline || candidate.align == layout::FlexAlign::baseline) {
-                apply_measure_model(state, candidate, *layout, *dirty);
-            } else {
-                apply_placement_model(state, candidate, *layout, *dirty, *nodes);
-            }
+            apply_placement_model(state, candidate, *layout, *dirty, *nodes);
         }));
     static_cast<void>(
         connect_prop(scope, FlexPropsAccess::gap(props), [&state, layout, dirty, theme](const LayoutGap& value) {

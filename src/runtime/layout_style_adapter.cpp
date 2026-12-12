@@ -165,6 +165,11 @@ public:
         const bool margin_change = node.external_layout.margin != value.margin;
         const bool flex_measure_change = !flex_measure_equal(node.external_layout, value);
         const bool align_self_change = node.external_layout.align_self != value.align_self;
+        const auto may_stretch = [](FlexItemAlign align) {
+            return align == FlexItemAlign::stretch || align == FlexItemAlign::automatic;
+        };
+        const bool stretch_change = align_self_change && node.measure_generation != 0 &&
+                                    (may_stretch(node.external_layout.align_self) || may_stretch(value.align_self));
         bool baseline_dependency = false;
         for (auto* ancestor = &node; ancestor != nullptr;
              ancestor = ancestor->parent ? nodes_->find(*ancestor->parent) : nullptr) {
@@ -184,7 +189,7 @@ public:
         }
         if (dimension_change) {
             dirty_->invalidate(id, DirtyFlags::Measure | DirtyFlags::Layout | DirtyFlags::Geometry);
-        } else if (flex_measure_change || baseline_change) {
+        } else if (flex_measure_change || baseline_change || stretch_change) {
             dirty_->invalidate_subtree(flex_root, DirtyFlags::Measure | DirtyFlags::Layout | DirtyFlags::Geometry);
         } else if (margin_change) {
             dirty_->invalidate(id, DirtyFlags::Placement | DirtyFlags::Geometry);

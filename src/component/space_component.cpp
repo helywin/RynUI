@@ -2,6 +2,7 @@
 #include "component/space_component.hpp"
 
 #include "component/layout_container_values.hpp"
+#include "layout/flex_measurement.hpp"
 #include "runtime/layout_style_adapter.hpp"
 #include "runtime/prop_connection.hpp"
 
@@ -106,12 +107,9 @@ void apply_measure_model(SpaceComponentState& state, layout::FlexLayout candidat
 
 void apply_placement_model(SpaceComponentState& state, layout::FlexLayout candidate, layout::LayoutEngine& layout,
                            runtime::DirtyQueues& dirty, const runtime::NodeStore& nodes) {
-    bool measure = candidate.align == layout::FlexAlign::baseline || state.model.align == layout::FlexAlign::baseline;
+    bool measure = !layout::can_reuse_flex_measurement(state.model, candidate);
     // Baseline-preserving direction changes do not alter the baseline of this
     // container. Internal alignment changes can affect a participating ancestor.
-    if (candidate.align == state.model.align) {
-        measure = false;
-    }
     if (candidate.align != state.model.align) {
         for (auto* node = nodes.find(state.node); node != nullptr;
              node = node->parent ? nodes.find(*node->parent) : nullptr) {

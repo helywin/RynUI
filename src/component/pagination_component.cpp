@@ -417,13 +417,13 @@ runtime::Size PaginationComponentHost::measure(runtime::ComponentId id, layout::
     float width{};
     for (auto& [child, extent] : s.flow) {
         auto node = services_->components().root(child);
-        const bool natural = child == s.simple_total;
+        const bool natural = child == s.simple_total || child == s.total_component;
         const auto measured = engine.measure_child(
             node, {natural ? 0 : extent, natural || extent == 0 ? limits.max_width : extent, s.extent, s.extent});
         if (extent == 0 || natural) {
             extent = measured.width;
         }
-        if (natural) {
+        if (child == s.simple_total) {
             s.simple_count_width = extent;
         }
         width += extent + s.gap;
@@ -570,10 +570,11 @@ void PaginationComponentHost::mount(const PaginationProps& props) {
                 context.mount_slot(child, Content{content});
                 return child;
             };
+            const layout::FlexLayout counter{.align = layout::FlexAlign::center};
             s.total_component = wrap([label = s.total_text] { Text(TextProps{}.content(label)); });
-            services.layout().set_layout(services.components().root(s.total_component), layout::BoxLayout{});
+            services.layout().set_layout(services.components().root(s.total_component), counter);
             s.simple_total = wrap([label = s.simple_text] { Text(TextProps{}.content(label)); });
-            services.layout().set_layout(services.components().root(s.simple_total), layout::BoxLayout{});
+            services.layout().set_layout(services.components().root(s.simple_total), counter);
             s.jumper = wrap([this, id, &s] {
                 Input(InputProps{}
                           .direction(s.child_direction)

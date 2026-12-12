@@ -1,5 +1,6 @@
 #include "layout/layout_engine.hpp"
 #include "layout/flex_distribution.hpp"
+#include "layout/flex_measurement.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -341,12 +342,14 @@ void LayoutEngine::set_layout(runtime::NodeId id, LayoutModel layout) {
     const bool preserve_flex_scratch = slot.generation == id.generation &&
                                        std::holds_alternative<FlexLayout>(slot.model) &&
                                        std::holds_alternative<FlexLayout>(layout);
+    if (preserve_flex_scratch &&
+        can_reuse_flex_measurement(std::get<FlexLayout>(slot.model), std::get<FlexLayout>(layout))) {
+        slot.model = std::move(layout);
+        return;
+    }
     auto scratch = preserve_flex_scratch ? std::move(slot.flex_scratch) : FlexScratch{};
     slot = LayoutSlot{
-        id.generation,
-        std::move(layout),
-        std::nullopt,
-        std::move(scratch),
+        id.generation, std::move(layout), std::nullopt, std::move(scratch), std::nullopt,
     };
 }
 
@@ -724,12 +727,48 @@ runtime::Size LayoutEngine::measure_node(runtime::NodeId id, Constraints constra
                     return content_constraint.constrain(natural);
                 };
 
+                const auto stretch_target = [&](const FlexItem& item, float line_cross) -> std::optional<float> {
+                    const auto& style = nodes_->require(item.id).external_layout;
+                    const bool horizontal = current.direction == FlexDirection::horizontal;
+                    if (effective_align(current.align, item.align_self) != FlexAlign::stretch ||
+                        (horizontal ? style.height : style.width)) {
+                        return std::nullopt;
+                    }
+                    const auto margin = horizontal ? vertical_margin(style.margin) : horizontal_margin(style.margin);
+                    return stretched_extent(subtract_extent(line_cross, margin),
+                                            horizontal ? style.min_height : style.min_width,
+                                            horizontal ? style.max_height : style.max_width) +
+                           margin;
+                };
+
                 measured = natural_size();
+                // In a single column the final width is known before distributing height.
+                // Reflow auto-height children at that width so a nested row's provisional
+                // (possibly zero) flex basis cannot freeze its descendants' line count.
+                const bool column = current.direction == FlexDirection::vertical && current.wrap == FlexWrap::no_wrap;
+                const auto column_width = subtract_extent(measured.width, horizontal_padding(current.padding));
+                if (column && !scratch.lines.empty()) {
+                    auto& column_line = scratch.lines.front();
+                    for (auto& item : scratch.items) {
+                        const auto& style = nodes_->require(item.id).external_layout;
+                        if (style.height || (current.item_policy == FlexItemPolicy::flex && style.flex_basis)) {
+                            continue;
+                        }
+                        const auto width = stretch_target(item, column_width);
+                        if (width && std::abs(*width - item.cross_size) > flex_distribution_epsilon) {
+                            const auto size = measure_node(item.id, child_constraints, width, std::nullopt);
+                            column_line.main_size += size.height - item.main_size;
+                            item.main_size = size.height;
+                            item.base_main_size = size.height;
+                            item.cross_size = size.width;
+                        }
+                    }
+                    measured = natural_size();
+                }
                 const float final_available_main =
                     current.direction == FlexDirection::horizontal
                         ? subtract_extent(measured.width, horizontal_padding(current.padding))
                         : subtract_extent(measured.height, vertical_padding(current.padding));
-                constexpr float distribution_epsilon = 0.0001F;
                 for (auto& measured_line : scratch.lines) {
                     const float gap_extent = measured_line.item_count > 1
                                                  ? static_cast<float>(measured_line.item_count - 1) * current.main_gap
@@ -743,11 +782,13 @@ runtime::Size LayoutEngine::measure_node(runtime::NodeId id, Constraints constra
                     measured_line.cross_size = 0.0F;
                     for (std::size_t index = 0; index < measured_line.item_count; ++index) {
                         auto& item = scratch.items[measured_line.first_item + index];
-                        if (std::abs(item.main_size - item.base_main_size) > distribution_epsilon) {
+                        if (std::abs(item.main_size - item.base_main_size) > flex_distribution_epsilon) {
                             const auto final_size =
                                 current.direction == FlexDirection::horizontal
                                     ? measure_node(item.id, child_constraints, item.main_size, std::nullopt)
-                                    : measure_node(item.id, child_constraints, std::nullopt, item.main_size);
+                                    : measure_node(item.id, child_constraints,
+                                                   column ? stretch_target(item, column_width) : std::nullopt,
+                                                   item.main_size);
                             item.main_size = main_extent(final_size, current.direction);
                             item.cross_size = cross_extent(final_size, current.direction);
                         }
@@ -769,20 +810,9 @@ runtime::Size LayoutEngine::measure_node(runtime::NodeId id, Constraints constra
                             : std::min(measured_line.cross_size, std::max(0.0F, final_cross - stretch_cursor));
                     for (std::size_t index = 0; index < measured_line.item_count; ++index) {
                         auto& item = scratch.items[measured_line.first_item + index];
-                        const auto& style = nodes_->require(item.id).external_layout;
-                        const bool horizontal = current.direction == FlexDirection::horizontal;
-                        const bool explicit_cross = horizontal ? style.height.has_value() : style.width.has_value();
-                        if (effective_align(current.align, item.align_self) != FlexAlign::stretch || explicit_cross) {
-                            continue;
-                        }
-                        const auto margin =
-                            horizontal ? vertical_margin(style.margin) : horizontal_margin(style.margin);
-                        const auto target = stretched_extent(subtract_extent(line_cross, margin),
-                                                             horizontal ? style.min_height : style.min_width,
-                                                             horizontal ? style.max_height : style.max_width) +
-                                            margin;
-                        if (std::abs(target - item.cross_size) > distribution_epsilon) {
-                            const auto size = horizontal
+                        const auto target = stretch_target(item, line_cross);
+                        if (target && std::abs(*target - item.cross_size) > flex_distribution_epsilon) {
+                            const auto size = current.direction == FlexDirection::horizontal
                                                   ? measure_node(item.id, child_constraints, item.main_size, target)
                                                   : measure_node(item.id, child_constraints, target, item.main_size);
                             item.cross_size = cross_extent(size, current.direction);
@@ -1052,7 +1082,9 @@ void LayoutEngine::place_node(runtime::NodeId id, runtime::Rect bounds, bool str
                     for (std::size_t line_item = 0; line_item < line.item_count; ++line_item) {
                         const auto& item = scratch.items[line.first_item + line_item];
                         const auto& child_style = nodes_->require(item.id).external_layout;
-                        const auto item_align = effective_align(current.align, item.align_self);
+                        const auto item_align = current.item_policy == FlexItemPolicy::flex
+                                                    ? effective_align(current.align, child_style.align_self)
+                                                    : current.align;
                         const bool explicit_cross = current.direction == FlexDirection::horizontal
                                                         ? child_style.height.has_value()
                                                         : child_style.width.has_value();

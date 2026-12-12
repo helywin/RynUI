@@ -1,6 +1,7 @@
 #include "component/pagination_component.hpp"
 #include "support/input_fixture.hpp"
 #include "support/bundled_icon_checks.hpp"
+#include <cmath>
 #include <iostream>
 #include <limits>
 #include <ryn/select.hpp>
@@ -413,6 +414,14 @@ void extended_controls() {
     check(!ryn_test::find_bundled_icon(f.services, snap.items.front(), IconName::LeftOutlined) &&
               !ryn_test::find_bundled_icon(f.services, snap.items.back(), IconName::RightOutlined),
           "itemRender did not replace default navigation icons");
+    const auto check_total_center = [&] {
+        const auto& total_node = f.nodes.require(f.services.components().root(snap.total));
+        const auto bounds = total_node.bounds;
+        const auto label = f.nodes.require(total_node.children.front()).bounds;
+        check(label.height > 0 && std::abs((label.y + label.height / 2) - (bounds.y + bounds.height / 2)) < 0.01F,
+              "Pagination total text did not share the controls' center line");
+    };
+    check_total_center();
     const auto input = f.inputs.mounted_inputs().front();
     const auto enter = [&](String value) {
         auto& editor = f.inputs.editors().require(input.editor);
@@ -448,6 +457,7 @@ void extended_controls() {
     responsive.set(true);
     f.synchronize(520, {0, 0, 520, 240});
     check(f.services.pagination().snapshot(id).compact, "container responsive size");
+    check_total_center();
     f.services.destroy(id);
     check(f.services.interactions().size() == 0 && f.inputs.mounted_inputs().empty(), "extended cleanup");
 }

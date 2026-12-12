@@ -121,6 +121,20 @@ void default_stretch_and_align_self() {
     self.set(FlexAlignSelf::stretch);
     fixture.synchronize();
     require(near(fixture.nodes.require(children[1]).bounds.height, 90), "align-self baseline removal did not stretch");
+    self.set(FlexAlignSelf::center);
+    fixture.synchronize();
+    const auto centered = fixture.nodes.require(children[1]).bounds;
+    const auto measures = fixture.nodes.require(children[1]).measure_count;
+    require(centered.height < 90 && near(centered.y * 2 + centered.height, 90),
+            "leaving stretch retained the forced cross size");
+    self.set(FlexAlignSelf::end);
+    fixture.synchronize();
+    const auto& end = fixture.nodes.require(children[1]);
+    require(near(end.bounds.y + end.bounds.height, 90) && end.measure_count == measures,
+            "align-self placement used stale metadata or remeasured text");
+    self.set(FlexAlignSelf::automatic);
+    fixture.synchronize();
+    require(near(fixture.nodes.require(children[1]).bounds.height, 90), "automatic alignment lost parent stretch");
 }
 
 void nested_stretched_control_exports_actual_baseline() {
