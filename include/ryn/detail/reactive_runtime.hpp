@@ -5,11 +5,27 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <stdexcept>
+#include <thread>
 #include <vector>
 
 namespace ryn::detail {
 
 class ObserverNode;
+
+class ReactiveOwner final {
+public:
+    void check() const {
+        if (id_ != std::this_thread::get_id()) {
+            throw std::logic_error("Reactive state can only be used on its owner thread");
+        }
+    }
+
+private:
+    std::thread::id id_{std::this_thread::get_id()};
+};
+
+inline thread_local std::uint64_t signal_updates{};
 
 enum class ObserverPhase {
     memo,
@@ -25,6 +41,7 @@ public:
     virtual ~ReactiveSource();
 
 protected:
+    ReactiveOwner owner_;
     void notify_observers();
 
 private:

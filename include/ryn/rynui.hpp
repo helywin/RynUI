@@ -58,6 +58,7 @@
 #include <ryn/prop.hpp>
 #include <ryn/radio.hpp>
 #include <ryn/reactive.hpp>
+#include <ryn/ui_dispatcher.hpp>
 #include <ryn/search.hpp>
 #include <ryn/select.hpp>
 #include <ryn/auto_complete.hpp>

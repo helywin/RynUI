@@ -335,6 +335,7 @@ void run_untracked(const std::function<void()>& callback) {
 } // namespace detail
 
 struct Scope::State {
+    detail::ReactiveOwner owner;
     std::vector<std::shared_ptr<detail::ObserverNode>> observers;
     std::vector<std::function<void()>> cleanups;
     bool active{true};
@@ -347,6 +348,7 @@ Scope::~Scope() {
 }
 
 void Scope::on_cleanup(std::function<void()> cleanup) {
+    state_->owner.check();
     if (!state_->active) {
         cleanup();
         return;
@@ -354,7 +356,8 @@ void Scope::on_cleanup(std::function<void()> cleanup) {
     state_->cleanups.push_back(std::move(cleanup));
 }
 
-void Scope::dispose() noexcept {
+void Scope::dispose() {
+    state_->owner.check();
     if (!state_->active) {
         return;
     }
@@ -373,11 +376,13 @@ void Scope::dispose() noexcept {
     state_->cleanups.clear();
 }
 
-bool Scope::active() const noexcept {
+bool Scope::active() const {
+    state_->owner.check();
     return state_->active;
 }
 
 void Scope::own_observer(std::shared_ptr<detail::ObserverNode> observer) {
+    state_->owner.check();
     if (!state_->active) {
         observer->deactivate();
         return;

@@ -164,6 +164,7 @@ target_link_libraries(rynui_text_clipboard_commands PUBLIC rynui_text_editor)
 rynui_assert_direct_dependencies(rynui_text_clipboard_commands rynui_text_editor)
 
 add_library(rynui_runtime STATIC
+    runtime/ui_dispatcher.cpp
     runtime/component_host.cpp
     runtime/config_context.cpp
     runtime/component_mount.cpp

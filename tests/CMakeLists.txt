@@ -1458,6 +1458,12 @@ foreach(display_contract IN ITEMS collapse_contract segmented_contract descripti
     add_test(NAME rynui.${display_contract} COMMAND rynui_${display_contract}_tests)
 endforeach()
 
+add_executable(rynui_ui_dispatcher_tests ui_dispatcher_tests.cpp)
+rynui_configure_cpp_target(rynui_ui_dispatcher_tests)
+target_include_directories(rynui_ui_dispatcher_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_link_libraries(rynui_ui_dispatcher_tests PRIVATE rynui_runtime rynui_reactive)
+add_test(NAME rynui.ui_dispatcher COMMAND rynui_ui_dispatcher_tests)
+
 if(NOT RYNUI_HAS_SDL_GPU)
     # Reuse affected interaction and container contracts in HEADLESS builds.
     foreach(retained_boundary_contract IN ITEMS selection_component modal_component popconfirm_component input_component)

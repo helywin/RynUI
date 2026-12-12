@@ -15,35 +15,28 @@ namespace detail {
 
 template <typename T, typename Equal> class SignalCell final : public ReactiveSource {
 public:
-    SignalCell(T&& initial_value, Equal equal)
-        : value_(std::move(initial_value)), equal_(std::move(equal)), owner_thread_(std::this_thread::get_id()) {}
+    SignalCell(T&& initial_value, Equal equal) : value_(std::move(initial_value)), equal_(std::move(equal)) {}
 
     [[nodiscard]] const T& get() {
-        ensure_owner_thread();
+        owner_.check();
         record_dependency(*this);
         return value_;
     }
 
     bool set(T&& value) {
-        ensure_owner_thread();
+        owner_.check();
         if (equal_(value_, value)) {
             return false;
         }
         value_ = std::move(value);
+        ++signal_updates;
         notify_observers();
         return true;
     }
 
 private:
-    void ensure_owner_thread() const {
-        if (std::this_thread::get_id() != owner_thread_) {
-            throw std::logic_error("Signal can only be used on its owner thread");
-        }
-    }
-
     T value_;
     [[no_unique_address]] Equal equal_;
-    std::thread::id owner_thread_;
 };
 
 template <typename T, typename Equal>
@@ -65,6 +58,7 @@ public:
     }
 
     [[nodiscard]] const T& get() {
+        owner_.check();
         record_dependency(*this);
         return *value_;
     }
@@ -169,8 +163,8 @@ public:
     ~Scope();
 
     void on_cleanup(std::function<void()> cleanup);
-    void dispose() noexcept;
-    [[nodiscard]] bool active() const noexcept;
+    void dispose();
+    [[nodiscard]] bool active() const;
 
 private:
     template <typename Function> friend Effect effect(Scope& scope, Function&& function);
