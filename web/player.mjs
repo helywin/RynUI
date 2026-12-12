@@ -51,6 +51,7 @@ export class Player {
     this.scroller.addEventListener("pointerdown", syncScale, {capture: true});
     this.scroller.addEventListener("keydown", syncScale, {capture: true});
     get("retry").onclick = () => this.load();
+    get("retry-fonts").onclick = () => this.loadInputFonts(this.host);
     document.addEventListener("visibilitychange", () => this.sync());
     window.addEventListener("pagehide", () => this.suspend());
     window.addEventListener("pageshow", () => this.sync());
@@ -85,8 +86,13 @@ export class Player {
       const module = await factory.default({wasmBinary});
       this.host = new BrowserHost(module, this.canvas, get("editor"), error => this.error(error));
       this.host.installFonts(fonts);
+      let first = true;
       this.host.onPresent = () => {
         get("loading").hidden = true;
+        if (first) {
+          first = false;
+          this.loadInputFonts(this.host);
+        }
         this.canvas.style.visibility = "";
         this.canvas.dataset.example = this.active;
         this.canvas.setAttribute("aria-busy", "false");
@@ -101,8 +107,31 @@ export class Player {
     }
   }
 
+  async loadInputFonts(host) {
+    if (!host || !this.catalog.inputFonts?.length) return;
+    get("backend").hidden = true;
+    get("retry-fonts").hidden = true;
+    get("font-progress").hidden = false;
+    try {
+      const fonts = await Promise.all(this.catalog.inputFonts.map(name =>
+        bytes("fonts/" + name, host.events.signal)));
+      if (host !== this.host) return;
+      host.addFallbacks(fonts);
+      get("backend").hidden = false;
+    } catch (error) {
+      if (host !== this.host) return;
+      console.error("RynUI input fonts", error);
+      get("retry-fonts").hidden = false;
+    } finally {
+      if (host === this.host) get("font-progress").hidden = true;
+    }
+  }
+
   error(error) {
     console.error("RynUI", error);
+    get("backend").hidden = false;
+    get("font-progress").hidden = true;
+    get("retry-fonts").hidden = true;
     try {
       this.host?.module._showcase_select(0);
       this.host?.destroy();

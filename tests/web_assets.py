@@ -47,11 +47,21 @@ def check(site: Path, revision: str) -> None:
     require(catalog["revision"] == revision and f'v{catalog["version"]}<' in index, "Version mismatch")
     require("./assets/" + revision + "/site.js" in index and "@assets@" not in index, "Unversioned shell")
     required = {"app.js", "app.wasm.gz", "host.js", "player.js", "site.js", "site.css", "logo.svg", "catalog.json"}
+    glue = (assets / "app.js").read_text(encoding="utf-8")
+    for script in ("player.js", "host.js"):
+        calls = re.findall(r"\.(_(?:ryn|showcase)_[a-z_]+)\(", (assets / script).read_text(encoding="utf-8"))
+        missing = sorted(set(calls) - set(re.findall(r"_(?:ryn|showcase)_[a-z_]+", glue)))
+        require(not missing, f"Stale compiled module for {script}: {missing}")
     module = (assets / "app.wasm.gz").read_bytes()
     require(len(module) == catalog["moduleBytes"] and gzip.decompress(module)[:8] == b"\x00asm\x01\x00\x00\x00",
             "Invalid compressed WebAssembly module")
     require(len(set(catalog["fonts"])) == 4, "Missing font weight or fallback")
-    required.update("fonts/" + name for name in catalog["fonts"])
+    fonts = catalog["fonts"] + catalog["inputFonts"]
+    require(len(set(fonts)) == len(fonts) == 6, "Expected two separate input fallback fonts")
+    required.update("fonts/" + name for name in fonts)
+    initial = sum((assets / "fonts" / name).stat().st_size for name in catalog["fonts"])
+    extra = sum((assets / "fonts" / name).stat().st_size for name in catalog["inputFonts"])
+    require(initial < extra, "The common input set should stay off the first-frame path")
     license_index = (assets / "licenses/index.html").read_text(encoding="utf-8")
     notices = set(re.findall(r'href="([^"/]+\.txt)"', license_index))
     for name in ("noto-sans-OFL", "noto-sans-cjk-sc-OFL", "freetype", "harfbuzz", "stb", "utf8proc", "sheenbidi",

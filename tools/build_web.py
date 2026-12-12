@@ -192,17 +192,19 @@ def assemble(destination: Path, revision: str) -> None:
     entries = read_catalog()
     apps = examples(assets, entries)
     documents(assets, entries, revision)
-    fonts = build_fonts(assets / "fonts")
+    fonts, supplements = build_fonts(assets / "fonts")
     notices(assets, settings)
     index = dict(apps=apps, documents=entries, revision=revision, version=settings["CMAKE_PROJECT_VERSION"],
-                 fonts=fonts, repository=REPO, moduleBytes=len(compressed))
+                 fonts=fonts, inputFonts=supplements, repository=REPO, moduleBytes=len(compressed))
     write_json(assets / "catalog.json", index)
     (destination / "index.html").write_text(
         read(WEB / "index.html").replace("@assets@", f"./assets/{revision}").replace("@version@", index["version"]),
         encoding="utf-8")
     (destination / ".nojekyll").touch()
     size = sum((assets / "fonts" / name).stat().st_size for name in fonts)
-    print(f"{len(apps)} examples | {len(entries)} entries | {len(compressed):,} Wasm bytes | {size:,} font bytes")
+    extra = sum((assets / "fonts" / name).stat().st_size for name in supplements)
+    print(f"{len(apps)} examples | {len(entries)} entries | {len(compressed):,} Wasm bytes | "
+          f"{size:,} initial and {extra:,} deferred font bytes")
 
 
 def main() -> None:

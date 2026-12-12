@@ -17,8 +17,8 @@
         "RYNUI_EXPECTED_TOOLCHAIN": "emscripten",
         "RYNUI_BUILD_EXAMPLES": "ON",
         "BUILD_TESTING": "OFF",
-        "CMAKE_CXX_FLAGS_RELEASE": "-O2 -DNDEBUG",
-        "CMAKE_C_FLAGS_RELEASE": "-O2 -DNDEBUG"
+        "CMAKE_CXX_FLAGS_RELEASE": "-Os -flto -DNDEBUG",
+        "CMAKE_C_FLAGS_RELEASE": "-Os -flto -DNDEBUG"
       }
     },
     {

@@ -49,13 +49,13 @@ void mount(float width, float height, float scale) {
 }
 ```
 
-自行嵌入时，将此入口导出给 Emscripten。参考[页面加载逻辑](../web/player.mjs)，每个模块创建一个 [BrowserHost](../src/platform/browser/host.mjs)，传入画布与同一定位容器中的文本输入节点。先通过 `installFonts` 传入常规、回退、半粗、半粗回退四份字体的 ArrayBuffer，再设置 `viewport` 并调用 C++ 入口。离开应用时调用 `destroy()`，业务计时器由应用自行取消。
+自行嵌入时，将此入口导出给 Emscripten。参考[页面加载逻辑](../web/player.mjs)，每个模块创建一个 [BrowserHost](../src/platform/browser/host.mjs)，传入画布与同一定位容器中的文本输入节点。先通过 `installFonts` 传入常规、回退、半粗、半粗回退四份字体的 ArrayBuffer，再设置 `viewport` 并调用 C++ 入口。若将两种字重的补充字形单独分发，首帧后可调用一次 `addFallbacks([regular, semibold])` 扩展字库。离开应用时调用 `destroy()`，业务计时器由应用自行取消。
 
 ## 渲染与限制
 
 组件、布局、命中测试、文本整形与字形栅格化都在 C++ 中运行。Canvas 后端读取同一套[逻辑场景和上传事务](renderer-contract.md)，在 Wasm 内合成像素，最后用 Canvas 2D 显示。宿主按需请求帧。大面积模糊、动画及高像素密度会增加 CPU 和内存开销。
 
-体验站使用随站点分发的 Noto Sans 和 Noto Sans CJK SC 子集，包含示例文字及常用汉字。罕用字、部分字符和表情可能缺字。使用自有内容时可更换字体。浏览器的文本输入和剪贴板受浏览器焦点及权限限制。当前示例没有实现多窗口、系统文件对话框或完整的屏幕阅读器语义树。
+体验站使用随站点分发的 Noto Sans 和 Noto Sans CJK SC 子集。首屏只等示例文字所需的字形，随后在后台加载其余常用汉字，输入内容不会发到服务器。加载期间，个别输入的汉字可能暂时缺字。加载失败时可在示例底部重试。罕用字、部分字符和表情仍可能缺字。使用自有内容时可更换字体。浏览器的文本输入和剪贴板受浏览器焦点及权限限制。当前示例没有实现多窗口、系统文件对话框或完整的屏幕阅读器语义树。
 
 原生窗口、系统字体和桌面 GPU 的接入方式见[第一个 C++ 程序](desktop.md)。
 

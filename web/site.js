@@ -382,9 +382,11 @@ async function route() {
       const active = get("apps").querySelector("[aria-current]");
       if (active) get("apps").scrollLeft = active.offsetLeft - 12;
       get("choose-app").value = app.id;
-      player.show(app);
+      // Let the small, immediately readable source or guide start ahead of the module.
       const mode = ["component", "code", "docs"].includes(section) ? section : "component";
-      await panelView(container, app, mode, arg, marker);
+      const panel = panelView(container, app, mode, arg, marker);
+      player.show(app);
+      await panel;
     }
   } catch (error) {
     if (seq !== state.route) return;

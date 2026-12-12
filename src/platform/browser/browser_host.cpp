@@ -37,9 +37,11 @@ namespace ryn {
 namespace {
 using namespace detail;
 
-// Each weight has a primary face and a fallback. These are retained across app
-// switches. Font instances, the atlas and input sessions belong to a single mount.
-std::array<std::vector<std::byte>, 4> faces;
+// Two primary/fallback pairs are sufficient for a first frame. Optional extra
+// coverage for each weight is published together, never replacing a live face.
+constexpr std::size_t initialFaces = 4;
+std::array<std::vector<std::byte>, initialFaces + 2> faces;
+bool supplementaryReady{};
 
 class BrowserPort final : public input::TextInputPlatform, public input::TextClipboard {
 public:
@@ -151,25 +153,25 @@ public:
         const auto scale = size.get().scale;
         return [this, scale](SystemFontFamily, std::uint32_t weight, bool, std::uint32_t pixels) {
             const std::size_t offset = weight >= 600 && !faces[2].empty() ? 2 : 0;
-            const auto key = std::tuple{pixels, scale, offset};
-            if (auto found = chains.find(key); found != chains.end()) {
-                return found->second;
-            }
             std::vector<font::FontIdentity> chain;
-            for (std::size_t slot = offset; slot < offset + 2; ++slot) {
-                if (faces[slot].empty()) {
+            for (const auto slot : {offset, offset + 1, initialFaces + offset / 2}) {
+                if ((slot >= initialFaces && !supplementaryReady) || faces[slot].empty()) {
                     continue;
                 }
-                auto result = fonts->load_font_bytes(faces[slot], 0, font::FontRasterConfig{pixels, scale});
-                if (!result) {
-                    throw std::runtime_error("Failed to load browser font");
+                const auto key = std::tuple{pixels, scale, slot};
+                auto found = instances.find(key);
+                if (found == instances.end()) {
+                    const auto result = fonts->load_font_bytes(faces[slot], 0, font::FontRasterConfig{pixels, scale});
+                    if (!result) {
+                        throw std::runtime_error("Failed to load browser font");
+                    }
+                    found = instances.emplace(key, result.font).first;
                 }
-                chain.push_back(result.font);
+                chain.push_back(found->second);
             }
             if (chain.empty()) {
                 throw std::logic_error("No browser font installed");
             }
-            chains.emplace(key, chain);
             return chain;
         };
     }
@@ -231,7 +233,7 @@ public:
     runtime::DirtyQueues dirty{nodes, &frames};
     layout::LayoutEngine layout{nodes};
     std::unique_ptr<font::FontRuntime> fonts{make_fonts()};
-    std::map<std::tuple<std::uint32_t, float, std::size_t>, std::vector<font::FontIdentity>> chains;
+    std::map<std::tuple<std::uint32_t, float, std::size_t>, font::FontIdentity> instances;
     text::TextEngine engine{*fonts};
     TextSceneService scene{*fonts, engine, frames};
     WindowComponentServices services{nodes, layout, dirty, scene, resolver(), frames};
@@ -278,11 +280,30 @@ void unmountBrowser() noexcept {
 extern "C" {
 
 EMSCRIPTEN_KEEPALIVE void* ryn_font(unsigned index, unsigned bytes) {
-    if (window || index >= faces.size() || !bytes || bytes > 32U * 1024U * 1024U) {
+    const auto inUse = index < initialFaces ? window != nullptr : supplementaryReady;
+    if (inUse || index >= faces.size() || !bytes || bytes > 32U * 1024U * 1024U) {
         return nullptr;
     }
     faces[index].resize(bytes);
     return faces[index].data();
+}
+
+EMSCRIPTEN_KEEPALIVE int ryn_enable_fallbacks() {
+    if (faces[initialFaces].empty() || faces[initialFaces + 1].empty()) {
+        return 0;
+    }
+    supplementaryReady = true;
+    if (!window) {
+        return 1;
+    }
+    return dispatch([](BrowserWindow& host) {
+        // Reuse the font-change invalidation path. Preserve input sessions,
+        // focus, model and component lifetimes even while editing.
+        static_cast<void>(host.app.text().set_font_resolver(host.resolver()));
+        host.inputs.refresh_font_chains();
+        host.frames.request_frame();
+        return 1;
+    });
 }
 
 EMSCRIPTEN_KEEPALIVE void ryn_unmount() {

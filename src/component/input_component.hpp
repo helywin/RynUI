@@ -114,6 +114,9 @@ public:
     void set_window_active(bool);
     // Matches the owning window/font resolver's physical-to-logical scale.
     void set_display_scale(float);
+
+    // A window can add fallback faces without changing its scale or editing session.
+    void refresh_font_chains();
     // Call after layout/scroll synchronization. The window adapter supplies its
     // coordinate transform independently of glyph raster/display scale.
     bool synchronize_input_area(double logical_to_window_scale, int window_width, int window_height);

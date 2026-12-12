@@ -1693,9 +1693,12 @@ void InputComponentHost::set_display_scale(float scale) {
         return;
     }
     display_scale_ = scale;
+    refresh_font_chains();
+}
+
+void InputComponentHost::refresh_font_chains() {
     for (const auto& mounted : mounted_) {
         if (auto* state = host_->components().state<InputState>(mounted.component)) {
-            // The window owner updates its font resolver before this call.
             host_->text().scene_service().set_font_chain(state->text_scene,
                                                          host_->text().resolve_fonts(state->typography));
             invalidate(mounted.component, runtime::DirtyFlags::Geometry);

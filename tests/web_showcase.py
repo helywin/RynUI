@@ -100,7 +100,8 @@ class Showcase:
         assert self.page.locator("#apps > a").count() == 6
 
     def ready(self, name):
-        self.page.locator(f'canvas[data-example="{name}"][aria-busy="false"]').wait_for(timeout=90000)
+        timeout = 180000 if self.url.startswith("https://") else 30000
+        self.page.locator(f'canvas[data-example="{name}"][aria-busy="false"]').wait_for(timeout=timeout)
         self.wait(150)
         assert not self.errors, self.errors
         assert self.page.evaluate("window.framesPresented") > 0
@@ -152,6 +153,7 @@ class Showcase:
 
     def finish(self):
         assert not self.errors, self.errors
+        assert not self.page.locator("#retry").is_visible(), "The browser runtime stopped"
         assert all(url.startswith(self.url) for url in self.requests), set(self.requests)
         self.page.close()
 
@@ -196,9 +198,9 @@ def orders(s):
     assert s.region(52, 372, 92, 27, "ink") > 5 and s.region(52, 418, 92, 27, "ink") == 0
     s.key("Control+a")
     s.page.evaluate("""() => {
-        const clipboardData = new DataTransfer();
-        clipboardData.setData('text/plain','Atelier');
-        document.activeElement.dispatchEvent(new ClipboardEvent('paste',{clipboardData,cancelable:true}));
+        const event = new ClipboardEvent('paste', {clipboardData:new DataTransfer(), cancelable:true});
+        event.clipboardData.setData('text/plain', 'Atelier');
+        document.activeElement.dispatchEvent(event);
     }""")
     s.wait(200)
     assert s.region(52, 326, 92, 27) != original and s.region(52, 326, 92, 27, "ink") > 5
@@ -549,12 +551,43 @@ def recovery(s):
     p.locator('#panel a[href="#orders/docs/form"]').click()
     p.locator("#panel .prose h1").wait_for()
     s.capture("failed-download")
+    p.route("**/fonts/input-*", lambda route: route.abort())
     p.locator("#retry").click()
     s.ready("orders")
+    p.locator("#retry-fonts").wait_for()
+    p.unroute("**/fonts/input-*")
     p.locator("#components").click()
     p.locator(".part.open .sample").wait_for()
+    # Hold both supplemental fonts until an edit is in progress. Completing
+    # the requests must replace missing glyphs without resetting the editor.
+    held = []
+    p.route("**/fonts/input-*", lambda route: held.append(route))
+    p.locator("#retry-fonts").click()
+    s.click(465, 240)
+    s.insert("鸽蝶")
+    s.key("ArrowLeft")
+    s.wait(170)
+    assert len(held) == 2 and p.locator("#font-progress").is_visible()
+    unresolved = s.region(404, 230, 26, 19)
+    for request in held:
+        request.continue_()
+    p.locator("#backend").wait_for(timeout=125000)
+    s.wait(250)
+    assert p.evaluate("document.activeElement.id") == "editor"
+    assert s.region(404, 230, 26, 19) != unresolved
+    s.insert("A")
+    s.key("End")
+    s.wait(160)
+    edited = s.region(404, 230, 34, 19)
+    s.key("Control+a")
+    s.insert("鸽A蝶")
+    assert s.region(404, 230, 34, 19) == edited
+    s.insert("𪛖")
+    assert p.evaluate("document.activeElement.id") == "editor" and not p.locator("#retry").is_visible()
+    p.locator("#reset").click()
+    s.wait(320)
     s.capture("english")
-    print("Docs-only route, English UI, failed download and recovery passed", flush=True)
+    print("Docs-only route, English UI, failed downloads and late fonts during editing passed", flush=True)
 
 
 def run(browser, url, revision, output):

@@ -30,8 +30,19 @@ export class BrowserHost {
   }
 
   installFonts(fonts) {
+    if (fonts.length > 4) throw new Error("Expected at most two primary/fallback pairs");
+    this.uploadFonts(0, fonts);
+  }
+
+  addFallbacks(fonts) {
+    if (fonts.length !== 2) throw new Error("Expected regular and semibold fallback faces");
+    this.uploadFonts(4, fonts);
+    if (!this.module._ryn_enable_fallbacks()) throw new Error("Could not enable fallback faces");
+  }
+
+  uploadFonts(first, fonts) {
     for (const [slot, bytes] of fonts.entries()) {
-      const ptr = this.module._ryn_font(slot, bytes.byteLength);
+      const ptr = this.module._ryn_font(first + slot, bytes.byteLength);
       if (!ptr) throw new Error("Invalid font resource");
       this.module.HEAPU8.set(new Uint8Array(bytes), ptr);
     }
