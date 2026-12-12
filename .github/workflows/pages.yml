@@ -1,0 +1,79 @@
+name: Publish RynUI examples
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/pages.yml
+      - CMakeLists.txt
+      - CMakePresets.json
+      - cmake/**
+      - include/**
+      - src/**
+      - design-tokens/**
+      - docs/**
+      - examples/desktop/**
+      - gallery/ant-design/**/source-manifest.json
+      - third_party/**
+      - web/**
+      - tools/build_web.py
+      - tools/web_showcase/**
+      - tools/demo_reference_web/**
+      - tools/demo_differential/**
+      - tools/update_ant_design_gallery_catalog.py
+      - tools/package_desktop.py
+      - tests/web_assets.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Emscripten and the documentation tools
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/emsdk"
+          git clone --depth 1 --branch 5.0.7 https://github.com/emscripten-core/emsdk.git "$sdk"
+          test "$(git -C "$sdk" rev-parse HEAD)" = 41190c21c662e9cc1962aea94e71cbae9fd2fc87
+          "$sdk/emsdk" install 5.0.7
+          "$sdk/emsdk" activate 5.0.7
+          python3 -m venv "$RUNNER_TEMP/site-env"
+          "$RUNNER_TEMP/site-env/bin/python" -m pip install --require-hashes -r web/requirements.txt
+      - name: Build the WebAssembly applications
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          cmake --preset web-emscripten
+          cmake --build --preset web-emscripten-release --parallel 4
+      - name: Generate and check the static site
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          "$RUNNER_TEMP/site-env/bin/python" tools/build_web.py
+          python3 tests/web_assets.py
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: out/web-pages
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
