@@ -60,6 +60,11 @@ rynui_portable_test(theme_allocation "theme_allocation_benchmark.cpp")
 rynui_portable_test(input_scene_allocation "input_scene_allocation_benchmark.cpp")
 rynui_portable_test(text_editor_allocation "text_editor_allocation_benchmark.cpp")
 
+if(TARGET rynui_renderer_canvas)
+    rynui_portable_test(canvas_renderer "canvas_renderer_tests.cpp")
+    target_link_libraries(rynui_portable_canvas_renderer PRIVATE rynui_renderer_canvas)
+endif()
+
 if(TARGET rynui_renderer_recording)
     rynui_portable_test(composition_failure "composition_failure_tests.cpp")
     target_link_libraries(rynui_portable_composition_failure PRIVATE rynui_renderer_recording)

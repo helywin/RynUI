@@ -4,6 +4,7 @@
 #include <ryn/design_token.hpp>
 #include <ryn/string.hpp>
 #include <ryn/ui_dispatcher.hpp>
+#include <ryn/window_size.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -16,14 +17,6 @@ namespace ryn {
 namespace detail {
 struct DesktopWindow;
 } // namespace detail
-
-struct WindowSize final {
-    float width{};
-    float height{};
-    float scale{1};
-
-    friend bool operator==(const WindowSize&, const WindowSize&) = default;
-};
 
 // Cumulative counts for this window. A primitive may have both material and geometry changes.
 struct WindowStats final {

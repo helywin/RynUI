@@ -15,7 +15,8 @@ function(rynui_verify_core_includes source_directory)
                 string(REGEX MATCH "[<\"]([^>\"]+)[>\"]" include_match "${normalized}")
                 set(include_path "${CMAKE_MATCH_1}")
                 cmake_path(NORMAL_PATH include_path)
-                if(normalized MATCHES "[<\"](sdl[23]?/|sdl[^/>]*\\.h|platform/|windows\\.h|windowsx\\.h|d3d[^/>]*[/.]|dxgi|dwrite|wrl/|vulkan/|metal/|uikit/|android/|emscripten/|x11/|wayland|corefoundation/|appkit/|jni\\.h)"
+                if(normalized MATCHES "[<\"](sdl[23]?/|sdl[^/>]*\\.h|platform/|windows\\.h|windowsx\\.h|d3d[^/>]*[/.]|dxgi|dwrite|wrl/|vulkan/|metal/|uikit/|android/|emscripten(/|\\.h)|x11/|wayland|corefoundation/|appkit/|jni\\.h)"
+                        OR include_path MATCHES "(^|/)(platform/|ryn/browser\\.hpp$)"
                         OR (include_path MATCHES "(^|/)renderer/" AND
                             (NOT area STREQUAL "renderer/common" OR NOT include_path MATCHES "(^|/)renderer/common/")))
                     message(FATAL_ERROR "Portable Core include violation in ${source}: ${line}")
@@ -26,7 +27,7 @@ function(rynui_verify_core_includes source_directory)
 endfunction()
 
 function(rynui_assert_portable_link_closure root_target)
-    set(forbidden "SDL|PlatformFonts|renderer_sdl|platform_sdl|default_fonts|shadercross")
+    set(forbidden "SDL|PlatformFonts|renderer_sdl|platform_sdl|rynui_browser|default_fonts|shadercross")
     if("CORE_ONLY" IN_LIST ARGN)
         string(APPEND forbidden "|renderer_")
     endif()
@@ -91,7 +92,9 @@ function(rynui_verify_build_contract)
             "Environment before using the windows-msvc preset.")
     endif()
 
-    if(RYNUI_EXPECTED_TOOLCHAIN STREQUAL "msvc" AND NOT MSVC)
+    if(RYNUI_EXPECTED_TOOLCHAIN STREQUAL "emscripten" AND NOT EMSCRIPTEN)
+        message(FATAL_ERROR "Activate the Emscripten SDK before configuring the Web preset.")
+    elseif(RYNUI_EXPECTED_TOOLCHAIN STREQUAL "msvc" AND NOT MSVC)
         message(FATAL_ERROR "The selected preset requires MSVC.")
     elseif(RYNUI_EXPECTED_TOOLCHAIN STREQUAL "gcc"
             AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")

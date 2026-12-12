@@ -54,14 +54,22 @@ for entry in commands:
 assert not (options.source / "src/graphics/rounded_effect_gpu.hpp").exists()
 assert not (options.source / "src/graphics/rounded_effect_gpu.cpp").exists()
 for ninja in options.build.rglob("*.ninja"):
-    text = ninja.read_text(encoding="utf-8").lower()
-    assert not any(name in text for name in ("sdl3", "shadercross", "libdecor", "default_font_chain")), ninja
+    for line in ninja.read_text(encoding="utf-8").lower().splitlines():
+        # The Gallery fingerprint reads the entire source tree, including platform
+        # patches. Only its source list is metadata. Check commands and all build edges.
+        if line.startswith("build ") and "generated_gallery_demo_build.inc: custom_command " in line:
+            continue
+        assert not any(name in line for name in ("sdl3", "shadercross", "libdecor", "default_font_chain",
+                                                 "rynui_browser", "emscripten/")), (ninja, line[:250])
 
 with tempfile.TemporaryDirectory(prefix="rynui-boundary-") as temporary:
     root = Path(temporary)
     module = (options.source / "cmake").as_posix()
     for index, (settings, expected) in enumerate([
         ('set(RYNUI_PLATFORM_BACKEND HEADLESS)\nset(RYNUI_RENDER_BACKENDS SDL_GPU)', "SDL_GPU requires"),
+        ('set(RYNUI_PLATFORM_BACKEND HEADLESS)\nset(RYNUI_RENDER_BACKENDS CANVAS)', "CANVAS requires"),
+        ('set(RYNUI_PLATFORM_BACKEND BROWSER)\nset(RYNUI_RENDER_BACKENDS CANVAS)', "BROWSER requires"),
+        ('set(EMSCRIPTEN ON)\nset(RYNUI_PLATFORM_BACKEND BROWSER)\nset(RYNUI_RENDER_BACKENDS RECORDING)', "BROWSER requires"),
         ('set(RYNUI_PLATFORM_BACKEND UNKNOWN)', "Unsupported RYNUI_PLATFORM_BACKEND"),
         ('set(RYNUI_RENDER_BACKENDS UNKNOWN)', "Unsupported renderer backend"),
         ('set(RYNUI_RENDER_BACKENDS "")', "must select at least one"),
@@ -73,6 +81,9 @@ with tempfile.TemporaryDirectory(prefix="rynui-boundary-") as temporary:
         configure(project, expected)
     for index, (area, header) in enumerate([
         ("component", "SDL3/SDL.h"), ("input", "windows.h"),
+        ("runtime", "emscripten.h"), ("renderer/common", "emscripten/html5.h"),
+        ("component", "ryn/browser.hpp"), ("runtime", "../platform/browser/browser_host.hpp"),
+        ("component", "renderer/canvas/canvas_renderer.hpp"),
         ("renderer/common", "renderer/future_backend/device.hpp"),
         ("component", "renderer/common/scene_metrics.hpp"),
         ("graphics", "../renderer/common/scene_packing.hpp"),
@@ -94,6 +105,7 @@ with tempfile.TemporaryDirectory(prefix="rynui-boundary-") as temporary:
     configure(project, "forbidden dependency")
     for name, links in [
         ("direct", "target_link_libraries(core INTERFACE rynui_renderer_common)"),
+        ("browser", "target_link_libraries(core INTERFACE rynui_browser)"),
         ("conditional-alias", 'target_link_libraries(core INTERFACE "$<LINK_ONLY:$<$<CONFIG:Debug>:middle>>")\n'
          'target_link_libraries(middle INTERFACE common_alias)'),
     ]:
@@ -102,6 +114,7 @@ with tempfile.TemporaryDirectory(prefix="rynui-boundary-") as temporary:
         (project / "CMakeLists.txt").write_text(
             f'cmake_minimum_required(VERSION 3.25)\nproject(Guard NONE)\ninclude("{module}/RynUIArchitecture.cmake")\n'
             'add_library(core INTERFACE)\nadd_library(middle INTERFACE)\nadd_library(rynui_renderer_common INTERFACE)\n'
+            'add_library(rynui_browser INTERFACE)\n'
             'add_library(common_alias ALIAS rynui_renderer_common)\n'
             f'{links}\nrynui_assert_core_link_closure(core)\n', encoding="utf-8")
         configure(project, "forbidden dependency")

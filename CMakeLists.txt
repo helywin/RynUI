@@ -17,8 +17,15 @@ include(CTest)
 
 option(RYNUI_BUILD_EXAMPLES "Build RynUI examples" ON)
 include(RynUIBackends)
+if(RYNUI_HAS_BROWSER)
+    # The C dependencies (including FreeType) and C++ code must agree
+    # on the exception mechanism used for setjmp/longjmp.
+    add_compile_options("$<$<COMPILE_LANGUAGE:C>:-sSUPPORT_LONGJMP=wasm>"
+                        "$<$<COMPILE_LANGUAGE:CXX>:-fwasm-exceptions>")
+    add_link_options(-fwasm-exceptions)
+endif()
 set(RYNUI_EXPECTED_TOOLCHAIN "" CACHE STRING "Expected compiler family for preset validation")
-set_property(CACHE RYNUI_EXPECTED_TOOLCHAIN PROPERTY STRINGS "" msvc gcc clang)
+set_property(CACHE RYNUI_EXPECTED_TOOLCHAIN PROPERTY STRINGS "" msvc gcc clang emscripten)
 
 if(PROJECT_IS_TOP_LEVEL)
     rynui_verify_build_contract()
@@ -45,7 +52,7 @@ rynui_resolve_stb_image()
 rynui_resolve_qrcodegen()
 rynui_resolve_sheenbidi()
 rynui_resolve_pinned_linux_font_raster()
-if(RYNUI_BUILD_EXAMPLES OR BUILD_TESTING)
+if((RYNUI_BUILD_EXAMPLES AND NOT RYNUI_HAS_BROWSER) OR BUILD_TESTING)
     rynui_resolve_validation_fonts(
         RYNUI_VALIDATION_LATIN_FONT_FILE
         RYNUI_VALIDATION_CJK_FONT_FILE
@@ -57,8 +64,10 @@ add_subdirectory(src)
 rynui_verify_public_api("${CMAKE_CURRENT_SOURCE_DIR}/include/ryn")
 rynui_verify_core_includes("${CMAKE_CURRENT_SOURCE_DIR}/src")
 
-if(RYNUI_BUILD_EXAMPLES OR BUILD_TESTING)
+if((RYNUI_BUILD_EXAMPLES OR BUILD_TESTING) AND NOT RYNUI_HAS_BROWSER)
     include(RynUIGallerySupport)
+endif()
+if(RYNUI_BUILD_EXAMPLES OR BUILD_TESTING)
     add_library(rynui_desktop_workflows STATIC
         examples/desktop/devices.cpp
         examples/desktop/devices_page.cpp
@@ -71,7 +80,7 @@ if(RYNUI_BUILD_EXAMPLES OR BUILD_TESTING)
     target_include_directories(rynui_desktop_workflows PUBLIC "${PROJECT_SOURCE_DIR}/examples/desktop")
 endif()
 
-if(RYNUI_BUILD_EXAMPLES)
+if(RYNUI_BUILD_EXAMPLES AND NOT RYNUI_HAS_BROWSER)
     add_subdirectory(examples)
 endif()
 

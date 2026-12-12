@@ -7,6 +7,21 @@
   },
   "configurePresets": [
     {
+      "name": "web-emscripten",
+      "displayName": "Browser / WebAssembly + Canvas",
+      "inherits": "base",
+      "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+      "cacheVariables": {
+        "RYNUI_PLATFORM_BACKEND": "BROWSER",
+        "RYNUI_RENDER_BACKENDS": "CANVAS",
+        "RYNUI_EXPECTED_TOOLCHAIN": "emscripten",
+        "RYNUI_BUILD_EXAMPLES": "OFF",
+        "BUILD_TESTING": "OFF",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O2 -DNDEBUG",
+        "CMAKE_C_FLAGS_RELEASE": "-O2 -DNDEBUG"
+      }
+    },
+    {
       "name": "windows-msvc-headless",
       "displayName": "Windows MSVC / portable Core and Recording",
       "inherits": "windows-msvc",
@@ -113,6 +128,12 @@
     }
   ],
   "buildPresets": [
+    {
+      "name": "web-emscripten-release",
+      "configurePreset": "web-emscripten",
+      "configuration": "Release",
+      "targets": ["rynui_browser"]
+    },
     {
       "name": "windows-msvc-headless-debug",
       "configurePreset": "windows-msvc-headless",

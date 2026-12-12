@@ -420,6 +420,18 @@ target_include_directories(rynui_renderer_common PUBLIC
     "${PROJECT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(rynui_renderer_common PUBLIC rynui_graphics rynui_text_scene)
 
+if(RYNUI_HAS_BROWSER OR (BUILD_TESTING AND RYNUI_PLATFORM_BACKEND STREQUAL "HEADLESS"))
+    add_library(rynui_renderer_canvas STATIC
+        renderer/canvas/canvas_renderer.cpp
+        renderer/canvas/composition.cpp
+        renderer/canvas/storage.cpp
+        renderer/canvas/textures.cpp
+    )
+    rynui_configure_cpp_target(rynui_renderer_canvas)
+    target_link_libraries(rynui_renderer_canvas PUBLIC rynui_renderer_common)
+    rynui_assert_portable_link_closure(rynui_renderer_canvas)
+endif()
+
 if("RECORDING" IN_LIST RYNUI_RENDER_BACKENDS)
     add_library(rynui_renderer_recording STATIC renderer/recording/recording_renderer.cpp)
     rynui_configure_cpp_target(rynui_renderer_recording)
@@ -493,6 +505,18 @@ target_link_libraries(
         rynui_string
         rynui_theme
 )
+
+if(RYNUI_HAS_BROWSER)
+    add_library(rynui_browser STATIC platform/browser/browser_host.cpp)
+    add_library(RynUI::Browser ALIAS rynui_browser)
+    rynui_configure_cpp_target(rynui_browser)
+    target_link_libraries(rynui_browser PUBLIC RynUI::RynUI PRIVATE rynui_renderer_canvas)
+    target_link_options(rynui_browser INTERFACE
+        --no-entry -fwasm-exceptions -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web
+        -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=2097152 -sINITIAL_MEMORY=33554432
+        -sEXPORTED_FUNCTIONS=_free -sEXPORTED_RUNTIME_METHODS=HEAPU8,stringToNewUTF8
+    )
+endif()
 
 if(RYNUI_HAS_SDL_GPU)
     add_library(rynui_desktop STATIC desktop/desktop_host.cpp)

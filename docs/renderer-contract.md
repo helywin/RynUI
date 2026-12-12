@@ -1,6 +1,14 @@
 # Renderer 合同
 
-035 建立共同 renderer 边界，036 分离 Quad/Glyph logical CPU scene 与 GPU 打包，037 完成 Effect packing 与 Core 的依赖隔离，038 集中收口纹理源视图、必需能力与资源输入限制；051 为 retained glyph 增加共同旋转，logical scene v3 / packed ABI v2。实现与验收状态以各 change 的 tasks 和 evidence 为准。Android、iOS、Web 与新 GPU renderer 属于后续工作。
+035 建立共同 renderer 边界，036 分离 Quad/Glyph logical CPU scene 与 GPU 打包，037 完成 Effect packing 与 Core 的依赖隔离，038 集中收口纹理源视图、必需能力与资源输入限制；051 为 retained glyph 增加共同旋转，logical scene v3 / packed ABI v2。实现与验收状态以各 change 的 tasks 和 evidence 为准。Android、iOS 与新 GPU renderer 属于后续工作。
+
+## Web Canvas 后端
+
+`web-emscripten` 组合 BROWSER 宿主和 CANVAS 后端。组件、逻辑场景、SceneResources 及打包过程与桌面端共用。Core 与 renderer/common 不依赖 Emscripten。浏览器宿主按 CSS 逻辑宽高与当前设备比例设置 SceneDeviceMetrics，准备字体，处理输入，使用 CallbackFramePump 合并帧请求。Canvas 2D 只负责呈现提交完成的 RGBA8 像素。构建方式见 [Web 预设](development/building.md#web-预设)。
+
+- 上传阶段按类型和所有者核对资源，复制源数据并保留行距语义。仅当提交时所有目标仍然有效，才把修改写入工作缓冲区。取消或失败不会部分覆盖已呈现数据。
+- 软件后端按场景顺序处理 Quad、R8 字形、图像及 RoundedEffect。字体采用 direct 覆盖率。未声明的固定对照覆盖率转换由公用预检拒绝。局部合成使用预乘色，按 crop 处理遮罩、透明度组与背景高斯模糊，最终绘制到不透明背景。
+- 纹理边长上限为 4096，画布边长上限为 8192，单个缓冲区与合成目标总预算分别为 64 MiB。帧输出最多 16 Mi 个像素。体验站另行约束显示比例，控制高分屏的内存和栅格开销。Web 使用软件合成，不提供桌面 GPU 的性能保证。
 
 ## Logical CPU scene v3
 
