@@ -1464,6 +1464,14 @@ target_include_directories(rynui_ui_dispatcher_tests PRIVATE "${PROJECT_SOURCE_D
 target_link_libraries(rynui_ui_dispatcher_tests PRIVATE rynui_runtime rynui_reactive)
 add_test(NAME rynui.ui_dispatcher COMMAND rynui_ui_dispatcher_tests)
 
+add_executable(rynui_desktop_workflows_tests desktop_workflows_tests.cpp)
+rynui_configure_cpp_target(rynui_desktop_workflows_tests)
+target_link_libraries(rynui_desktop_workflows_tests PRIVATE rynui_desktop_workflows rynui_components rynui_text_input_session)
+target_compile_definitions(rynui_desktop_workflows_tests PRIVATE
+    "RYNUI_VALIDATION_LATIN_FONT=\"${RYNUI_VALIDATION_LATIN_FONT_FILE}\""
+    "RYNUI_VALIDATION_CJK_FONT=\"${RYNUI_VALIDATION_CJK_FONT_FILE}\"")
+add_test(NAME rynui.desktop_workflows COMMAND rynui_desktop_workflows_tests)
+
 if(NOT RYNUI_HAS_SDL_GPU)
     # Reuse affected interaction and container contracts in HEADLESS builds.
     foreach(retained_boundary_contract IN ITEMS selection_component modal_component popconfirm_component input_component)
@@ -3451,6 +3459,26 @@ if(RYNUI_HAS_SDL_GPU)
                 -- "$<TARGET_FILE:rynui_desktop_native_tests>" vulkan --present-on-reopen)
         set_tests_properties(rynui.desktop_vulkan_private PROPERTIES
             ENVIRONMENT "SDL_GPU_DRIVER=vulkan" LABELS "linux;gpu;private-wayland" TIMEOUT 180 RUN_SERIAL TRUE)
+    endif()
+
+    add_executable(rynui_desktop_pages_native_tests desktop_pages_native_tests.cpp)
+    rynui_configure_cpp_target(rynui_desktop_pages_native_tests)
+    rynui_target_desktop(rynui_desktop_pages_native_tests)
+    target_link_libraries(rynui_desktop_pages_native_tests PRIVATE
+        rynui_desktop_workflows rynui_components rynui_renderer_sdl SDL3::SDL3)
+    set(desktop_images "${PROJECT_SOURCE_DIR}/out/110-desktop/${RYNUI_CONFIGURE_PRESET}/$<CONFIG>/images")
+    if(WIN32)
+        add_test(NAME rynui.desktop_pages_d3d12_hidden
+            COMMAND rynui_desktop_pages_native_tests direct3d12 "${desktop_images}")
+        set_tests_properties(rynui.desktop_pages_d3d12_hidden PROPERTIES
+            ENVIRONMENT "SDL_GPU_DRIVER=direct3d12" LABELS "windows;gpu;hidden" TIMEOUT 180 RUN_SERIAL TRUE)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME rynui.desktop_pages_vulkan_private
+            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/run_background_wayland.py"
+                --timeout 210 --log-dir "${desktop_images}/wayland"
+                -- "$<TARGET_FILE:rynui_desktop_pages_native_tests>" vulkan "${desktop_images}")
+        set_tests_properties(rynui.desktop_pages_vulkan_private PROPERTIES
+            ENVIRONMENT "SDL_GPU_DRIVER=vulkan" LABELS "linux;gpu;private-wayland" TIMEOUT 240 RUN_SERIAL TRUE)
     endif()
 
     add_executable(rynui_demo_differential_calibration demo_differential_calibration_main.cpp)

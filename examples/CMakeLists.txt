@@ -1,3 +1,11 @@
+add_executable(rynui_device_monitor desktop/monitor_main.cpp desktop/system_sampler.cpp)
+add_executable(rynui_device_manager desktop/manager_main.cpp)
+foreach(target IN ITEMS rynui_device_monitor rynui_device_manager)
+    rynui_configure_cpp_target(${target})
+    target_link_libraries(${target} PRIVATE rynui_desktop_workflows)
+    rynui_target_desktop(${target})
+endforeach()
+
 add_executable(rynui_minimal minimal/main.cpp)
 rynui_configure_cpp_target(rynui_minimal)
 target_link_libraries(rynui_minimal PRIVATE RynUI::RynUI rynui_renderer_sdl)
@@ -114,6 +122,7 @@ target_compile_definitions(
 )
 rynui_assert_no_link_dependency_matching(rynui_token_gallery "[Ss]hader[Cc]ross")
 rynui_embed_target_shaders(rynui_token_gallery)
+rynui_install_desktop(rynui_device_monitor rynui_device_manager rynui_token_gallery)
 
 # Explicit preparation for the fixed-font acceptance modes, outside the default build.
 add_custom_target(rynui_token_gallery_acceptance_fonts

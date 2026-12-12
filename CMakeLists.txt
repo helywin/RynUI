@@ -59,6 +59,16 @@ rynui_verify_core_includes("${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 if(RYNUI_BUILD_EXAMPLES OR BUILD_TESTING)
     include(RynUIGallerySupport)
+    add_library(rynui_desktop_workflows STATIC
+        examples/desktop/devices.cpp
+        examples/desktop/devices_page.cpp
+        examples/desktop/monitor.cpp
+        examples/desktop/monitor_page.cpp
+        examples/desktop/pages.cpp
+    )
+    rynui_configure_cpp_target(rynui_desktop_workflows)
+    target_link_libraries(rynui_desktop_workflows PRIVATE RynUI::RynUI)
+    target_include_directories(rynui_desktop_workflows PUBLIC "${PROJECT_SOURCE_DIR}/examples/desktop")
 endif()
 
 if(RYNUI_BUILD_EXAMPLES)
