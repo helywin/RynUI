@@ -15,7 +15,7 @@
         "RYNUI_PLATFORM_BACKEND": "BROWSER",
         "RYNUI_RENDER_BACKENDS": "CANVAS",
         "RYNUI_EXPECTED_TOOLCHAIN": "emscripten",
-        "RYNUI_BUILD_EXAMPLES": "OFF",
+        "RYNUI_BUILD_EXAMPLES": "ON",
         "BUILD_TESTING": "OFF",
         "CMAKE_CXX_FLAGS_RELEASE": "-O2 -DNDEBUG",
         "CMAKE_C_FLAGS_RELEASE": "-O2 -DNDEBUG"
@@ -132,7 +132,7 @@
       "name": "web-emscripten-release",
       "configurePreset": "web-emscripten",
       "configuration": "Release",
-      "targets": ["rynui_browser"]
+      "targets": ["rynui_showcase"]
     },
     {
       "name": "windows-msvc-headless-debug",

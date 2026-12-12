@@ -80,7 +80,9 @@ if(RYNUI_BUILD_EXAMPLES OR BUILD_TESTING)
     target_include_directories(rynui_desktop_workflows PUBLIC "${PROJECT_SOURCE_DIR}/examples/desktop")
 endif()
 
-if(RYNUI_BUILD_EXAMPLES AND NOT RYNUI_HAS_BROWSER)
+if(RYNUI_BUILD_EXAMPLES AND RYNUI_HAS_BROWSER)
+    add_subdirectory(web)
+elseif(RYNUI_BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif()
 

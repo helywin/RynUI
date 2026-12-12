@@ -11,7 +11,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE_ROOTS = {"include", "src", "examples", "tests", "shaders"}
+SOURCE_ROOTS = {"include", "src", "examples", "tests", "shaders", "web"}
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hlsl", ".hlsli"}
 
 

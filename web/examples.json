@@ -1,0 +1,128 @@
+[
+  {
+    "id": "orders",
+    "title": "订单管理",
+    "english": "Orders",
+    "icon": "receipt",
+    "hint": "打开一笔订单的详情，确认发货。也可以新建订单，再用客户名称搜索。",
+    "hintEn": "Open the first order and confirm shipment. Create an order, then find it by customer name.",
+    "files": [
+      "web/orders.cpp"
+    ],
+    "components": [
+      ["table","明细和操作列","TableProps<Order>"],
+      ["segmented","按履约状态筛选","SegmentedProps"],
+      ["statistic","金额和数量汇总","StatisticProps"],
+      ["input","查找订单","Input(InputProps"],
+      ["tag","彩色状态标签","TagProps"],
+      ["steps","履约进度","StepsProps"],
+      ["modal","查看订单详情","ModalProps"],
+      ["form","新建订单","FormProps"],
+      ["pagination","切换订单页","PaginationProps"],
+      ["grid","分配指标宽度","RowProps"],
+      ["button","创建操作","ButtonProps"]
+    ]
+  },
+  {
+    "id": "board",
+    "title": "项目看板",
+    "english": "Kanban",
+    "icon": "board",
+    "hint": "选择一位成员，点「开始」或「完成」移动任务。也可以编辑负责人，试试进度条如何变化。",
+    "hintEn": "Filter by team member. Move a task with 开始 or 完成, edit its owner, or reopen it with 重开.",
+    "files": [
+      "web/board.cpp"
+    ],
+    "components": [
+      ["listy","按任务编号保留卡片","ListyProps"],
+      ["card","任务卡片","CardProps"],
+      ["tag","优先级","TagProps"],
+      ["progress","当前成员的完成率","ProgressProps"],
+      ["segmented","切换成员","SegmentedProps"],
+      ["form","编辑任务","FormProps"],
+      ["select","负责人和优先级","SelectProps"],
+      ["badge","各列任务数","BadgeProps"],
+      ["button","切换任务状态","ButtonProps"]
+    ]
+  },
+  {
+    "id": "onboarding",
+    "title": "团队向导",
+    "english": "Team setup",
+    "icon": "steps",
+    "hint": "先留空点「下一步」，再填写团队信息。选择人数和方案，返回修改后核对预计费用。",
+    "hintEn": "Try submitting an empty form, then choose a plan and seat count. Go back, change a value and review the estimate.",
+    "files": [
+      "web/onboarding.cpp"
+    ],
+    "components": [
+      ["form","必填校验与错误定位","FormProps"],
+      ["tabs","按进度开放步骤","TabsProps"],
+      ["input","团队名称","InputProps"],
+      ["select","团队类型","SelectProps"],
+      ["segmented","订阅与名额","SegmentedProps"],
+      ["switch","工作摘要设置","SwitchProps"],
+      ["alert","表单提示","AlertProps"],
+      ["result","创建成功","ResultProps"]
+    ]
+  },
+  {
+    "id": "devices",
+    "title": "设备管理",
+    "english": "Devices",
+    "icon": "devices",
+    "hint": "搜索「车间」，按状态筛选。编辑一台设备或添加一条记录，看看表格与分页如何更新。",
+    "hintEn": "Search for DV-00, filter by status, then edit a device or add a record. Try clearing a required field.",
+    "files": [
+      "examples/desktop/devices_page.cpp",
+      "examples/desktop/devices.cpp",
+      "examples/desktop/devices.hpp"
+    ],
+    "components": [
+      ["input","名称、编号或区域","InputProps"],
+      ["select","状态选择","SelectProps"],
+      ["table","设备台账","TableProps<Device>"],
+      ["badge","在线状态","BadgeProps"],
+      ["pagination","设备分页","PaginationProps"],
+      ["form","设备信息校验","FormProps"],
+      ["modal","编辑弹窗","ModalProps"]
+    ]
+  },
+  {
+    "id": "monitor",
+    "title": "设备监控",
+    "english": "Monitor",
+    "icon": "monitor",
+    "hint": "这是模拟数据。暂停采集，滚动查看记录，清空后再开始。网页不读取本机传感器。",
+    "hintEn": "These readings are simulated. Pause to inspect the log, clear it, then restart. No device sensors are accessed.",
+    "files": [
+      "examples/desktop/monitor_page.cpp",
+      "examples/desktop/monitor.cpp",
+      "web/showcase.cpp"
+    ],
+    "components": [
+      ["statistic","实时指标","StatisticProps"],
+      ["table","滚动采样记录","TableProps<LogEntry>"],
+      ["card","指标和记录分组","CardProps"],
+      ["badge","运行状态","BadgeProps"],
+      ["button","暂停与继续","onClick(toggle)"],
+      ["icon","播放和暂停图标","IconProps"]
+    ]
+  },
+  {
+    "id": "counter",
+    "title": "计数器",
+    "english": "Counter",
+    "icon": "counter",
+    "hint": "点「增加」，再按「归零」。看看一个 Signal 如何同时更新标题和按钮状态。",
+    "hintEn": "Increment the count with 增加 and reset it with 归零. One Signal updates both the heading and the reset button.",
+    "files": [
+      "web/counter.hpp"
+    ],
+    "components": [
+      ["button","点击与禁用状态","ButtonProps"],
+      ["typography","响应式数字","TitleProps"],
+      ["flex","水平与垂直居中","FlexProps"]
+    ]
+  }
+]

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="在浏览器里操作 RynUI 的 C++ 示例，查看组件用法、源码与文档。Interactive C++ UI examples, source code and documentation.">
+  <title>RynUI · 应用示例</title>
+  <link rel="icon" href="@assets@/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="@assets@/site.css">
+  <script>
+    try {
+      document.documentElement.dataset.theme = localStorage.getItem("ryn-theme") || "light";
+    } catch { document.documentElement.dataset.theme = "light"; }
+  </script>
+  <script type="module" src="@assets@/site.js"></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="shell top">
+      <a class="brand" href="#orders" aria-label="RynUI">
+        <img src="@assets@/logo.svg" alt="" width="32" height="32">
+        <strong>RynUI</strong><span class="version">v@version@</span>
+      </a>
+      <nav class="primary" aria-label="RynUI">
+        <a id="home" href="#orders" data-en="Examples">应用示例</a>
+        <a id="manual" href="#docs/web" data-en="Docs">开发文档</a>
+      </nav>
+      <div class="tools">
+        <button id="search" data-icon="search" class="search">
+          <span data-en="Find a component">搜索组件和文档</span><kbd>Ctrl K</kbd>
+        </button>
+        <button id="language" class="tool" aria-label="Switch to English">EN</button>
+        <button id="theme" class="tool" data-icon="moon" aria-label="切换主题"></button>
+        <a id="github" href="https://github.com/helywin/RynUI" class="tool" data-icon="github"
+           aria-label="GitHub" target="_blank" rel="noopener noreferrer"></a>
+      </div>
+    </div>
+  </header>
+  <main class="shell">
+    <p id="startup" role="status">正在加载示例与文档…</p>
+    <noscript>启用 JavaScript 即可运行示例，也可以在 <a href="https://github.com/helywin/RynUI">GitHub</a> 查看源码。</noscript>
+    <div id="examples" hidden>
+      <div class="bar">
+        <nav id="apps" class="rail" aria-label="应用示例"></nav>
+        <select id="choose-app" aria-label="切换应用示例"></select>
+        <div class="actions">
+          <button id="reset" data-icon="reset"><span data-en="Reset">重置</span></button>
+          <button id="share" data-icon="link"><span data-en="Share">分享</span></button>
+          <button id="expand" data-icon="expand" aria-label="放大示例"></button>
+        </div>
+      </div>
+      <div id="workspace">
+        <section id="stage" aria-label="RynUI">
+          <div id="stage-info" hidden></div>
+          <div id="scroller" tabindex="-1">
+            <div class="frame">
+              <canvas id="canvas" tabindex="0" aria-describedby="keys"></canvas>
+              <textarea id="editor" tabindex="-1" aria-label="RynUI 输入" autocapitalize="off"
+                        autocomplete="off" spellcheck="false"></textarea>
+            </div>
+          </div>
+          <div id="loading" role="status" aria-live="polite">
+            <img src="@assets@/logo.svg" width="42" height="42" alt="">
+            <span id="progress">正在加载示例…</span>
+            <progress id="download" max="100"></progress>
+            <button class="primary-button" id="retry" hidden data-en="Try again">重新加载</button>
+          </div>
+          <div class="footnote">
+            <span id="backend" data-icon="chip">C++20 · WebAssembly · Canvas 2D</span>
+            <span id="keys" data-en="Tab to navigate · Esc, then Tab to leave">Tab 切换控件 · Esc 后按 Tab 离开示例</span>
+          </div>
+        </section>
+        <aside id="inspector">
+          <nav class="modes" aria-label="示例资料">
+            <a id="components" href="#orders" data-icon="blocks"><span data-en="Parts">组件</span></a>
+            <a id="source" href="#orders/code" data-icon="code"><span data-en="Source">源码</span></a>
+            <a id="guide" href="#orders/docs" data-icon="book"><span data-en="Docs">文档</span></a>
+          </nav>
+          <section id="panel"></section>
+        </aside>
+      </div>
+    </div>
+    <div id="reader" hidden>
+      <aside id="directory"></aside>
+      <article id="article" class="article" tabindex="-1"></article>
+    </div>
+  </main>
+  <footer class="shell">
+    <span>RynUI · C++20</span>
+    <a id="revision" target="_blank" rel="noopener noreferrer"></a>
+    <a href="@assets@/licenses/" data-en="Third-party notices">第三方许可</a>
+    <a href="https://github.com/helywin/RynUI/issues" target="_blank" rel="noopener noreferrer" data-en="Report a problem">反馈问题</a>
+  </footer>
+  <dialog id="finder">
+    <div class="dialog-title"><strong data-en="Components and guides">组件和指南</strong>
+      <button data-icon="close" id="close-search" aria-label="关闭"></button>
+    </div>
+    <div id="results"></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
