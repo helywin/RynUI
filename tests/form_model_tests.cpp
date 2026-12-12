@@ -56,6 +56,27 @@ void values_validation_reset() {
     check(rejected, "nonfinite number accepted");
 }
 
+void unicode_whitespace() {
+    auto model = std::make_shared<FormModel>();
+    auto text = make_form_field(String{});
+    FormRule rule;
+    rule.whitespace = true;
+    rule.message = String{u8"Blank"};
+    configure_form_rules(text, {rule}, false);
+    model->add(String{u8"name"}, text);
+    for (const auto& value : {String{u8" \t"}, String{u8"\u3000"}, String{u8"\r\n\u00a0\u2028"}}) {
+        write_form_field(text, value);
+        const auto result = model->validate();
+        check(result && !result->valid() && text->error.get() == *rule.message, "accepted whitespace-only text");
+    }
+    for (const auto& value : {String{}, String{u8"\u3000设备 1 "}}) {
+        write_form_field(text, value);
+        const auto result = model->validate();
+        check(result && result->valid() && read_form_field(text) == FormValue{value},
+              "optional empty or nonblank field was rejected or rewritten");
+    }
+}
+
 void registration_and_focus() {
     auto model = std::make_shared<FormModel>();
     auto field = make_form_field(String{});
@@ -235,6 +256,7 @@ int main() {
     try {
         deep_values_and_exact_numbers();
         values_validation_reset();
+        unicode_whitespace();
         registration_and_focus();
         controlled_and_reentrancy();
         error_observer_invalidates_publication();

@@ -1,5 +1,6 @@
 #include "component/form_model.hpp"
 #include "component/exact_decimal.hpp"
+#include "input/text_boundary.hpp"
 #include "text/text_engine.hpp"
 #include <charconv>
 #include <limits>
@@ -191,8 +192,11 @@ std::vector<FormStoredIssue> FormModel::validate_rules(const std::shared_ptr<For
             invalid |= rule.length && size != *rule.length;
             invalid |= rule.min_length && size < *rule.min_length;
             invalid |= rule.max_length && size > *rule.max_length;
-            invalid |=
-                rule.whitespace && string && std::ranges::all_of(scalars, [](const auto& v) { return v.whitespace; });
+            // Text layout marks only breakable blanks. Validation follows the
+            // editor's Unicode classification, including ideographic spaces.
+            invalid |= rule.whitespace && string && std::ranges::all_of(scalars, [](const auto& v) {
+                           return input::text_word_class(v.value) == input::TextWordClass::whitespace;
+                       });
             invalid |=
                 rule.minimum && (!numeric || numeric->compare(*ExactDecimal::parse(rule.minimum->text().bytes())) < 0);
             invalid |=

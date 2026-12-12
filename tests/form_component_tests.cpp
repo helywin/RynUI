@@ -614,7 +614,8 @@ void controlled_authority_and_checkbox_generation() {
         Fixture f;
         FormRef form;
         Signal<String> authority{String{u8"authority"}};
-        FormField<String> field{String{u8"initial"}, authority, [](String) {}};
+        std::vector<String> proposals;
+        FormField<String> field{String{u8"initial"}, authority, [&](String value) { proposals.push_back(value); }};
         InputRef ref;
         f.services.mount(Content{[&] {
             Form(FormProps{}.ref(form), FormContent{[&] {
@@ -626,10 +627,16 @@ void controlled_authority_and_checkbox_generation() {
         sync(f);
         const auto input = f.inputs.mounted_inputs().front();
         type(f, ref, String{u8"draft"});
-        check(form.validate()->valid() && field.get() == String{u8"authority"} &&
-                  f.inputs.editors().require(input.editor).value() == "draft",
-              "validation discarded controlled text draft");
-        check(form.reset() && field.get() == String{u8"authority"} &&
+        const auto& editor = f.inputs.editors().require(input.editor);
+        check(proposals == std::vector<String>{String{u8"draft"}} && editor.value() == "authority",
+              "controlled text did not reconcile a rejected proposal");
+        const auto revision = editor.revision();
+        const auto result = form.validate();
+        check(result && result->valid() && field.get() == authority.get() && editor.value() == "authority" &&
+                  editor.revision() == revision && proposals.size() == 1,
+              "validation rewrote a controlled editor or replayed its proposal");
+        check(form.reset() && proposals.size() == 2 && proposals.back() == String{u8"initial"} &&
+                  field.get() == String{u8"authority"} &&
                   f.inputs.editors().require(input.editor).value() == "authority",
               "text reset forged rejected authority or retained old draft");
     }
