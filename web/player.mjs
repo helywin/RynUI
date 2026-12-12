@@ -3,14 +3,14 @@ import { BrowserHost } from "./host.js";
 const get = id => document.getElementById(id);
 const asset = file => new URL(file, import.meta.url);
 
-async function bytes(url) {
-  const response = await fetch(asset(url));
+async function bytes(url, signal) {
+  const response = await fetch(asset(url), {signal});
   if (!response.ok) throw new Error(`${response.status}: ${url}`);
   return response.arrayBuffer();
 }
 
-async function download(size) {
-  const response = await fetch(asset("app.wasm.gz"));
+async function download(size, signal) {
+  const response = await fetch(asset("app.wasm.gz"), {signal});
   if (!response.ok) throw new Error(`WebAssembly HTTP ${response.status}`);
   const reader = response.body.getReader();
   const chunks = [];
@@ -69,6 +69,7 @@ export class Player {
   async load() {
     if (this.pending) return;
     this.pending = true;
+    const controller = new AbortController();
     get("loading").hidden = false;
     get("progress").textContent = this.t("正在加载示例…", "Loading example…");
     get("download").hidden = false;
@@ -77,8 +78,8 @@ export class Player {
     try {
       const [factory, wasmBinary, fonts] = await Promise.all([
         import(this.retried ? "./app.js?retry=" + Date.now() : "./app.js"),
-        download(this.catalog.moduleBytes),
-        Promise.all(this.catalog.fonts.map(name => bytes("fonts/" + name)))
+        download(this.catalog.moduleBytes, controller.signal),
+        Promise.all(this.catalog.fonts.map(name => bytes("fonts/" + name, controller.signal)))
       ]);
       get("progress").textContent = this.t("正在启动 RynUI…", "Starting RynUI…");
       const module = await factory.default({wasmBinary});
@@ -92,6 +93,8 @@ export class Player {
       };
       this.sync();
     } catch (error) {
+      // Release the network for the inspector and retry when one asset fails.
+      controller.abort();
       this.error(error);
     } finally {
       this.pending = false;

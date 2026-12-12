@@ -4,6 +4,7 @@
 #include <ryn/button.hpp>
 #include <ryn/card.hpp>
 #include <ryn/flex.hpp>
+#include <ryn/grid.hpp>
 #include <ryn/icon.hpp>
 #include <ryn/statistic.hpp>
 #include <ryn/table.hpp>
@@ -34,16 +35,21 @@ using Metric = std::optional<double> Reading::*;
 
 void metricCard(Spacing spacing, const std::shared_ptr<Monitor>& model, String title, Metric metric, String unit,
                 Binding<String> description) {
+    const auto reading = StatisticProps{}
+                             .title(title)
+                             .precision(1)
+                             .value(ryn::bind([=] {
+                                 const auto& value = model->reading.get().*metric;
+                                 return value ? StatisticValue{*value} : StatisticValue{u8"—"};
+                             }))
+                             .suffix(ryn::bind([=] { return model->reading.get().*metric ? unit : String{}; }));
+    if (spacing.narrow) {
+        Col(ColProps{}.span(8), [=] { Statistic(reading); });
+        return;
+    }
     Card(CardProps{}.layout(fill()), [=] {
         Flex(FlexProps{}.vertical(true).gap(dp(spacing.inlineGap)), [=] {
-            Statistic(StatisticProps{}
-                          .title(title)
-                          .precision(1)
-                          .value(ryn::bind([=] {
-                              const auto& value = model->reading.get().*metric;
-                              return value ? StatisticValue{*value} : StatisticValue{u8"—"};
-                          }))
-                          .suffix(ryn::bind([=] { return model->reading.get().*metric ? unit : String{}; })));
+            Statistic(reading);
             Text(TypographyProps{}.type(TypographyType::Secondary).content(description).ellipsis(TypographyEllipsis{}));
         });
     });
@@ -71,8 +77,31 @@ void records(Spacing spacing, Binding<WindowSize> viewport, const std::shared_pt
             [] { Text(u8"清空记录"); }, [] { Icon(IconProps{}.name(IconName::ClearOutlined)); });
     }};
     Card(
-        CardProps{}.title(u8"采集记录"),
+        CardProps{}.size(spacing.cardSize).title(u8"采集记录"),
         [=] {
+            std::vector<TableColumn<LogEntry>> columns{
+                {u8"time", u8"时间",
+                 [](TableCell<LogEntry> cell) {
+                     Text(TypographyProps{}.content(ryn::bind([cell] { return cell.value().time; })));
+                 }},
+                {u8"event", u8"事件",
+                 [](TableCell<LogEntry> cell) {
+                     Text(TypographyProps{}.content(ryn::bind([cell] { return cell.value().event; })));
+                 }},
+                metricColumn(u8"cpu", spacing.narrow ? String{u8"CPU"} : String{u8"CPU 使用率"}, &Reading::cpu, u8"%"),
+                metricColumn(u8"memory", spacing.narrow ? String{u8"内存"} : String{u8"内存使用率"}, &Reading::memory,
+                             u8"%"),
+            };
+            if (spacing.narrow) {
+                const auto width = ryn::bind([viewport, spacing, count = float(columns.size())] {
+                    return spacing.cardContentWidth(viewport.get().width) / count;
+                });
+                for (auto& column : columns) {
+                    column.width(width);
+                }
+            } else {
+                columns.push_back(metricColumn(u8"temperature", u8"CPU 温度", &Reading::temperature, u8" °C"));
+            }
             Table(
                 TableProps<LogEntry>{}
                     .dataSource(model->log)
@@ -81,19 +110,7 @@ void records(Spacing spacing, Binding<WindowSize> viewport, const std::shared_pt
                     .size(ControlSize::Middle)
                     .scrollY(ryn::bind([=] { return spacing.logHeight(viewport.get().height); }))
                     .virtualRows(TableVirtualization{.row_height = spacing.row})
-                    .columns({
-                        {u8"time", u8"时间",
-                         [](TableCell<LogEntry> cell) {
-                             Text(TypographyProps{}.content(ryn::bind([cell] { return cell.value().time; })));
-                         }},
-                        {u8"event", u8"事件",
-                         [](TableCell<LogEntry> cell) {
-                             Text(TypographyProps{}.content(ryn::bind([cell] { return cell.value().event; })));
-                         }},
-                        metricColumn(u8"cpu", u8"CPU 使用率", &Reading::cpu, u8"%"),
-                        metricColumn(u8"memory", u8"内存使用率", &Reading::memory, u8"%"),
-                        metricColumn(u8"temperature", u8"CPU 温度", &Reading::temperature, u8" °C"),
-                    }),
+                    .columns(std::move(columns)),
                 TableEmpty{[] { Text(TypographyProps{}.type(TypographyType::Secondary).content(u8"暂无采集记录")); }});
         },
         std::move(slots));
@@ -103,7 +120,7 @@ void records(Spacing spacing, Binding<WindowSize> viewport, const std::shared_pt
 
 void monitorPage(const ThemeConfig& config, Binding<WindowSize> viewport, const std::shared_ptr<Monitor>& model,
                  std::function<void()> toggle) {
-    const Spacing spacing{resolve_theme(config)};
+    const Spacing spacing{resolve_theme(config), viewport.get().width < Spacing::fullWidth};
     page(
         config, viewport, spacing, u8"设备监控",
         [model] {
@@ -126,7 +143,7 @@ void monitorPage(const ThemeConfig& config, Binding<WindowSize> viewport, const 
                 });
         },
         [=] {
-            Flex(FlexProps{}.gap(dp(spacing.gap)), [=] {
+            const auto metrics = [=] {
                 metricCard(spacing, model, u8"CPU 使用率", &Reading::cpu, u8"%", ryn::bind([model] {
                                const auto& reading = model->reading.get();
                                if (reading.cpu) {
@@ -142,7 +159,13 @@ void monitorPage(const ThemeConfig& config, Binding<WindowSize> viewport, const 
                                return model->reading.get().temperature ? String{u8"处理器传感器"}
                                                                        : String{u8"传感器不可用"};
                            }));
-            });
+            };
+            if (spacing.narrow) {
+                Card(CardProps{}.size(spacing.cardSize),
+                     [=] { Row(RowProps{}.gutter(dp(spacing.gap)).align(RowAlign::Middle), metrics); });
+            } else {
+                Flex(FlexProps{}.gap(dp(spacing.gap)), metrics);
+            }
             records(spacing, viewport, model);
         });
 }

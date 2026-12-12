@@ -43,6 +43,8 @@ struct Board final {
                                                       {u8"WEB-20", u8"接入站内搜索", members[1], priorities[0], 2}}};
     unsigned next{27};
     Signal<String> filter{String{u8"全部成员"}};
+    Signal<String> active{columns.front()};
+    Signal<std::size_t> current{1};
     Signal<bool> editing{false};
     Signal<String> editingId{String{}};
     FormRef form;
@@ -70,6 +72,10 @@ struct Board final {
         return items;
     }
 
+    std::size_t activeStage() const {
+        return std::ranges::find(columns, active.get()) - columns.begin();
+    }
+
     Task find(const String& id) const {
         const auto& all = tasks.get();
         const auto it = std::ranges::find(all, id, &Task::id);
@@ -81,8 +87,12 @@ struct Board final {
         auto it = std::ranges::find(data, id, &Task::id);
         if (it != data.end()) {
             it->stage = (it->stage + 1) % columns.size();
-            std::rotate(data.begin(), it, std::next(it));
-            tasks.set(std::move(data));
+            batch([&] {
+                active.set(columns[it->stage]);
+                current.set(1);
+                std::rotate(data.begin(), it, std::next(it));
+                tasks.set(std::move(data));
+            });
         }
     }
 
@@ -116,6 +126,10 @@ struct Board final {
         const bool hidden = !matches(*it);
         batch([&] {
             editing.set(false);
+            active.set(columns[it->stage]);
+            if (editingId.get().empty() || hidden) {
+                current.set(1);
+            }
             if (hidden) {
                 filter.set(u8"全部成员");
             }
@@ -126,7 +140,7 @@ struct Board final {
 
 using Project = std::shared_ptr<Board>;
 
-void taskCard(const Project& model, Spacing spacing, std::size_t index, ListyItemView<String> item) {
+void taskCard(const Project& model, Spacing spacing, ListyItemView<String> item) {
     const auto id = item.key;
     Card(CardProps{}.size(CardSize::Small).layout(LayoutStyle{}.margin_bottom(dp(spacing.inlineGap))), [=] {
         Flex(FlexProps{}.vertical(true).gap(dp(spacing.inlineGap)), [=] {
@@ -148,9 +162,13 @@ void taskCard(const Project& model, Spacing spacing, std::size_t index, ListyIte
                 Col(ColProps{}, [=] {
                     Flex(FlexProps{}.gap(dp(spacing.gap)).align(FlexAlign::Center), [=] {
                         Link(LinkProps{}.content(u8"编辑").onClick([=] { model->edit(model->find(id)); }));
-                        const std::array<String, 3> actions{String{u8"开始"}, String{u8"完成"}, String{u8"重开"}};
-                        Button(ButtonProps{}.size(ControlSize::Small).onClick([=] { model->move(id); }),
-                               [action = actions[index]] { Text(action); });
+                        Button(ButtonProps{}.size(ControlSize::Small).onClick([=] { model->move(id); }), [=] {
+                            Text(TextProps{}.content(ryn::bind([=] {
+                                static const std::array<String, 3> actions{String{u8"开始"}, String{u8"完成"},
+                                                                           String{u8"重开"}};
+                                return actions[model->find(id).stage];
+                            })));
+                        });
                     });
                 });
             });
@@ -158,12 +176,12 @@ void taskCard(const Project& model, Spacing spacing, std::size_t index, ListyIte
     });
 }
 
-void editor(const Project& model) {
+void editor(Spacing spacing, Binding<WindowSize> viewport, const Project& model) {
     Modal(
         ModalProps{}
             .open(model->editing)
             .centered(true)
-            .width(440)
+            .width(spacing.modalWidth(viewport, 440))
             .title(
                 ryn::bind([=] { return model->editingId.get().empty() ? String{u8"新建任务"} : String{u8"编辑任务"}; }))
             .okText(u8"保存")
@@ -187,7 +205,7 @@ void editor(const Project& model) {
 }
 
 void workspace(const ThemeConfig& theme, Binding<WindowSize> viewport, const Project& model) {
-    const Spacing spacing{resolve_theme(theme)};
+    const Spacing spacing{resolve_theme(theme), viewport.get().width < Spacing::fullWidth};
     page(
         theme, viewport, spacing, u8"项目看板", [] { secondary(String{u8"官网改版"}); },
         [model] {
@@ -196,44 +214,79 @@ void workspace(const ThemeConfig& theme, Binding<WindowSize> viewport, const Pro
                 [] { Icon(IconProps{}.name(IconName::PlusOutlined)); });
         },
         [=] {
-            Flex(FlexProps{}.align(FlexAlign::Center).gap(dp(spacing.gap)), [=] {
-                std::vector<SegmentedOption> options{{u8"全部成员", u8"全部成员"}};
-                for (const auto& member : members) {
-                    options.emplace_back(member, member);
-                }
-                Segmented(SegmentedProps{}.value(model->filter).onChange([=](String owner) {
-                    model->filter.set(std::move(owner));
-                }),
-                          std::move(options));
-                Progress(ProgressProps{}.size(ControlSize::Small).layout(fill()).percent(ryn::bind([=] {
-                    const auto total = std::ranges::count_if(model->tasks.get(),
-                                                             [&](const Task& task) { return model->matches(task); });
-                    return total ? 100.0F * float(model->lane(2).size()) / float(total) : 0.0F;
-                })));
-            });
-            Flex(FlexProps{}.gap(dp(spacing.gap)), [=] {
-                for (std::size_t index = 0; index < columns.size(); ++index) {
-                    Flex(FlexProps{}.vertical(true).gap(dp(spacing.inlineGap)).layout(fill()), [=] {
-                        const std::array<Status, 3> dots{Status::Default, Status::Processing, Status::Success};
-                        const auto items = ryn::bind([=] { return model->lane(index); });
-                        Badge(BadgeProps{}.status(dots[index]).text(ryn::bind([=] {
-                            return text(std::string(columns[index].bytes()) + "  " +
-                                        std::to_string(items.get().size()));
-                        })));
-                        Listy(ListyProps<String>{}
-                                  .items(items)
-                                  .height(ryn::bind([=] {
-                                      return viewport.get().height - 2 * spacing.margin - 2 * spacing.unit -
-                                             3 * spacing.gap - spacing.inlineGap - spacing.unit;
-                                  }))
-                                  .emptyContent(ListyEmpty{[] { secondary(String{u8"暂无任务"}); }})
-                                  .itemRender([=](ListyItemView<String> item) {
-                                      taskCard(model, spacing, index, std::move(item));
-                                  }));
+            Flex(FlexProps{}
+                     .vertical(spacing.narrow)
+                     .align(spacing.narrow ? FlexAlign::Stretch : FlexAlign::Center)
+                     .gap(dp(spacing.gap)),
+                 [=] {
+                     std::vector<SegmentedOption> options{{u8"全部成员", u8"全部成员"}};
+                     for (const auto& member : members) {
+                         options.emplace_back(member, member);
+                     }
+                     Segmented(SegmentedProps{}.block(spacing.narrow).value(model->filter).onChange([=](String owner) {
+                         batch([&] {
+                             model->current.set(1);
+                             model->filter.set(std::move(owner));
+                         });
+                     }),
+                               std::move(options));
+                     Progress(ProgressProps{}
+                                  .size(ControlSize::Small)
+                                  .layout(spacing.narrow ? LayoutStyle{} : fill())
+                                  .percent(ryn::bind([=] {
+                                      const auto total = std::ranges::count_if(
+                                          model->tasks.get(), [&](const Task& task) { return model->matches(task); });
+                                      return total ? 100.0F * float(model->lane(2).size()) / float(total) : 0.0F;
+                                  })));
+                 });
+            const auto label = [model](std::size_t index) {
+                return ryn::bind([=] {
+                    return text(std::string(columns[index].bytes()) + "  " + std::to_string(model->lane(index).size()));
+                });
+            };
+            const auto list = [=](Binding<std::vector<ListyItem<String>>> items) {
+                auto props =
+                    ListyProps<String>{}
+                        .items(items)
+                        .emptyContent(ListyEmpty{[] { secondary(String{u8"暂无任务"}); }})
+                        .itemRender([=](ListyItemView<String> item) { taskCard(model, spacing, std::move(item)); });
+                if (spacing.narrow) {
+                    props.pagination().pageSize(3).current(model->current).onChange([=](std::size_t next, std::size_t) {
+                        model->current.set(next);
                     });
+                } else {
+                    props.height(ryn::bind([=] {
+                        return viewport.get().height - 2 * spacing.margin - 3 * spacing.unit - 3 * spacing.gap -
+                               spacing.inlineGap;
+                    }));
                 }
-            });
-            editor(model);
+                Listy(std::move(props));
+            };
+            if (spacing.narrow) {
+                std::vector<SegmentedOption> lanes;
+                for (std::size_t i = 0; i < columns.size(); ++i) {
+                    lanes.emplace_back(columns[i], columns[i]).label(label(i));
+                }
+                Segmented(SegmentedProps{}.block().value(model->active).onChange([=](String next) {
+                    batch([&] {
+                        model->current.set(1);
+                        model->active.set(std::move(next));
+                    });
+                }),
+                          std::move(lanes));
+                list(ryn::bind([=] { return model->lane(model->activeStage()); }));
+            } else {
+                Flex(FlexProps{}.gap(dp(spacing.gap)), [=] {
+                    for (std::size_t index = 0; index < columns.size(); ++index) {
+                        Flex(FlexProps{}.vertical(true).gap(dp(spacing.inlineGap)).layout(fill()), [=] {
+                            const std::array<Status, 3> dots{Status::Default, Status::Processing, Status::Success};
+                            Badge(BadgeProps{}.status(dots[index]).text(label(index)));
+                            list(ryn::bind([=] { return model->lane(index); }));
+                        });
+                    }
+                });
+            }
+            editor(spacing, viewport, model);
         });
 }
 } // namespace
@@ -242,7 +295,11 @@ Example board() {
     return {[model = std::make_shared<Board>()](const ThemeConfig& theme, Binding<WindowSize> viewport) {
                 workspace(theme, viewport, model);
             },
-            760, 624};
+            Spacing::fullWidth,
+            624,
+            {},
+            Spacing::minWidth,
+            680};
 }
 
 } // namespace rynui::web

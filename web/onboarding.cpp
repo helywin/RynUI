@@ -19,6 +19,8 @@ using namespace ryn;
 using namespace rynui::desktop;
 
 const std::array<String, 4> screens{String{u8"团队信息"}, String{u8"空间设置"}, String{u8"核对信息"}, String{u8"完成"}};
+constexpr float fullWidth = 616;
+const std::array<String, 4> shortSteps{String{u8"团队"}, String{u8"设置"}, String{u8"核对"}, String{u8"完成"}};
 const std::vector<String> groups{u8"产品设计", u8"软件开发", u8"内容运营", u8"其他"};
 
 struct Setup final {
@@ -67,7 +69,10 @@ void actions(const Draft& data, String label, std::function<void()> proceed) {
 
 void information(const Draft& data, Spacing spacing) {
     Flex(FlexProps{}.vertical(true).gap(dp(spacing.gap)), [=] {
-        Alert(AlertProps{}.message(u8"可以随时返回修改。所有内容仅保留在当前示例中。").showIcon());
+        Alert(AlertProps{}
+                  .message(spacing.narrow ? String{u8"仅供体验，可返回修改，不会扣费。"}
+                                          : String{u8"可以随时返回修改。所有内容仅保留在当前示例中。"})
+                  .showIcon());
         Form(FormProps{}.ref(data->info).layout(FormLayout::Vertical).focusFirstInvalid().onFinish([=](FormResult) {
             data->step.set(1);
         }),
@@ -89,9 +94,10 @@ void information(const Draft& data, Spacing spacing) {
 void configuration(const Draft& data, Spacing spacing) {
     Flex(FlexProps{}.vertical(true).gap(dp(spacing.gap)), [=] {
         Text(TypographyProps{}.strong(true).content(u8"订阅方案"));
-        Segmented(
-            SegmentedProps{}.block().value(data->plan).onChange([=](String plan) { data->plan.set(plan); }),
-            std::vector<SegmentedOption>{{u8"基础版", u8"基础版 · 免费"}, {u8"专业版", u8"专业版 · 每人每月 36 元"}});
+        Segmented(SegmentedProps{}.block().value(data->plan).onChange([=](String plan) { data->plan.set(plan); }),
+                  std::vector<SegmentedOption>{{u8"基础版", u8"基础版 · 免费"},
+                                               {u8"专业版", spacing.narrow ? String{u8"专业版 · ¥36/人/月"}
+                                                                           : String{u8"专业版 · 每人每月 36 元"}}});
         Text(TypographyProps{}.strong(true).content(u8"成员名额"));
         Segmented(SegmentedProps{}.block().value(data->seats).onChange([=](String seats) { data->seats.set(seats); }),
                   std::vector<SegmentedOption>{{u8"5 人", u8"5 人"}, {u8"10 人", u8"10 人"}, {u8"20 人", u8"20 人"}});
@@ -130,14 +136,13 @@ void done(const Draft& data) {
 
 void workspace(const ThemeConfig& theme, Binding<WindowSize> viewport, const Draft& data) {
     const auto tokens = resolve_theme(theme);
-    const Spacing spacing{tokens};
-    const float inset = spacing.margin + tokens.card().metrics.body_padding;
-    const auto contentWidth = ryn::bind([viewport, inset] { return dp(viewport.get().width - 2 * inset); });
+    const Spacing spacing{tokens, viewport.get().width < fullWidth};
+    const auto contentWidth = ryn::bind([=] { return dp(spacing.cardContentWidth(viewport.get().width)); });
     page(
         theme, viewport, spacing, u8"新建团队空间", [] { secondary(String{u8"模拟开通，不会扣费"}); },
         [=] { Button(ButtonProps{}.onClick([=] { data->reset(); }), [] { Text(u8"重新填写"); }); },
         [=] {
-            Card(CardProps{}, [=] {
+            Card(CardProps{}.size(spacing.cardSize), [=] {
                 std::vector<TabItem> pages;
                 const std::array<std::function<void()>, 4> content{[=] { information(data, spacing); },
                                                                    [=] { configuration(data, spacing); },
@@ -147,8 +152,9 @@ void workspace(const ThemeConfig& theme, Binding<WindowSize> viewport, const Dra
                     const auto panel = [contentWidth, body = content[i]] {
                         Flex(FlexProps{}.vertical(true).layout(LayoutStyle{}.width(contentWidth)), body);
                     };
+                    const auto& label = spacing.narrow ? shortSteps[i] : screens[i];
                     pages
-                        .emplace_back(screens[i], text(std::to_string(i + 1) + "  " + std::string(screens[i].bytes())),
+                        .emplace_back(screens[i], text(std::to_string(i + 1) + "  " + std::string(label.bytes())),
                                       TabContent{panel})
                         .disabled(ryn::bind([=] { return i > data->step.get() || (data->step.get() == 3 && i != 3); }));
                 }
@@ -170,7 +176,11 @@ Example onboarding() {
     return {[model = std::make_shared<Setup>()](const ThemeConfig& theme, Binding<WindowSize> viewport) {
                 workspace(theme, viewport, model);
             },
-            616, 562};
+            fullWidth,
+            562,
+            {},
+            Spacing::minWidth,
+            510};
 }
 
 } // namespace rynui::web

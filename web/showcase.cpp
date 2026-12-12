@@ -72,8 +72,14 @@ Example makeExample(std::string_view name) {
         return onboarding();
     }
     const auto kind = name == "monitor" ? DesktopPage::Monitor : DesktopPage::Devices;
-    const auto metrics = pageWindow(kind, pageTheme(false, false));
+    const auto config = pageTheme(false, false);
+    const auto metrics = pageWindow(kind, config);
+    const Spacing narrow{resolve_theme(config), true};
     Example result{{}, float(metrics.minimumWidth), float(metrics.minimumHeight)};
+    result.narrowWidth = Spacing::minWidth;
+    result.narrowHeight =
+        std::ceil(kind == DesktopPage::Monitor ? narrow.monitorFixedHeight + Spacing::initialLogRows * narrow.row
+                                               : narrow.devicesHeight);
     if (name == "devices") {
         result.render = [model = std::make_shared<Devices>()](const ThemeConfig& theme, Binding<WindowSize> viewport) {
             devicesPage(theme, viewport, model);

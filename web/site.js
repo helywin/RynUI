@@ -122,6 +122,17 @@ function request(file) {
   return requests.get(file);
 }
 
+async function readResource(container, resource) {
+  const status = el("p", "empty", t("正在加载…", "Loading…"));
+  status.setAttribute("role", "status");
+  container.append(status);
+  try {
+    return await resource;
+  } finally {
+    status.remove();
+  }
+}
+
 const filename = path => path.split("/").pop();
 const source = path => request("source/" + filename(path) + ".txt");
 const entry = id => state.catalog.documents.find(doc => doc.id === id);
@@ -235,7 +246,7 @@ async function article(container, doc, inPanel) {
   }
   const body = el("div", "prose");
   container.append(header, body);
-  const html = await request("docs/" + doc.doc + ".html");
+  const html = await readResource(body, request("docs/" + doc.doc + ".html"));
   // Only pre-rendered, HTML-disabled Markdown from the build allowlist reaches this sink.
   body.innerHTML = html;
   if (inPanel) {
@@ -277,7 +288,7 @@ async function components(panel, app, selected) {
     list.append(block);
   }
   panel.append(summary, list);
-  preview.append(codeView(await source(sourcePath), active[2], true));
+  preview.append(codeView(await readResource(preview, source(sourcePath)), active[2], true));
   if (selected && list.isConnected) {
     const target = list.querySelector(".open");
     panel.scrollTop = Math.max(0, target.offsetTop - 12);
@@ -297,10 +308,13 @@ async function fullSource(panel, app, file, marker) {
     resize.replaceChildren(icon(state.wide ? "shrink" : "expand"));
   });
   const open = label(link(repo(path) + (marker ? "#L" + marker : ""), "", "external", "tool"), "GitHub");
-  toolbar.append(dropdown, button("copy", t("复制文件", "Copy file"), async () => copy(await source(path))), open, resize);
+  const copyFile = button("copy", t("复制文件", "Copy file"), () => copy(text));
+  copyFile.disabled = true;
+  toolbar.append(dropdown, copyFile, open, resize);
   panel.append(toolbar);
-  const text = await source(path);
+  const text = await readResource(panel, source(path));
   if (!toolbar.isConnected) return;
+  copyFile.disabled = false;
   const line = Number(marker);
   const valid = Number.isInteger(line) && line > 0 && line <= text.trimEnd().split("\n").length;
   panel.append(codeView(text, valid ? line : 0));

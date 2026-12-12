@@ -24,7 +24,11 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_error(404)
             return
         self.path = self.path[len("/RynUI"):]
-        super().do_GET()
+        try:
+            super().do_GET()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # The recovery test intentionally cancels the rest of a failed download.
+            pass
 
     def log_message(self, *args):
         pass
@@ -78,7 +82,7 @@ class Showcase:
         self.requests = []
         self.page = page = browser.new_page(viewport={"width": width, "height": 1024}, device_scale_factor=scale,
                                             locale="zh-CN", reduced_motion="reduce", has_touch=touch)
-        page.set_default_timeout(15000)
+        page.set_default_timeout(45000 if url.startswith("https://") else 15000)
         page.add_init_script(PROBE)
         page.on("pageerror", lambda error: self.errors.append(str(error)))
         page.on("response", lambda response: self.errors.append(f"{response.status}: {response.url}")
@@ -445,14 +449,77 @@ def mobile(s):
         s.layout()
         s.capture("width-" + str(width))
     assert s.region(181, 87, 142, 43) == after
-    p.locator("#choose-app").select_option("board")
-    s.ready("board")
+
+    def choose(name):
+        p.locator("#choose-app").select_option(name)
+        s.ready(name)
+        assert not p.locator("#stage-info button").is_visible()
+        assert s.canvas.evaluate("c => Math.abs(c.clientWidth - c.getBoundingClientRect().width) < 1")
+
+    def tap(x, y):
+        p.touchscreen.tap(*s.point(x, y))
+        s.wait(230)
+
+    choose("board")
+    initial = s.region(30, 102, 318, 19)
+    first = s.region(34, 232, 214, 23)
+    tap(310, 273)
+    tap(310, 273)
+    assert s.region(30, 102, 318, 19) != initial and s.region(34, 232, 214, 23) == first
+    s.capture("phone-board")
+    tap(310, 273)
+    assert s.region(30, 102, 318, 19) == initial
+    tap(305, 28)
+    s.insert("Backlog")
+    tap(300, 493)
+    assert s.region(34, 232, 214, 23) != first
+    tap(108, 625)
+    assert s.region(34, 366, 194, 24, "ink") == 0
+    tap(182, 149)
+    assert s.region(34, 366, 194, 24, "ink") > 40
+
+    choose("onboarding")
+    tap(311, 380)
+    assert s.region(23, 200, 322, 165, "red") > 400
+    s.insert("Studio")
+    tap(307, 315)
+    s.key("ArrowDown")
+    s.key("Enter")
+    s.wait(200)
+    tap(311, 379)
+    free = s.region(238, 318, 108, 24)
+    tap(262, 179)
+    paid = s.region(238, 318, 108, 24)
+    tap(181, 254)
+    assert len({free, paid, s.region(238, 318, 108, 24)}) == 3
+    s.capture("phone-plan")
+
+    choose("devices")
+    original = s.region(28, 204, 137, 28)
+    tap(319, 221)
+    s.key("Control+a")
+    s.insert("Studio")
+    tap(298, 422)
+    assert s.region(28, 204, 137, 28) != original
+    s.capture("phone-devices")
+
+    p.set_viewport_size({"width": 375, "height": 940})
+    choose("monitor")
+    assert s.region(24, 95, 80, 32, "ink") > 100
+    sample = s.region(24, 95, 80, 32)
+    s.wait(1300)
+    assert s.region(24, 95, 80, 32) != sample
+    tap(306, 28)
+    s.idle(1150)
+    s.capture("phone-monitor")
+    p.set_viewport_size({"width": 320, "height": 940})
+    s.wait(300)
     assert p.locator("#stage-info button").is_visible()
     p.locator("#stage-info button").click()
     assert p.locator("#scroller").evaluate("e => e.scrollWidth > e.clientWidth")
     p.locator("#stage-info button").click()
     s.layout()
-    print("Touch, DPR 2, narrow navigation, responsive layouts and fit passed", flush=True)
+    print("Touch, DPR 2, compact workflows, pagination, responsive layouts and fit passed", flush=True)
 
 
 def recovery(s):
@@ -462,10 +529,22 @@ def recovery(s):
     assert p.locator("html").get_attribute("lang") == "en" and not p.locator("#examples").is_visible()
     assert not any(url.endswith((".wasm.gz", ".ttf", ".otf", "/app.js")) for url in s.requests)
     p.route("**/app.wasm.gz", lambda route: route.abort(), times=1)
-    p.locator("#home").click()
+    pending = []
+
+    def fail_source(route):
+        pending.append(p.locator('#panel.code [role="status"]').is_visible() and
+                       p.locator('[aria-label="Copy file"]').is_disabled())
+        route.abort()
+
+    p.route("**/source/orders.cpp.txt", fail_source)
+    p.evaluate("location.hash = 'orders/code'")
     p.locator("#retry").wait_for(timeout=30000)
-    p.locator("#source").click()
+    p.locator("#panel .primary-button").wait_for()
+    p.unroute("**/source/orders.cpp.txt", fail_source)
+    p.locator("#panel .primary-button").click()
+    assert pending == [True]
     p.locator("pre.source-code").wait_for()
+    assert p.locator('[aria-label="Copy file"]').is_enabled()
     p.locator("#guide").click()
     p.locator('#panel a[href="#orders/docs/form"]').click()
     p.locator("#panel .prose h1").wait_for()

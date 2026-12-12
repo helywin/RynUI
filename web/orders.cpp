@@ -175,43 +175,18 @@ struct Orders final {
 
 using Store = std::shared_ptr<Orders>;
 
-constexpr float fullWidth = 760;
+float orderHeight(const ThemeSnapshot& theme, bool narrow) {
+    const Spacing spacing{theme, narrow};
+    const auto stageFilter = narrow ? theme.map().control_height_small : 0.0F;
+    return std::ceil(spacing.tableFrameHeight + Orders::pageSize * spacing.row + stageFilter + spacing.gap +
+                     spacing.summaryHeight);
+}
 
-struct OrderLayout final {
-    Spacing spacing;
-    bool narrow;
-    CardSize cardSize;
-    float height;
-
-    OrderLayout(const ThemeSnapshot& theme, bool compact)
-        : spacing(theme), narrow(compact), cardSize(compact ? CardSize::Small : CardSize::Default) {
-        const auto& card = theme.card().metrics;
-        const auto& metric = theme.statistic().metrics;
-        const auto header = std::max(theme.typography().heading(TypographyLevel::H3).line_height, spacing.unit);
-        const auto summary = metric.title_line_height + metric.title_gap + metric.content_line_height;
-        const auto inset = compact ? card.body_padding_small : card.body_padding;
-        if (compact) {
-            spacing.margin = inset;
-            spacing.gap = inset;
-        }
-        const auto filters =
-            compact ? spacing.unit + theme.map().control_height_small + spacing.inlineGap : spacing.unit;
-        height = std::ceil(2 * spacing.margin + header + 4 * spacing.gap + 4 * inset + summary + filters +
-                           (Orders::pageSize + 1) * spacing.row + theme.pagination().metrics.item_size);
-    }
-
-    Binding<float> modalWidth(Binding<WindowSize> view, float preferred) const {
-        return ryn::bind(
-            [view, preferred, margin = spacing.margin] { return std::min(preferred, view.get().width - 2 * margin); });
-    }
-};
-
-void summary(OrderLayout layout, const Store& model) {
-    const auto spacing = layout.spacing;
-    Card(CardProps{}.size(layout.cardSize), [=] {
+void summary(Spacing spacing, const Store& model) {
+    Card(CardProps{}.size(spacing.cardSize), [=] {
         // A grid owns the available width inside a card's unconstrained content slot.
         Row(RowProps{}.gutter(dp(spacing.gap)).align(RowAlign::Middle), [=] {
-            Col(ColProps{}.span(layout.narrow ? 12 : 8), [=] {
+            Col(ColProps{}.span(spacing.narrow ? 12 : 8), [=] {
                 Statistic(StatisticProps{}.title(u8"订单金额").prefix(u8"¥").value(ryn::bind([=] {
                     const auto& orders = model->rows.get();
                     return StatisticValue{
@@ -220,10 +195,10 @@ void summary(OrderLayout layout, const Store& model) {
                 })));
             });
             for (std::size_t index = 0; index < stages.size(); ++index) {
-                if (layout.narrow && (index == 0 || index + 1 == stages.size())) {
+                if (spacing.narrow && (index == 0 || index + 1 == stages.size())) {
                     continue;
                 }
-                Col(ColProps{}.span(layout.narrow ? 6 : 4), [=] {
+                Col(ColProps{}.span(spacing.narrow ? 6 : 4), [=] {
                     Statistic(StatisticProps{}.title(stages[index].name).value(ryn::bind([=] {
                         return StatisticValue{std::ranges::count(model->rows.get(), index, &Order::stage)};
                     })));
@@ -233,20 +208,19 @@ void summary(OrderLayout layout, const Store& model) {
     });
 }
 
-void filters(OrderLayout layout, const Store& model) {
-    const auto spacing = layout.spacing;
+void filters(Spacing spacing, const Store& model) {
     Flex(FlexProps{}
-             .vertical(layout.narrow)
-             .align(layout.narrow ? FlexAlign::Stretch : FlexAlign::Center)
-             .gap(dp(layout.narrow ? spacing.inlineGap : spacing.gap)),
+             .vertical(spacing.narrow)
+             .align(spacing.narrow ? FlexAlign::Stretch : FlexAlign::Center)
+             .gap(dp(spacing.narrow ? spacing.inlineGap : spacing.gap)),
          [=] {
              std::vector<SegmentedOption> options{{u8"全部", u8"全部"}};
              for (const auto& stage : stages) {
                  options.emplace_back(stage.name, stage.name);
              }
              Segmented(SegmentedProps{}
-                           .size(layout.narrow ? ControlSize::Small : ControlSize::Middle)
-                           .block(layout.narrow)
+                           .size(spacing.narrow ? ControlSize::Small : ControlSize::Middle)
+                           .block(spacing.narrow)
                            .value(model->filter)
                            .onChange([=](String value) {
                                batch([&] {
@@ -265,13 +239,12 @@ void filters(OrderLayout layout, const Store& model) {
                                model->current.set(1);
                            });
                        })
-                       .layout(layout.narrow ? LayoutStyle{} : fill()),
+                       .layout(spacing.narrow ? LayoutStyle{} : fill()),
                    InputPrefix{[] { Icon(IconProps{}.name(IconName::SearchOutlined)); }});
          });
 }
 
-void orderTable(OrderLayout layout, const Store& model) {
-    const auto spacing = layout.spacing;
+void orderTable(Spacing spacing, const Store& model) {
     const auto data = ryn::bind([=] { return model->filtered(); });
     using Column = TableColumn<Order>;
     using Cell = TableCell<Order>;
@@ -280,14 +253,14 @@ void orderTable(OrderLayout layout, const Store& model) {
             u8"amount", u8"金额",
             [](Cell row) { Text(TypographyProps{}.content(ryn::bind([=] { return money(row.value().amount()); }))); }}
             .align(TableAlign::Right)
-            .width((layout.narrow ? 2.75F : 3.5F) * spacing.unit),
+            .width((spacing.narrow ? 2.75F : 3.5F) * spacing.unit),
         Column{u8"stage", u8"状态",
                [](Cell row) {
                    Tag(TagProps{}.color(ryn::bind([=] { return TagColor{stages[row.value().stage].color}; })),
                        [=] { Text(TextProps{}.content(ryn::bind([=] { return stages[row.value().stage].name; }))); });
                }}
             .align(TableAlign::Center)
-            .width((layout.narrow ? 2.5F : 3.5F) * spacing.unit),
+            .width((spacing.narrow ? 2.5F : 3.5F) * spacing.unit),
         Column{u8"action", u8"操作",
                [model](Cell row) {
                    Link(LinkProps{}.content(u8"详情").onClick([=] {
@@ -298,9 +271,9 @@ void orderTable(OrderLayout layout, const Store& model) {
                    }));
                }}
             .align(TableAlign::Right)
-            .width((layout.narrow ? 1.75F : 2) * spacing.unit)};
+            .width((spacing.narrow ? 1.75F : 2) * spacing.unit)};
 
-    if (!layout.narrow) {
+    if (!spacing.narrow) {
         columns.insert(columns.begin(),
                        Column{u8"product", u8"商品", [](Cell row) {
                                   Text(TypographyProps{}.ellipsis(TypographyEllipsis{}).content(ryn::bind([=] {
@@ -316,7 +289,7 @@ void orderTable(OrderLayout layout, const Store& model) {
                                   return row.value().client;
                               })));
                           }});
-    if (!layout.narrow) {
+    if (!spacing.narrow) {
         columns.insert(
             columns.begin(),
             Column{u8"id", u8"订单编号",
@@ -344,12 +317,11 @@ void orderTable(OrderLayout layout, const Store& model) {
                    .onChange([model](std::size_t next, std::size_t) { model->current.set(next); }));
 }
 
-void details(OrderLayout layout, Binding<WindowSize> viewport, const Store& model) {
-    const auto spacing = layout.spacing;
+void details(Spacing spacing, Binding<WindowSize> viewport, const Store& model) {
     Modal(ModalProps{}
               .open(model->reviewing)
               .centered(true)
-              .width(layout.modalWidth(viewport, 540))
+              .width(spacing.modalWidth(viewport, 540))
               .title(ryn::bind([=] { return text("订单详情  " + std::string(model->detail.get().number.bytes())); }))
               .okText(ryn::bind([=] { return stages[model->detail.get().stage].action; }))
               .cancelText(u8"返回")
@@ -357,7 +329,7 @@ void details(OrderLayout layout, Binding<WindowSize> viewport, const Store& mode
               .onOk([=] { model->advance(); }),
           [=] {
               Flex(FlexProps{}.vertical(true).gap(dp(spacing.gap)), [=] {
-                  if (layout.narrow) {
+                  if (spacing.narrow) {
                       pairRow(u8"状态", ryn::bind([=] { return stages[model->detail.get().stage].name; }));
                   } else {
                       std::vector<StepsItem> steps;
@@ -377,12 +349,12 @@ void details(OrderLayout layout, Binding<WindowSize> viewport, const Store& mode
           });
 }
 
-void createOrder(OrderLayout layout, Binding<WindowSize> viewport, const Store& model) {
+void createOrder(Spacing spacing, Binding<WindowSize> viewport, const Store& model) {
     Modal(
         ModalProps{}
             .open(model->creating)
             .centered(true)
-            .width(layout.modalWidth(viewport, 440))
+            .width(spacing.modalWidth(viewport, 440))
             .title(u8"新建订单")
             .okText(u8"创建订单")
             .cancelText(u8"取消")
@@ -413,30 +385,24 @@ void createOrder(OrderLayout layout, Binding<WindowSize> viewport, const Store& 
 }
 
 void workspace(const ThemeConfig& theme, Binding<WindowSize> viewport, const Store& model) {
-    const OrderLayout layout{resolve_theme(theme), viewport.get().width < fullWidth};
-    const auto spacing = layout.spacing;
+    const Spacing spacing{resolve_theme(theme), viewport.get().width < Spacing::fullWidth};
     page(
-        theme, viewport, spacing, u8"订单管理",
-        [=] {
-            if (!layout.narrow) {
-                secondary(String{u8"木棉家居"});
-            }
-        },
+        theme, viewport, spacing, u8"订单管理", [] { secondary(String{u8"木棉家居"}); },
         [model] {
             Button(
                 ButtonProps{}.type(ButtonType::Primary).onClick([=] { model->begin(); }), [] { Text(u8"新建订单"); },
                 [] { Icon(IconProps{}.name(IconName::PlusOutlined)); });
         },
         [=] {
-            summary(layout, model);
-            Card(CardProps{}.size(layout.cardSize), [=] {
+            summary(spacing, model);
+            Card(CardProps{}.size(spacing.cardSize), [=] {
                 Flex(FlexProps{}.vertical(true).gap(dp(spacing.gap)), [=] {
-                    filters(layout, model);
-                    orderTable(layout, model);
+                    filters(spacing, model);
+                    orderTable(spacing, model);
                 });
             });
-            details(layout, viewport, model);
-            createOrder(layout, viewport, model);
+            details(spacing, viewport, model);
+            createOrder(spacing, viewport, model);
         });
 }
 } // namespace
@@ -446,11 +412,11 @@ Example orders() {
     return {[model = std::make_shared<Orders>()](const ThemeConfig& config, Binding<WindowSize> viewport) {
                 workspace(config, viewport, model);
             },
-            fullWidth,
-            OrderLayout(theme, false).height,
+            Spacing::fullWidth,
+            orderHeight(theme, false),
             {},
-            352,
-            OrderLayout(theme, true).height};
+            Spacing::minWidth,
+            orderHeight(theme, true)};
 }
 
 } // namespace rynui::web

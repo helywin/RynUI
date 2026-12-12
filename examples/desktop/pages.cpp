@@ -11,20 +11,31 @@ namespace rynui::desktop {
 
 using namespace ryn;
 
-Spacing::Spacing(const ThemeSnapshot& theme)
-    : margin(theme.map().size_large), gap(theme.map().size), inlineGap(theme.map().size_xs),
-      unit(theme.map().control_height),
+Spacing::Spacing(const ThemeSnapshot& theme, bool compact)
+    : narrow(compact), cardSize(narrow ? CardSize::Small : CardSize::Default),
+      cardPadding(narrow ? theme.card().metrics.body_padding_small : theme.card().metrics.body_padding),
+      margin(narrow ? cardPadding : theme.map().size_large), gap(narrow ? cardPadding : theme.map().size),
+      inlineGap(theme.map().size_xs), unit(theme.map().control_height),
       row(theme.table().metrics.line_height + 2 * theme.table().metrics.padding_block_middle) {
-    // Both windows contain a heading, a table card and its column headers.
     const auto& card = theme.card().metrics;
     const auto heading = std::max(theme.typography().heading(TypographyLevel::H3).line_height, unit);
-    const auto shared = 2 * margin + heading + gap + 2 * card.body_padding + row;
+    const auto shared = 2 * margin + heading + gap + 2 * cardPadding + row;
     const auto& metric = theme.statistic().metrics;
-    const auto reading = metric.title_line_height + metric.title_gap + metric.content_line_height;
-    const auto caption = theme.map().font_size * theme.map().line_height;
-    const auto summary = 2 * card.body_padding + reading + inlineGap + caption;
-    monitorFixedHeight = shared + summary + gap + std::max(card.header_height, unit);
-    devicesHeight = shared + unit + 2 * gap + Devices::pageSize * row + theme.pagination().metrics.item_size;
+    summaryHeight = 2 * cardPadding + metric.title_line_height + metric.title_gap + metric.content_line_height;
+    const auto caption = narrow ? 0.0F : inlineGap + theme.map().font_size * theme.map().line_height;
+    const auto recordHeader = narrow ? card.header_height_small : card.header_height;
+    monitorFixedHeight = shared + summaryHeight + caption + gap + std::max(recordHeader, unit);
+    // Heading, table card, column headers, filters, and pagination. Narrow filters wrap once.
+    tableFrameHeight = shared + unit + 2 * gap + theme.pagination().metrics.item_size + (narrow ? inlineGap : 0.0F);
+    devicesHeight = tableFrameHeight + Devices::pageSize * row + (narrow ? unit : 0.0F);
+}
+
+float Spacing::cardContentWidth(float viewportWidth) const {
+    return std::max(0.0F, viewportWidth - 2 * (margin + cardPadding));
+}
+
+Binding<float> Spacing::modalWidth(Binding<WindowSize> view, float preferred) const {
+    return ryn::bind([view, preferred, inset = margin] { return std::min(preferred, view.get().width - 2 * inset); });
 }
 
 float Spacing::logHeight(float windowHeight) const {
@@ -53,7 +64,9 @@ void page(const ThemeConfig& theme, Binding<WindowSize> viewport, Spacing spacin
                  Flex(FlexProps{}.align(FlexAlign::Center).justify(FlexJustify::SpaceBetween), [=] {
                      Flex(FlexProps{}.align(FlexAlign::Center).gap(dp(spacing.gap)), [=] {
                          Title(TypographyLevel::H3, title);
-                         subtitle();
+                         if (!spacing.narrow) {
+                             subtitle();
+                         }
                      });
                      action();
                  });
@@ -85,7 +98,7 @@ ryn::WindowOptions pageWindow(DesktopPage kind, const ryn::ThemeConfig& config) 
     ryn::WindowOptions options;
     options.title = kind == DesktopPage::Monitor ? u8"设备监控 · RynUI" : u8"设备管理 · RynUI";
     options.width = 1000;
-    options.minimumWidth = 760;
+    options.minimumWidth = static_cast<int>(Spacing::fullWidth);
     options.height = static_cast<int>(std::ceil(height));
     options.minimumHeight = options.height;
     const auto base = theme.map().color_background_base;
