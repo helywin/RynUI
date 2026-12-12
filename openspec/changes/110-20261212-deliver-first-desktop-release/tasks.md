@@ -32,8 +32,8 @@
 
 ## 6. Linux 自动集成
 
-- [ ] 6.1 使用 linux-gcc Release、私有后台 Wayland 与 Vulkan/SPIR-V 验证系统字体、桌面窗口生命周期与两个工作流，记录实际设备和未验证边界。
-- [ ] 6.2 用 GCC Release 验证独立消费工程、两款应用和 Gallery 的构建、搬移启动与运行包内容，记录实际覆盖。
+- [x] 6.1 使用 linux-gcc Release、私有后台 Wayland 与 Vulkan/SPIR-V 验证系统字体、桌面窗口生命周期与两个工作流，记录实际设备和未验证边界。
+- [x] 6.2 用 GCC Release 验证独立消费工程、两款应用和 Gallery 的构建、搬移启动与运行包内容，记录实际覆盖。
 
 ## 7. 平台通用 · 首版一致性
 
