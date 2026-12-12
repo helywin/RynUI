@@ -5,6 +5,7 @@
 #include "runtime/layout_style_adapter.hpp"
 #include "runtime/prop_connection.hpp"
 #include "reactive/untracked.hpp"
+#include "theme/theme_algorithms.hpp"
 #include <ryn/button.hpp>
 #include <ryn/checkbox.hpp>
 #include <ryn/flex.hpp>
@@ -2067,7 +2068,8 @@ void TableComponentHost::synchronize_auxiliary_geometry(runtime::Size viewport, 
         }
         const auto& root = services_->nodes().require(s->node);
         s->clip = services_->component_clip(id, viewport, document_clip);
-        const auto& token = services_->components().theme_scope(id)->snapshot().table();
+        const auto& theme = services_->components().theme_scope(id)->snapshot();
+        const auto& token = theme.table();
         const auto clip =
             services_->nodes().content_clip(s->node, services_->component_clip(id, viewport, document_clip));
         std::vector<graphics::RoundedEffectInstance> quads;
@@ -2120,7 +2122,19 @@ void TableComponentHost::synchronize_auxiliary_geometry(runtime::Size viewport, 
                                                    maximum > 0 && body.width > 0 && body.height > 0);
             quads.clear();
             if (maximum > 0) {
-                quad(thumb, token.colors.border, {}, clip);
+                // Overlay scrollbars share the cell padding. Reserve its inner half for
+                // separation from the text without narrowing the drag target.
+                auto ink = thumb;
+                if (axis == 0) {
+                    ink.height /= 2;
+                    ink.y += ink.height;
+                } else {
+                    ink.width /= 2;
+                    if (!s->rtl) {
+                        ink.x += ink.width;
+                    }
+                }
+                quad(ink, color_text_quaternary(theme.map()), {}, clip);
             }
             static_cast<void>(services_->surfaces().update_content_effects(s->scrollbar_surfaces[axis], quads));
         }

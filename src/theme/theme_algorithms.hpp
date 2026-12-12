@@ -5,6 +5,17 @@
 #include <span>
 
 namespace ryn::detail {
+// Ant Design neutral text tiers used by placeholder text, icon actions and tracks.
+[[nodiscard]] constexpr Color color_text_tertiary(const ThemeMapToken& map) {
+    const auto base = map.color_text_base;
+    return {base.red(), base.green(), base.blue(), 0.45F};
+}
+
+[[nodiscard]] constexpr Color color_text_quaternary(const ThemeMapToken& map) {
+    const auto base = map.color_text_base;
+    return {base.red(), base.green(), base.blue(), 0.25F};
+}
+
 [[nodiscard]] constexpr float size_xxs(const AntDesignDefaultSeed& seed) {
     // Locked Ant Design 6.6.5 derives paddingXXS and marginXXS from sizeXXS.
     // Compact reduces sizeStep by two and computes sizeXXS one step below it.

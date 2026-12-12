@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 
 namespace {
@@ -382,12 +383,30 @@ void mixed_window_journey() {
     require(f.buttons.mounted_buttons().size() == 1 && f.inputs.mounted_inputs().size() == 1 &&
                 selection.mounted().size() == 2 && label_runs == 1,
             "four controls did not share one window mount");
-    require(&f.buttons.button_scene() == &f.services.surfaces() && f.services.surfaces().size() == 5,
-            "Button, Input, Switch and Checkbox did not share one retained surface store");
     const auto button = f.buttons.mounted_buttons().front();
     const auto input = f.inputs.mounted_inputs().front();
     const auto sw = selection.mounted()[0];
     const auto cb = selection.mounted()[1];
+    // Decorations and waves may allocate their own ranges. Check ownership in
+    // the window store instead of assuming a fixed number of auxiliary ranges.
+    const auto& surfaces = f.services.surfaces();
+    const auto owns = [&](component::RetainedSurfaceId id, runtime::ComponentId expected) {
+        const auto paint = surfaces.paint_snapshot(id);
+        if (!paint || paint->quads.empty()) {
+            return false;
+        }
+        for (auto owner = std::optional{paint->owner}; owner; owner = f.services.components().parent(*owner)) {
+            if (*owner == expected) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto editor = f.inputs.paint_snapshot(input.component);
+    require(&f.buttons.button_scene() == &surfaces && owns(button.scene, button.component) &&
+                owns(editor.selection_surface, input.component) && owns(editor.overlay_surface, input.component) &&
+                owns(sw.surface, sw.component) && owns(cb.surface, cb.component),
+            "Button, Input, Switch and Checkbox did not share one retained surface store");
     const std::array<input::InteractionId, 4> order{button.interaction, input.interaction, sw.interaction,
                                                     cb.interaction};
     for (const auto expected : order) {

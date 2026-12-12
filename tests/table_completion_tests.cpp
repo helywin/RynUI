@@ -69,6 +69,23 @@ void virtual_rows() {
           "virtual cache replaced a retained editor");
     const auto scrollbar = restored.scrollbars[1];
     const auto thumb = bounds(f, scrollbar);
+    const auto effects = f.services.surfaces().effects().packed_instances();
+    check(std::ranges::any_of(effects,
+                              [&](const auto& effect) {
+                                  const auto& ink = effect.geometry.shape.rect;
+                                  return effect.material.visible && ink.y == thumb.y && ink.height == thumb.height &&
+                                         ink.x > thumb.x && ink.x + ink.width == thumb.x + thumb.width;
+                              }),
+          "vertical scrollbar consumed the trailing cell gutter");
+    const auto horizontal = bounds(f, restored.scrollbars[0]);
+    check(std::ranges::any_of(effects,
+                              [&](const auto& effect) {
+                                  const auto& ink = effect.geometry.shape.rect;
+                                  return effect.material.visible && ink.x == horizontal.x &&
+                                         ink.width == horizontal.width && ink.y > horizontal.y &&
+                                         ink.y + ink.height == horizontal.y + horizontal.height;
+                              }),
+          "horizontal scrollbar consumed the bottom cell gutter");
     f.services.pointer().dispatch({PointerIdentity::mouse(), PointerAction::down, PointerButton::primary,
                                    thumb.x + thumb.width / 2, thumb.y + thumb.height / 2});
     f.services.pointer().dispatch(

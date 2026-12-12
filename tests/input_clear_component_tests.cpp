@@ -1,5 +1,7 @@
 #include "support/input_fixture.hpp"
 
+#include <ryn/password.hpp>
+
 #include <iostream>
 #include <stdexcept>
 
@@ -32,6 +34,43 @@ void click(Fixture& fixture, InteractionId action) {
         {PointerIdentity::mouse(), PointerAction::down, PointerButton::primary, x, y, 1});
     fixture.buttons.pointer().dispatch({PointerIdentity::mouse(), PointerAction::up, PointerButton::primary, x, y, 1});
     fixture.synchronize();
+}
+
+void affixes_follow_the_live_theme() {
+    Fixture fixture;
+    Signal<ThemeConfig> theme{ThemeConfig{}};
+    int mounts{};
+    fixture.inputs.mount([&] {
+        Theme(ThemeProps{}.config(theme), [&] {
+            ++mounts;
+            Input(InputProps{}.defaultValue(u8"可清除").allowClear(true));
+            Password(PasswordProps{});
+        });
+    });
+    fixture.synchronize();
+    const auto toggle = clear_action(fixture, fixture.inputs.mounted_inputs()[1].interaction);
+    const auto toggle_node = fixture.buttons.interactions().require(toggle).node;
+    const auto original = fixture.nodes.require(toggle_node).bounds.width;
+    const auto icon = fixture.buttons.text().mounted_texts().front().scene;
+    auto custom = theme.get();
+    custom.seed.size_unit = dp(6);
+    custom.algorithms = {ThemeAlgorithm::Dark};
+    theme.set(custom);
+    fixture.synchronize();
+    require(fixture.nodes.require(toggle_node).bounds.width == original + 4 && mounts == 1,
+            "Password toggle did not remeasure both insets from the changed spacing scale");
+    const auto dark = resolve_theme(custom);
+    const auto color = fixture.scene.text_state(icon).material().color;
+    require(color[0] == dark.map().color_text_base.red() &&
+                color[3] == dark.switch_token().unchecked_background.alpha(),
+            "clear action did not follow the current neutral text tier");
+    const auto action = clear_action(fixture, fixture.inputs.mounted_inputs().front().interaction);
+    const auto bounds = fixture.nodes.require(fixture.buttons.interactions().require(action).node).bounds;
+    fixture.buttons.pointer().dispatch({PointerIdentity::mouse(), PointerAction::move, PointerButton::none,
+                                        bounds.x + bounds.width / 2, bounds.y + bounds.height / 2});
+    fixture.synchronize();
+    require(fixture.scene.text_state(icon).material().color[3] == dark.modal().colors.close.alpha(),
+            "clear hover and modal close contrast drifted apart");
 }
 
 void clear_uncontrolled_and_composition() {
@@ -165,6 +204,7 @@ void callback_may_destroy_input() {
 
 int main() {
     try {
+        affixes_follow_the_live_theme();
         clear_uncontrolled_and_composition();
         controlled_reactive_and_keyboard();
         callback_may_destroy_input();

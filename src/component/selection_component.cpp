@@ -164,68 +164,24 @@ void translate_content(runtime::NodeStore& nodes, runtime::NodeId id, runtime::P
     }
 }
 
-struct SelectionTokens {
+struct SwitchMetrics {
     float switch_height{};
     float switch_width{};
     float handle_size{};
     float track_padding{};
     float inner_min_margin{};
     float inner_max_margin{};
-    float checkbox_size{};
-    float indicator_size{};
-    float radio_size{};
-    float radio_dot_size{};
-    float line_width{};
-    float label_gap{};
-    Color on;
-    Color on_hover;
-    Color on_active;
-    Color off;
-    Color off_hover;
-    Color off_active;
-    Color handle;
-    Color checkmark;
-    Color box_background;
-    Color box_border;
-    Color disabled_background;
-    Color disabled_foreground;
-    Color focus;
-    Color radio_dot;
 };
 
-SelectionTokens resolve_tokens(const ThemeSnapshot& theme, SwitchSize size) {
-    const auto& map = theme.map();
-    const auto& alias = theme.alias();
-    const auto& switch_token = theme.switch_token();
-    return {
-        size == SwitchSize::Small ? switch_token.track_height_small : switch_token.track_height,
-        size == SwitchSize::Small ? switch_token.track_min_width_small : switch_token.track_min_width,
-        size == SwitchSize::Small ? switch_token.handle_size_small : switch_token.handle_size,
-        switch_token.track_padding,
-        size == SwitchSize::Small ? switch_token.inner_min_margin_small : switch_token.inner_min_margin,
-        size == SwitchSize::Small ? switch_token.inner_max_margin_small : switch_token.inner_max_margin,
-        map.control_height / 2.0F,
-        map.font_size_large / 2.0F,
-        map.font_size_large,
-        std::max(0.0F, map.font_size_large - 2.0F * (4.0F + theme.seed().line_width)),
-        theme.seed().line_width,
-        map.size_xs,
-        map.color_primary,
-        map.color_primary_hover,
-        map.color_primary_active,
-        // Ant 6.6.5 Switch track uses colorTextQuaternary/Tertiary.
-        Color(map.color_text_base.red(), map.color_text_base.green(), map.color_text_base.blue(), 0.25F),
-        Color(map.color_text_base.red(), map.color_text_base.green(), map.color_text_base.blue(), 0.45F),
-        Color(map.color_text_base.red(), map.color_text_base.green(), map.color_text_base.blue(), 0.45F),
-        switch_token.handle_background,
-        Color::rgba8(255, 255, 255),
-        alias.color_background_container,
-        alias.color_border,
-        alias.color_background_container_disabled,
-        alias.color_text_disabled,
-        alias.color_focus_outline,
-        Color::rgba8(255, 255, 255),
-    };
+SwitchMetrics switch_metrics(const ThemeSnapshot& theme, SwitchSize size) {
+    const auto& token = theme.switch_token();
+    const bool small = size == SwitchSize::Small;
+    return {small ? token.track_height_small : token.track_height,
+            small ? token.track_min_width_small : token.track_min_width,
+            small ? token.handle_size_small : token.handle_size,
+            token.track_padding,
+            small ? token.inner_min_margin_small : token.inner_min_margin,
+            small ? token.inner_max_margin_small : token.inner_max_margin};
 }
 } // namespace
 
@@ -1620,7 +1576,7 @@ void SelectionComponentHost::synchronize_switch_content(SelectionState& state) {
 
 void SelectionComponentHost::place_switch_content(SelectionState& state, layout::LayoutEngine& engine,
                                                   runtime::Rect bounds) {
-    const auto token = resolve_tokens(services_->components().theme_scope(state.component)->snapshot(), state.size);
+    const auto token = switch_metrics(services_->components().theme_scope(state.component)->snapshot(), state.size);
     const float near = token.inner_min_margin;
     const float far = token.inner_max_margin;
     for (const auto branch : {state.checked_content, state.unchecked_content}) {
@@ -1691,7 +1647,7 @@ void SelectionComponentHost::apply_focus(runtime::ComponentId id, input::FocusPr
 
 void SelectionComponentHost::update_layout(SelectionState& state) {
     const auto& theme = services_->components().theme_scope(state.component)->snapshot();
-    const auto token = resolve_tokens(theme, state.size);
+    const auto token = switch_metrics(theme, state.size);
     if (state.radio && state.radio_button) {
         const auto& radio = theme.radio();
         const float height = state.radio_size == RadioSize::Small   ? radio.button_height_small
@@ -1745,7 +1701,7 @@ void SelectionComponentHost::update_layout(SelectionState& state) {
             layout::ComponentLayout{
                 [this, id](layout::LayoutEngine& engine, runtime::NodeId, layout::Constraints limits) {
                     const auto& state = *find(id);
-                    const auto token = resolve_tokens(services_->components().theme_scope(id)->snapshot(), state.size);
+                    const auto token = switch_metrics(services_->components().theme_scope(id)->snapshot(), state.size);
                     const float margins = token.inner_min_margin + token.inner_max_margin;
                     const layout::Constraints content_limits{0, std::max(0.0F, limits.max_width - margins), 0,
                                                              token.switch_height};
@@ -1774,7 +1730,7 @@ void SelectionComponentHost::update_layout(SelectionState& state) {
 void SelectionComponentHost::update_visuals(SelectionState& state) {
     const auto generation = ++state.visual_generation;
     const auto& theme = services_->components().theme_scope(state.component)->snapshot();
-    const auto token = resolve_tokens(theme, state.size);
+    const auto token = switch_metrics(theme, state.size);
     const bool faded = state.disabled || state.loading;
     const float opacity = faded ? theme.switch_token().loading_opacity : 1.0F;
     if (!state.checkbox && !state.radio) {
@@ -1794,7 +1750,7 @@ void SelectionComponentHost::update_visuals(SelectionState& state) {
                 ? (state.hovered ? switch_token.checked_hover_background : switch_token.checked_background)
                 : (state.hovered ? switch_token.unchecked_hover_background : switch_token.unchecked_background);
         set_material(state.visuals[0], track, opacity);
-        set_material(state.visuals[1], token.handle, opacity);
+        set_material(state.visuals[1], switch_token.handle_background, opacity);
         for (std::size_t segment = 0; segment < switch_loading_segments; ++segment) {
             const float angle = 2.0F * std::numbers::pi_v<float> *
                                 (static_cast<float>(segment) / static_cast<float>(switch_loading_segments) -
@@ -1946,7 +1902,7 @@ void SelectionComponentHost::update_visuals(SelectionState& state) {
 void SelectionComponentHost::update_geometry(SelectionState& state, runtime::Size viewport) {
     const auto& node = services_->nodes().require(state.node);
     const auto& theme = services_->components().theme_scope(state.component)->snapshot();
-    const auto token = resolve_tokens(theme, state.size);
+    const auto token = switch_metrics(theme, state.size);
     const auto rect = node.bounds;
     auto next = state.visuals;
     if (!state.checkbox && !state.radio) {

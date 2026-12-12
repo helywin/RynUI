@@ -418,7 +418,7 @@ void apply_compact(ThemeMapToken& map, const AntDesignDefaultSeed& seed) {
     ThemeAliasToken alias{
         .color_text = dark ? Color(1.0F, 1.0F, 1.0F, 0.85F) : Color(0.0F, 0.0F, 0.0F, 0.88F),
         .color_text_secondary = dark ? Color(1.0F, 1.0F, 1.0F, 0.65F) : Color(0.0F, 0.0F, 0.0F, 0.65F),
-        .color_text_disabled = dark ? Color(1.0F, 1.0F, 1.0F, 0.25F) : Color(0.0F, 0.0F, 0.0F, 0.25F),
+        .color_text_disabled = detail::color_text_quaternary(map),
         .color_background_container = dark ? Color::rgba8(20, 20, 20) : Color::rgba8(255, 255, 255),
         .color_background_elevated = dark ? Color::rgba8(31, 31, 31) : Color::rgba8(255, 255, 255),
         .color_background_container_disabled = dark ? Color(1.0F, 1.0F, 1.0F, 0.08F) : Color(0.0F, 0.0F, 0.0F, 0.04F),
@@ -513,7 +513,7 @@ void apply_alias_override(ThemeAliasToken& alias, const AliasTokenOverride& over
     };
     input.colors = {
         alias.color_text,
-        Color(map.color_text_base.red(), map.color_text_base.green(), map.color_text_base.blue(), 0.25F),
+        detail::color_text_quaternary(map),
         alias.color_background_container,
         alias.color_border,
         alias.color_text_disabled,
@@ -1082,8 +1082,8 @@ void apply_divider_override(DividerThemeToken& token, const DividerTokenOverride
             0.2F,
             map.color_primary,
             map.color_primary_hover,
-            Color(map.color_text_base.red(), map.color_text_base.green(), map.color_text_base.blue(), 0.25F),
-            Color(map.color_text_base.red(), map.color_text_base.green(), map.color_text_base.blue(), 0.45F),
+            detail::color_text_quaternary(map),
+            detail::color_text_tertiary(map),
             alias.color_focus_outline,
             alias.line_width_focus,
             alias.focus_outline_offset};
@@ -1392,7 +1392,7 @@ ModalThemeToken derive_modal(const AntDesignDefaultSeed& seed, const ThemeMapTok
         Color(0, 0, 0, 0),
         alias.color_text,
         alias.color_text,
-        Color(map.color_text_base.red(), map.color_text_base.green(), map.color_text_base.blue(), 0.45F),
+        detail::color_text_tertiary(map),
         alias.color_text,
         Color(map.color_text_base.red(), map.color_text_base.green(), map.color_text_base.blue(), dark ? 0.12F : 0.06F),
         Color(0, 0, 0, 0.45F),

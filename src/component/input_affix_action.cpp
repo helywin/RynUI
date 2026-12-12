@@ -2,9 +2,11 @@
 
 #include "input/pressable_behavior.hpp"
 #include "runtime/prop_connection.hpp"
+#include "theme/theme_algorithms.hpp"
 
 #include <ryn/icon.hpp>
 
+#include <algorithm>
 #include <optional>
 #include <utility>
 
@@ -15,7 +17,6 @@ enum class AffixPresentation { padded, clear, selection_remove };
 struct AffixIconPaint {
     Signal<runtime::SemanticForeground> foreground{runtime::SemanticForeground{}};
     Signal<runtime::SemanticTypography> typography{runtime::SemanticTypography{}};
-    theme_runtime::Subscription theme;
 };
 
 struct InputAffixActionState {
@@ -33,26 +34,19 @@ struct InputAffixActionState {
     Signal<TextTone> tone{TextTone::Secondary};
     AffixPresentation presentation{AffixPresentation::padded};
     std::optional<AffixIconPaint> icon_paint;
+    theme_runtime::Subscription theme;
 };
 
 void update_foreground(InputAffixActionState& state, WindowComponentServices& host) {
     if (state.icon_paint) {
         const auto theme = host.components().theme_scope(state.component);
-        const auto& base = theme->map().color_text_base;
-        if (state.presentation == AffixPresentation::selection_remove) {
-            const auto color = state.disabled || !state.visible ? theme->alias().color_text_disabled
-                               : state.hovered || state.press.pressed() || state.focus.focus_visible
-                                   ? theme->alias().color_text
-                                   : Color{base.red(), base.green(), base.blue(), 0.45F};
-            state.icon_paint->foreground.set({color.red(), color.green(), color.blue(), color.alpha()});
-            return;
-        }
-        const auto color = state.press.pressed() ? theme->alias().color_text : base;
-        const float alpha = state.disabled || !state.visible             ? 0.25F
-                            : state.press.pressed()                      ? color.alpha()
-                            : state.hovered || state.focus.focus_visible ? 0.45F
-                                                                         : 0.25F;
-        state.icon_paint->foreground.set({color.red(), color.green(), color.blue(), alpha});
+        const bool remove = state.presentation == AffixPresentation::selection_remove;
+        const bool highlighted = state.hovered || state.focus.focus_visible;
+        const auto color = state.disabled || !state.visible                   ? theme->alias().color_text_disabled
+                           : state.press.pressed() || (remove && highlighted) ? theme->alias().color_text
+                           : remove || highlighted                            ? color_text_tertiary(theme->map())
+                                                                              : color_text_quaternary(theme->map());
+        state.icon_paint->foreground.set({color.red(), color.green(), color.blue(), color.alpha()});
         return;
     }
     const auto tone = state.disabled || !state.visible                                      ? TextTone::Disabled
@@ -66,17 +60,18 @@ void update_clear_typography(InputAffixActionState& state, const theme_runtime::
     state.icon_paint->typography.set({.font_size = size, .line_height = size});
 }
 
-layout::BoxLayout affix_layout(const InputAffixActionState& state) {
+layout::BoxLayout affix_layout(const InputAffixActionState& state, WindowComponentServices& host) {
     layout::BoxLayout box;
     if (state.visible && state.presentation == AffixPresentation::padded) {
-        box.padding.left = box.padding.right = 4.0F;
+        const auto& seed = host.components().theme_scope(state.component)->snapshot().seed();
+        box.padding.left = box.padding.right = std::max(0.0F, size_xxs(seed));
     }
     return box;
 }
 
 void synchronize(InputAffixActionState& state, WindowComponentServices& host, bool layout_changed) {
     if (layout_changed) {
-        host.layout().set_layout(state.node, affix_layout(state));
+        host.layout().set_layout(state.node, affix_layout(state, host));
         host.dirty().invalidate(state.node, runtime::DirtyFlags::Measure | runtime::DirtyFlags::Layout |
                                                 runtime::DirtyFlags::Geometry | runtime::DirtyFlags::HitTest);
     }
@@ -105,15 +100,15 @@ void mount_affix_action(WindowComponentServices& host, Prop<IconSource> icon, Pr
     state.visible = read_prop(visible);
     state.activate_on_hover = read_prop(activate_on_hover);
     state.presentation = presentation;
+    const auto theme = build.theme_scope();
     if (presentation != AffixPresentation::padded) {
-        const auto theme = build.theme_scope();
         auto& paint = state.icon_paint.emplace();
         if (presentation == AffixPresentation::clear) {
             update_clear_typography(state, *theme);
         } else {
             paint.typography.set({.font_size = 10, .line_height = 10});
         }
-        paint.theme = theme->capture(
+        state.theme = theme->capture(
             [&host, component](auto) {
                 if (auto* current = host.components().state<InputAffixActionState>(component)) {
                     if (current->presentation == AffixPresentation::clear) {
@@ -126,6 +121,14 @@ void mount_affix_action(WindowComponentServices& host, Prop<IconSource> icon, Pr
                 static_cast<void>(theme->map());
                 static_cast<void>(theme->alias());
             });
+    } else {
+        state.theme = theme->capture(
+            [&host, component](auto) {
+                if (auto* current = host.components().state<InputAffixActionState>(component)) {
+                    synchronize(*current, host, true);
+                }
+            },
+            [theme] { static_cast<void>(theme->map()); });
     }
     update_foreground(state, host);
     build.on_resource_cleanup(component, [&host, component] {
@@ -137,7 +140,7 @@ void mount_affix_action(WindowComponentServices& host, Prop<IconSource> icon, Pr
             static_cast<void>(host.layout().remove_layout(current->node));
         }
     });
-    host.layout().set_layout(state.node, affix_layout(state));
+    host.layout().set_layout(state.node, affix_layout(state, host));
     std::optional<input::InteractionId> parent;
     for (auto ancestor = host.components().parent(component); ancestor && !parent;
          ancestor = host.components().parent(*ancestor)) {
