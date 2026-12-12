@@ -22,8 +22,8 @@
 
 ## 4. 平台通用 · 交付准备
 
-- [ ] 4.1 提供可重复执行的独立构建、搬移运行与交付打包方法，包含 Gallery、两款应用、快速入门、依赖声明、已知边界与校验信息。
-- [ ] 4.2 运行 python scripts/format-code.py --check、openspec doctor --json、openspec validate --all --strict --no-interactive 和 git diff --check，核对交付文档与脚本。
+- [x] 4.1 提供可重复执行的独立构建、搬移运行与交付打包方法，包含 Gallery、两款应用、快速入门、依赖声明、已知边界与校验信息。
+- [x] 4.2 运行 python scripts/format-code.py --check、openspec doctor --json、openspec validate --all --strict --no-interactive 和 git diff --check，核对交付文档与脚本。
 
 ## 5. Windows 自动集成
 

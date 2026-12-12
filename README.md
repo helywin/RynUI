@@ -8,7 +8,7 @@ RynUI 是一个面向 Windows 和 Linux 的现代 C++20 桌面 UI 框架，以 *
 
 项目面向桌面工具、工业控制、机器人应用和监控面板等原生场景，完全由原生 C++ 运行时驱动，不依赖浏览器、React、DOM 或 Virtual DOM。
 
-> **开发中**：核心运行时、GPU 渲染链路、原生国际化以及 Ant Design 6.6.5 七类 73 项参考目录中的 71 个原生组件（65 `implemented` + 6 `partial`）已实现并可在 `rynui_token_gallery` 中交互体验。API 细节、视觉差分与分平台实机验收（Windows / Linux GPU、系统 IME、无障碍等）仍在持续完善中。
+**0.1.0** 支持从[独立 C++ 工程](examples/desktop_app)用 `ryn::run` 打开原生窗口。设备监控和设备管理两个示例展示后台更新和表单编辑。参见[接入、运行和部署](docs/desktop.md)与[后台任务投递](docs/ui-dispatch.md)。首版聚焦单窗口应用，组件覆盖、系统输入法和平台无障碍支持仍有边界。
 
 ## 核心特点
 
@@ -131,6 +131,8 @@ Linux 同时提供 `linux-clang` 与无窗口合同测试 preset `linux-gcc-head
 | 可执行文件 | 说明 |
 | --- | --- |
 | `rynui_token_gallery` | 推荐入口：独立组件页、真实交互、主题与国际化切换、内联 C++ 源码与 Token 浏览 |
+| `rynui_device_monitor` | 后台采集本机 CPU、内存与可用温度，支持暂停、恢复和清空记录 |
+| `rynui_device_manager` | 本地数据搜索、筛选、分页、表单校验和编辑 |
 | `rynui_minimal` | 从响应式 `Signal` 到 GPU Quad 绘制的最小闭环 |
 | `rynui_text_demo` | 中英文排版、系统字体回退与文本动态更新 |
 | `rynui_button_demo` | Button 变体、状态切换、鼠标与键盘焦点交互 |

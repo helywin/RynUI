@@ -39,4 +39,4 @@ Release 使用 `windows-msvc-release`；Linux 使用对应正式 preset。此目
 复制 exe 进行普通部署时无需复制这些验收文件。
 
 exe 搬移验证只证明不再依赖旁置 shader/默认字体目录；系统运行库、GPU 驱动及显式应用资产仍按其部署要求提供。
-具体平台的实际验收结果见 change 095 的 evidence；Windows 通过不代表 Linux/Vulkan 已验收。
+基础资源的历史验收见 change 095。桌面运行包的构建方式见[桌面接入](desktop.md)，各平台的实测范围见 change 110。

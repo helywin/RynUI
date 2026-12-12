@@ -53,3 +53,15 @@ int main() {
 管理页包含 12 条本地示例记录。搜索名称、编号或区域，按状态筛选，分页后仍以设备编号编辑。空白名称和区域不能保存，取消丢弃草稿，新增后回到列表第一页。数据仅在本次运行保留。
 
 两个页面共用主题间距、标题层级和操作区，初始窗口高度随主题和行高调整。拉高监控窗口可看到更多完整记录。窗口缩窄时按可用宽度布局，长名称单行省略，编辑器保留原值。原生字体的字形边缘可因平台而不同。测试检查控件边缘、基线、字号、行高、内容裁切与交互。
+
+## 生成运行包
+
+用相同源码的普通 BUNDLED Release 构建。先按上文构建独立工程，再从仓库根目录运行下列命令。将 `/path/to/desk` 替换为独立工程位置。Windows 将 `linux-gcc` 换为 `windows-msvc`，并使用相应开发环境。
+
+```text
+cmake --preset linux-gcc
+cmake --build --preset linux-gcc-release --target rynui_device_monitor rynui_device_manager rynui_token_gallery
+python tools/package_desktop.py --consumer-build /path/to/desk/out/build/linux-gcc
+```
+
+脚本安装、归档、解压到新的路径，校验内容并运行 4 个隐藏窗口检查。Linux 需要已安装 Mutter 和 dbus-run-session，所有窗口验收均在私有 Wayland 下运行。默认输出在 `out/desktop-release/`。包内有校验清单、示例源码、依赖声明和使用说明。包不含开发用静态库、编译工具、系统字体或驱动。详见[资源与部署](resources.md)。

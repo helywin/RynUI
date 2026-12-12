@@ -8,7 +8,7 @@ RynUI is a modern C++20 desktop UI framework for Windows and Linux, designed aga
 
 Built for desktop tools, industrial control interfaces, robotics applications, and monitoring dashboards, RynUI runs on a native C++ runtime with no browser, React, DOM, or Virtual DOM dependency.
 
-> **In development**: The core runtime, GPU rendering pipeline, native i18n, and 71 native components across the Ant Design 6.6.5 catalog of 73 entries (`65 implemented` + `6 partial`) are runnable in `rynui_token_gallery` and standalone demos. API details, visual differential parity, and per-platform native validation (Windows/Linux GPU, real system IME, OS accessibility) are still actively progressing.
+**0.1.0** lets you open a native window with `ryn::run` from a [standalone C++ project](examples/desktop_app). The device monitor and manager demonstrate background updates and form editing. See the [desktop guide](docs/desktop.md) and [UI dispatch guide](docs/ui-dispatch.md). This release focuses on single-window applications. Component coverage, system IME testing and platform accessibility support remain incomplete.
 
 ## Key Highlights
 
@@ -131,6 +131,8 @@ Start with `rynui_token_gallery` to explore dedicated pages for all 73 catalog e
 | Executable | What It Demonstrates |
 | --- | --- |
 | `rynui_token_gallery` | Start here: per-component pages, live demos, theme & i18n controls, inline C++ source, and Token browser |
+| `rynui_device_monitor` | Sample CPU, memory and available temperature data in the background, pause, resume and clear the log |
+| `rynui_device_manager` | Search, filter, page and edit local records with validation |
 | `rynui_minimal` | Minimal reactive `Signal`-to-GPU Quad rendering loop |
 | `rynui_text_demo` | Latin/CJK shaping, system font fallback, and dynamic text updates |
 | `rynui_button_demo` | Button variants, state transitions, and pointer/keyboard focus interaction |
